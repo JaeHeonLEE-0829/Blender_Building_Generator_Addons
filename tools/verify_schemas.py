@@ -85,6 +85,18 @@ def main() -> int:
         else:
             ids[actual_id] = filename
 
+    blueprint = documents.get("blueprint.schema.json")
+    if isinstance(blueprint, dict):
+        marker = blueprint.get("properties", {}).get("$schema", {}).get("const")
+        if marker != blueprint.get("$id"):
+            errors.append(
+                "blueprint.schema.json: Blueprint instance $schema marker must equal schema $id"
+            )
+        if "$schema" not in blueprint.get("required", []):
+            errors.append(
+                "blueprint.schema.json: Blueprint instance must require the $schema marker"
+            )
+
     for filename, document in documents.items():
         for ref in collect_refs(document):
             if not ref.startswith("building-creator://"):

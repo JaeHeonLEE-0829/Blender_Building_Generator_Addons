@@ -101,9 +101,13 @@
     },
     "extensions": {
       "$ref": "building-creator://schema/common/1.0#/$defs/extensions"
+    },
+    "$schema": {
+      "const": "building-creator://schema/blueprint/1.0"
     }
   },
   "required": [
+    "$schema",
     "schema_version",
     "building_id",
     "revision",
