@@ -8,9 +8,10 @@ Apartment is the first reference implementation; the core is universal and must 
 Before changing code, read in this order:
 1. `ARCHITECTURE.md`
 2. `docs/architecture/repository_structure.md`
-3. the relevant approved planning/architecture document for the task
-4. `docs/exec-plans/active/` for an active execution plan
-5. the nearest directory-local `AGENTS.md` for files you will edit
+3. `docs/codex/CODEX_INSTRUCTIONS.md` for substantial implementation work
+4. the relevant approved planning/architecture document for the task
+5. `docs/exec-plans/active/` for an active execution plan
+6. the nearest directory-local `AGENTS.md` for files you will edit
 
 ## Binding architecture invariants
 - Blueprint is the source of truth; Blender Scene data is a realized result.
@@ -69,4 +70,5 @@ Any unexplained `MISSING` item is a defect, not a successful completion.
 ## One-shot Astra policy
 The root agent owns integration and final decisions.
 Use subagents primarily for independent research/review/auditing rather than letting multiple agents invent competing core interfaces.
+For a one-shot build, also read `docs/codex/ONE_SHOT_PROTOCOL.md`.
 See `.codex/agents/README.md` and `.codex/skills/README.md`.

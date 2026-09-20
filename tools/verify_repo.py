@@ -19,6 +19,11 @@ REQUIRED_PATHS = [
     ROOT / "AGENTS.md",
     ROOT / "ARCHITECTURE.md",
     ROOT / "docs" / "harness" / "README.md",
+    ROOT / "docs" / "codex" / "README.md",
+    ROOT / "docs" / "codex" / "CODEX_INSTRUCTIONS.md",
+    ROOT / "docs" / "codex" / "ONE_SHOT_PROTOCOL.md",
+    ROOT / "docs" / "codex" / "REVIEW_CHECKLIST.md",
+    ROOT / "docs" / "codex" / "GIT_AND_HANDOFF.md",
     ROOT / "docs" / "exec-plans" / "TEMPLATE.md",
     ROOT / "docs" / "development" / "verification.md",
     ROOT / ".codex" / "agents" / "README.md",
@@ -61,6 +66,16 @@ def check_required(errors: list[str]) -> None:
             errors.append(f"missing required harness path: {path.relative_to(ROOT)}")
 
 
+def check_instruction_links(errors: list[str]) -> None:
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8", errors="replace")
+    for required_reference in (
+        "docs/codex/CODEX_INSTRUCTIONS.md",
+        "docs/codex/ONE_SHOT_PROTOCOL.md",
+    ):
+        if required_reference not in agents:
+            errors.append(f"AGENTS.md does not reference {required_reference}")
+
+
 def check_import_boundaries(errors: list[str]) -> None:
     for area, forbidden in FORBIDDEN_IMPORT_PREFIXES.items():
         base = SRC / area
@@ -88,6 +103,7 @@ def main() -> int:
 
     errors: list[str] = []
     check_required(errors)
+    check_instruction_links(errors)
     check_import_boundaries(errors)
     if args.strict:
         check_strict_markers(errors)
