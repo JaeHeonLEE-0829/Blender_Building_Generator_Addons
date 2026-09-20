@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "building-creator://schema/distribution/1.0",
+  "title": "Building Creator Distribution 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "distribution_id": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/distributionId"
+    },
+    "input_ref": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/referenceKey"
+    },
+    "output_ref": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/referenceKey"
+    },
+    "curve": {
+      "$ref": "building-creator://schema/distribution/1.0#/$defs/curve"
+    },
+    "strength": {
+      "type": "number",
+      "default": 1
+    },
+    "blend_mode": {
+      "type": "string",
+      "enum": [
+        "ADD",
+        "MULTIPLY",
+        "MIN",
+        "MAX",
+        "REPLACE"
+      ]
+    },
+    "mask_rule_id": {
+      "anyOf": [
+        {
+          "$ref": "building-creator://schema/common/1.0#/$defs/ruleId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "extensions": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/extensions"
+    }
+  },
+  "required": [
+    "distribution_id",
+    "input_ref",
+    "output_ref",
+    "curve",
+    "strength",
+    "blend_mode"
+  ],
+  "$defs": {
+    "bezierPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "handle_left": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handle_right": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interpolation": {
+          "type": "string",
+          "enum": [
+            "CONSTANT",
+            "LINEAR",
+            "BEZIER"
+          ]
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "curve": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "CONSTANT",
+            "LINEAR",
+            "INVERSE_LINEAR",
+            "EASE_IN",
+            "EASE_OUT",
+            "S_CURVE",
+            "BELL",
+            "U_CURVE",
+            "STEP",
+            "PERIODIC",
+            "CLUSTER",
+            "NOISE",
+            "CUSTOM_BEZIER",
+            "PAINTED_MASK"
+          ]
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bezierPoint"
+          }
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "type"
+      ]
+    }
+  }
+}
