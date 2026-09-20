@@ -8,6 +8,8 @@ Read order for substantial implementation work:
 2. `ONE_SHOT_PROTOCOL.md` — long-horizon/Astra one-shot execution protocol
 3. `REVIEW_CHECKLIST.md` — independent review and completion gates
 4. `GIT_AND_HANDOFF.md` — repository safety, commits, and lower-model handoff/recovery
+5. `IMPLEMENTATION_PROMPT.md` — the final root-task prompt for the initial one-shot implementation
 
-The final one-shot implementation prompt is intentionally not stored here yet; it is a separate project step.
-Durable architecture truth remains in `ARCHITECTURE.md`, JSON Schemas, tests, and approved planning documents.
+For the initial implementation run, start Codex at the repository root and give it the instruction to read and execute `docs/codex/IMPLEMENTATION_PROMPT.md` in full.
+
+Durable architecture truth remains in `ARCHITECTURE.md`, JSON Schemas, Golden/Test Fixtures, diagnostics contracts, and approved planning documents.

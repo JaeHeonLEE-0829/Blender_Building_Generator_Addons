@@ -25,6 +25,7 @@ REQUIRED_PATHS = [
     ROOT / "docs" / "codex" / "ONE_SHOT_PROTOCOL.md",
     ROOT / "docs" / "codex" / "REVIEW_CHECKLIST.md",
     ROOT / "docs" / "codex" / "GIT_AND_HANDOFF.md",
+    ROOT / "docs" / "codex" / "IMPLEMENTATION_PROMPT.md",
     ROOT / "docs" / "exec-plans" / "TEMPLATE.md",
     ROOT / "docs" / "development" / "verification.md",
     ROOT / ".codex" / "agents" / "README.md",
