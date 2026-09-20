@@ -23,3 +23,8 @@ python -m unittest tests.unit.test_golden_fixtures
 ```
 
 If the fixture contract changes intentionally, update the Blueprint and expected manifest together and treat it as a reviewed contract change.
+
+
+## Diagnostics independence
+
+v0.7-D2 runtime diagnostics are observational and are not stored in these Blueprint fixtures. Adding instrumentation must not change the fixture Blueprint canonical hashes. Blender integration/golden execution may later assert reconciliation success and absence of unexpected ERROR/CRITICAL diagnostics without rewriting the authoritative fixture inputs merely for logging.

@@ -15,6 +15,8 @@ The v0.7 data contracts are implemented as JSON Schema Draft 2020-12 documents.
 - `asset.schema.json` — user/built-in asset metadata
 - `bc_pack.schema.json` — code-free Data Pack manifest
 - `bc_plugin.schema.json` — Code Plugin manifest
+- `diagnostic.schema.json` — v0.7-D2 trace, diagnostic, incident, transaction-journal, and execution-receipt records
+- `diagnostic_bundle.schema.json` — sanitized diagnostic export bundle manifest
 - `catalog.json` — local file ↔ canonical `$id` catalog
 
 Canonical IDs use the logical `building-creator://schema/.../1.0` namespace and do not depend on repository URLs.
@@ -38,3 +40,6 @@ python tools/verify_schemas.py
 This zero-dependency check validates JSON parsing, catalog identity, Draft 2020-12 markers, unique `$id` values, and Building Creator `$ref` targets.
 
 Full instance validation against example/fixture documents will be added with the Golden/Test Fixture phase.
+
+
+Diagnostic formats are observational contracts and version independently from Blueprint, generator API, asset schema, GN contracts, SDK, and the add-on version. Runtime diagnostic records must not be embedded into Blueprint merely for persistence.

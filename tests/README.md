@@ -15,3 +15,12 @@ python -m unittest tests.unit.test_golden_fixtures
 ```
 
 If `jsonschema` is available, the fixture verifier also performs full Draft 2020-12 Blueprint validation. Use `--require-jsonschema` when full Schema validation must be mandatory.
+
+
+v0.7-D2 diagnostic contract checks:
+
+```bash
+python -m unittest tests.unit.test_diagnostic_contracts
+```
+
+Diagnostics tests validate the observational contract separately from Golden Blueprint truth. Runtime fault-injection and Blender reconciliation coverage will expand with implementation.

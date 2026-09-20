@@ -45,6 +45,14 @@
     {
       "file": "bc_plugin.schema.json",
       "$id": "building-creator://schema/bc-plugin/1.0"
+    },
+    {
+      "file": "diagnostic.schema.json",
+      "$id": "building-creator://schema/diagnostic/1.0"
+    },
+    {
+      "file": "diagnostic_bundle.schema.json",
+      "$id": "building-creator://schema/diagnostic-bundle/1.0"
     }
   ]
 }

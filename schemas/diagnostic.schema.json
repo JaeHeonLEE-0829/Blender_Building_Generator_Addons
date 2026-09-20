@@ -1,0 +1,523 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "building-creator://schema/diagnostic/1.0",
+  "title": "Building Creator Diagnostic Record 1.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/traceEvent"
+    },
+    {
+      "$ref": "#/$defs/diagnosticRecord"
+    },
+    {
+      "$ref": "#/$defs/incident"
+    },
+    {
+      "$ref": "#/$defs/executionReceipt"
+    },
+    {
+      "$ref": "#/$defs/transactionJournalEvent"
+    }
+  ],
+  "$defs": {
+    "diagnosticContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/sessionId"
+        },
+        "operation_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/operationId"
+        },
+        "job_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/jobId"
+        },
+        "span_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/spanId"
+        },
+        "transaction_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/transactionId"
+        },
+        "building_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/buildingId"
+        },
+        "stage_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/stageId"
+        },
+        "component_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+        }
+      },
+      "required": [
+        "session_id"
+      ]
+    },
+    "traceEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_type": {
+          "const": "TRACE_EVENT"
+        },
+        "format_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "monotonic_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_kind": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Z][A-Z0-9_]*)*$"
+        },
+        "context": {
+          "$ref": "#/$defs/diagnosticContext"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "record_type",
+        "format_version",
+        "sequence",
+        "timestamp_utc",
+        "monotonic_ns",
+        "event_kind",
+        "context",
+        "details"
+      ]
+    },
+    "diagnosticRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_type": {
+          "const": "DIAGNOSTIC"
+        },
+        "format_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "diagnostic_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/diagnosticId"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^BC\\.[A-Z0-9_]+(?:\\.[A-Z0-9_]+)+$"
+        },
+        "severity": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/severity"
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL",
+            "RECOVERED"
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/diagnosticContext"
+        },
+        "message_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cause_diagnostic_id": {
+          "anyOf": [
+            {
+              "$ref": "building-creator://schema/common/1.0#/$defs/diagnosticId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected": {},
+        "actual": {},
+        "affected_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sample_component_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+          },
+          "uniqueItems": true,
+          "maxItems": 20
+        },
+        "suppressed_duplicates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fingerprint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "record_type",
+        "format_version",
+        "diagnostic_id",
+        "sequence",
+        "timestamp_utc",
+        "code",
+        "severity",
+        "result",
+        "context",
+        "message_key",
+        "affected_count",
+        "suppressed_duplicates",
+        "fingerprint",
+        "details"
+      ]
+    },
+    "incident": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_type": {
+          "const": "INCIDENT"
+        },
+        "format_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "incident_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/incidentId"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "AUTO",
+            "USER_REPORTED",
+            "HEALTH_CHECK",
+            "RECOVERY_DETECTED"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "OPEN",
+            "RESOLVED"
+          ]
+        },
+        "severity": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/severity"
+        },
+        "opened_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "closed_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/diagnosticContext"
+        },
+        "root_diagnostic_id": {
+          "anyOf": [
+            {
+              "$ref": "building-creator://schema/common/1.0#/$defs/diagnosticId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostic_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "building-creator://schema/common/1.0#/$defs/diagnosticId"
+          },
+          "uniqueItems": true
+        },
+        "affected_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "title_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "record_type",
+        "format_version",
+        "incident_id",
+        "trigger",
+        "status",
+        "severity",
+        "opened_at",
+        "context",
+        "diagnostic_ids",
+        "affected_count",
+        "title_key",
+        "details"
+      ]
+    },
+    "executionReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_type": {
+          "const": "EXECUTION_RECEIPT"
+        },
+        "format_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "transaction_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/transactionId"
+        },
+        "context": {
+          "$ref": "#/$defs/diagnosticContext"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "SUCCESS",
+            "NO_CHANGE",
+            "DEGRADED",
+            "FAILED",
+            "CANCELLED",
+            "ROLLED_BACK",
+            "RECOVERED"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "blueprint_revision_before": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blueprint_revision_after": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blueprint_hash_before": {
+          "anyOf": [
+            {
+              "$ref": "building-creator://schema/common/1.0#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blueprint_hash_after": {
+          "anyOf": [
+            {
+              "$ref": "building-creator://schema/common/1.0#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requested": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "applied": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "requested",
+            "applied",
+            "skipped",
+            "failed"
+          ]
+        },
+        "rollback": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "attempted": {
+              "type": "boolean"
+            },
+            "succeeded": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "attempted",
+            "succeeded"
+          ]
+        },
+        "sample_component_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+          },
+          "uniqueItems": true,
+          "maxItems": 50
+        },
+        "diagnostic_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "building-creator://schema/common/1.0#/$defs/diagnosticId"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "record_type",
+        "format_version",
+        "transaction_id",
+        "context",
+        "outcome",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "changes",
+        "rollback",
+        "diagnostic_ids"
+      ]
+    },
+    "transactionJournalEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_type": {
+          "const": "TXN_JOURNAL"
+        },
+        "format_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "monotonic_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "transaction_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/transactionId"
+        },
+        "context": {
+          "$ref": "#/$defs/diagnosticContext"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "BEGIN",
+            "COMMIT",
+            "ROLLBACK_BEGIN",
+            "ROLLBACK_COMPLETE",
+            "ROLLBACK_FAILED"
+          ]
+        },
+        "blueprint_hash": {
+          "anyOf": [
+            {
+              "$ref": "building-creator://schema/common/1.0#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "record_type",
+        "format_version",
+        "sequence",
+        "timestamp_utc",
+        "monotonic_ns",
+        "transaction_id",
+        "context",
+        "state",
+        "details"
+      ]
+    }
+  }
+}
