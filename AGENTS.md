@@ -8,10 +8,11 @@ Apartment is the first reference implementation; the core is universal and must 
 Before changing code, read in this order:
 1. `ARCHITECTURE.md`
 2. `docs/architecture/repository_structure.md`
-3. `docs/codex/CODEX_INSTRUCTIONS.md` for substantial implementation work
-4. the relevant approved planning/architecture document for the task
-5. `docs/exec-plans/active/` for an active execution plan
-6. the nearest directory-local `AGENTS.md` for files you will edit
+3. `docs/architecture/diagnostics_observability.md` when implementing runtime behavior, validation, transactions, jobs, adapters, or diagnostics
+4. `docs/codex/CODEX_INSTRUCTIONS.md` for substantial implementation work
+5. the relevant approved planning/architecture document for the task
+6. `docs/exec-plans/active/` for an active execution plan
+7. the nearest directory-local `AGENTS.md` for files you will edit
 
 ## Binding architecture invariants
 - Blueprint is the source of truth; Blender Scene data is a realized result.
@@ -22,6 +23,10 @@ Before changing code, read in this order:
 - Deterministic inputs must produce deterministic logical plans where the contract requires it.
 - Object names are locators/display values, never persistent identity.
 - Runtime Blender references must not be treated as long-lived domain identity.
+- Diagnostics/trace state is observational and must never become Blueprint source-of-truth state.
+- Instrumentation must not change deterministic plans, IDs, random-seed progression, ChangeSets, or realized output.
+- Preserve causal diagnostic context across jobs, transactions, and Blender main-thread execution.
+- User-visible generation paths require enough validation/reconciliation to detect silent partial failures, not only thrown exceptions.
 
 ## Instruction priority inside this repository
 Apply repository instructions in this order:
@@ -61,6 +66,7 @@ At minimum audit:
 - Blender integration when Blender-facing code changed
 - TODO/FIXME/stub/placeholder/NotImplementedError leakage
 - approved-scope coverage
+- diagnostic/reconciliation coverage for changed user-visible generation paths
 
 ## Completion audit
 Before declaring a substantial task complete, classify planned items as:

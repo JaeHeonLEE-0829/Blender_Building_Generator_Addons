@@ -40,6 +40,14 @@ Use for `/review`, subagent review, or final root audit.
 - [ ] user-facing strings follow localization contracts.
 - [ ] disabled/failed actions can explain why.
 - [ ] predictable failures are diagnostics, not opaque tracebacks.
+- [ ] Session -> Operation -> Job/Span -> Transaction causal context survives asynchronous/main-thread boundaries.
+- [ ] preconditions/postconditions and final reconciliation can detect silent or partial failures.
+- [ ] execution receipts distinguish requested/applied/skipped/failed changes and rollback outcome.
+- [ ] primary/root diagnostics remain identifiable when downstream errors fan out.
+- [ ] repeated diagnostics are bounded/aggregated without suppressing ERROR/CRITICAL or transaction-boundary evidence.
+- [ ] manual problem capture can preserve the recent black-box context.
+- [ ] diagnostic sinks/export are fail-safe and privacy/redaction defaults do not leak project assets or absolute paths unnecessarily.
+- [ ] enabling/disabling diagnostics does not change Blueprint hashes, deterministic plans, IDs, seeds, ChangeSets, or generated results.
 
 ## Versioning / tests / completeness
 - [ ] persisted changes have migration/compatibility decisions.

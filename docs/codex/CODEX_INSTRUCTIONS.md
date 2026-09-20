@@ -34,6 +34,9 @@ Copy `docs/exec-plans/TEMPLATE.md` into `docs/exec-plans/active/` and keep goal,
 - Never use object names as persistent identity.
 - Never make preview/cache/runtime state into Blueprint source-of-truth state.
 - Do not weaken schemas/checks merely to make code pass.
+- Treat v0.7-D2 diagnostics as foundation infrastructure: establish operation context, trace propagation, transaction journaling, invariant hooks, and reconciliation before broad feature expansion.
+- Do not add ad-hoc global loggers to Core/Generators; use approved diagnostic contracts and Application-owned collection.
+- Instrumentation must be observational: it must not alter canonical Blueprint data, deterministic GenerationPlans, stable IDs, random-seed progression, ChangeSets, or generated geometry.
 
 ## 5. Dependencies
 Prefer the standard library and Blender-provided APIs when practical.
@@ -43,6 +46,9 @@ New runtime dependencies require a clear reason plus packaging/licensing/securit
 ## 6. Error handling
 Expected user/configuration failures should become structured diagnostics/results.
 Programming invariant violations may raise exceptions.
+Capture exceptions only at appropriate Application/Operator/Transaction boundaries, preserve traceback/root cause, journal rollback outcome, and avoid turning a programming failure into an opaque success.
+Detect silent failures through preconditions, postconditions, execution receipts, and final reconciliation rather than relying only on exceptions.
+Group causal/downstream diagnostics so one root cause does not become an unreadable diagnostic storm.
 Never hide broken state with broad exception catches or recovery that silently discards Blueprint/override/extension/user data.
 
 ## 7. Tests are implementation
@@ -53,6 +59,7 @@ Baseline checks:
 - `python tools/verify_schemas.py`
 - `python tools/verify_fixtures.py`
 - `python -m unittest discover -s tests/unit -p "test_*.py"`
+- diagnostic contract/fault-injection tests relevant to the changed path
 
 Before final completion also run `python tools/verify_repo.py --strict`, require full fixture/schema validation when available, and run Blender integration/golden/stress checks relevant to touched subsystems.
 Never report an unrun check as passing; distinguish environment limitations explicitly.

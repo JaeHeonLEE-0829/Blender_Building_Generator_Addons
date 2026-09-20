@@ -80,5 +80,16 @@ Cancellation/rollback is implemented by the Building transaction itself rather t
 Schema, generator API, asset schema, GN contract, and SDK versions evolve independently.
 Future/unknown incompatible documents should be preserved rather than destructively rewritten; read-only compatibility is preferred when safe migration is unavailable.
 
-## 12. Architecture freeze
+## 12. Diagnostics and observability
+Diagnostics are a cross-cutting architecture contract, not a late UI feature.
+Runtime diagnostics, traces, incident data, manifests, and transaction journals are observational state and must not become competing Blueprint source-of-truth state.
+Observability must not alter Blueprint hashes, deterministic GenerationPlans, stable IDs, random-seed progression, ChangeSets, or realized geometry.
+Expected user/configuration failures become structured diagnostics/results; programming invariant violations may raise exceptions but must not be silently swallowed.
+User-visible operations must preserve causal trace context across Application jobs and the Blender main-thread boundary.
+Generation and transaction boundaries must support preconditions, postconditions, reconciliation, and execution receipts sufficient to detect silent/partial failures.
+Transaction begin/commit/rollback state must be journalable so an unclean prior session can be detected after restart.
+Diagnostics storage/export must be fail-safe, bounded, privacy-aware, and independent of canonical project data.
+The detailed frozen contract is documented in docs/architecture/diagnostics_observability.md.
+
+## 13. Architecture freeze
 Changes to these invariants require an explicit architecture decision, documentation update, migration/compatibility review where relevant, and matching tests.

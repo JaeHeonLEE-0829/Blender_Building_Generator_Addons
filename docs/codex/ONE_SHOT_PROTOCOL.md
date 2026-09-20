@@ -10,7 +10,8 @@ This protocol governs the initial high-capability, long-horizon implementation p
 
 ## Phase 1 — Foundation
 Confirm/implement IDs/value objects, canonical serialization, Blueprint/domain models, Stage DAG/profile/rule/distribution contracts, Generator/Plan/ChangeSet protocols, transaction/event/binding abstractions, and Blender lifecycle foundation.
-Treat v0.7 Schemas/Golden fixtures as executable constraints, not obstacles to rewrite around.
+In the same foundation phase implement the v0.7-D2 diagnostic core: DiagnosticContext, Session/Operation/Job/Span propagation, structured diagnostic contracts, transaction journal, invariant/pre-postcondition hooks, execution receipts, manifest/reconciliation foundation, and fail-safe in-memory/file sinks.
+Treat v0.7 Schemas/Golden fixtures and diagnostic contracts as executable constraints, not obstacles to rewrite around.
 
 ## Phase 2 — First vertical slice
 Prove `Apartment -> Footprint -> Massing -> Facade -> Single Window` end-to-end through Blueprint -> Generator -> GenerationPlan -> Diff -> ChangeSet -> Transaction -> Blender Adapter -> Binding/persistence/verification before broad expansion.
@@ -21,7 +22,7 @@ Then expand by dependency groups:
 2. Roof / Fixtures / Ports / MEP;
 3. Materials / Aging / Vegetation / Lighting;
 4. Destruction / Optimization / Finish;
-5. Asset registration, migration, diagnostics, localization/help, Data Pack/SDK as required by scope.
+5. Asset registration, migration, diagnostic UX/Health Check/manual capture/export bundle, localization/help, Data Pack/SDK as required by scope.
 After each group run tests, update the plan, record decisions, and repair regressions before proceeding.
 
 ## Phase 4 — Independent review
@@ -33,6 +34,7 @@ For each finding: reproduce/prove -> fix root cause -> add/update regression cov
 
 ## Phase 6 — Architecture audit
 Verify no `bpy` leaks into Core/Generators, no direct generator scene mutation, Blueprint remains source of truth, identity is not object-name based, regeneration is not unconditional rebuild-all, transaction/rollback/undo are coherent, detach/external-edit semantics survive, version domains stay separate, and Universal Core remains valid for Apartment/House/Factory.
+Also verify diagnostics do not mutate canonical/deterministic state, trace context survives job/main-thread transitions, transaction journals close coherently, silent partial failures are detectable, root causes are not buried by downstream storms, and diagnostic sink failure cannot break normal generation.
 
 ## Phase 7 — Coverage audit
 Compare implementation against the active plan/planning baseline.

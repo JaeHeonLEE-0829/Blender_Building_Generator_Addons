@@ -19,6 +19,7 @@ REQUIRED_PATHS = [
     ROOT / "AGENTS.md",
     ROOT / "ARCHITECTURE.md",
     ROOT / "docs" / "harness" / "README.md",
+    ROOT / "docs" / "architecture" / "diagnostics_observability.md",
     ROOT / "docs" / "codex" / "README.md",
     ROOT / "docs" / "codex" / "CODEX_INSTRUCTIONS.md",
     ROOT / "docs" / "codex" / "ONE_SHOT_PROTOCOL.md",
@@ -71,6 +72,7 @@ def check_instruction_links(errors: list[str]) -> None:
     for required_reference in (
         "docs/codex/CODEX_INSTRUCTIONS.md",
         "docs/codex/ONE_SHOT_PROTOCOL.md",
+        "docs/architecture/diagnostics_observability.md",
     ):
         if required_reference not in agents:
             errors.append(f"AGENTS.md does not reference {required_reference}")
