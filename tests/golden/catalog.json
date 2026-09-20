@@ -1,0 +1,20 @@
+{
+  "catalog_version": 1,
+  "fixtures": [
+    {
+      "id": "BC_GOLDEN_APARTMENT_SMALL",
+      "path": "apartment",
+      "purpose": "Repeated residential facade/opening reference"
+    },
+    {
+      "id": "BC_GOLDEN_HOUSE_SMALL",
+      "path": "house",
+      "purpose": "Pitched-roof and porch dependency reference"
+    },
+    {
+      "id": "BC_GOLDEN_FACTORY_SMALL",
+      "path": "factory",
+      "purpose": "Industrial loading-dock, fixture, and MEP dependency reference"
+    }
+  ]
+}

@@ -4,12 +4,12 @@
   "canonical_sha256": "6b60e56205660036144eb24ffa5f14bcb5888b7cda6299a072ccef94811c657e",
   "building_id": "bldg_00000000-0000-4000-8000-000000000002",
   "expected_stage_types": [
-    "SITE",
-    "MASSING",
-    "ROOF",
+    "EXTERIOR",
     "FACADE",
+    "MASSING",
     "OPENINGS",
-    "EXTERIOR"
+    "ROOF",
+    "SITE"
   ],
   "expected_component_count": 6,
   "expected_component_ids": [
@@ -41,5 +41,13 @@
     "ROOF_PITCHED"
   ],
   "expected_rule_count": 1,
-  "expected_distribution_count": 1
+  "expected_distribution_count": 1,
+  "expected_stage_ids": [
+    "stg_00000000-0000-4000-8000-000000000201",
+    "stg_00000000-0000-4000-8000-000000000202",
+    "stg_00000000-0000-4000-8000-000000000203",
+    "stg_00000000-0000-4000-8000-000000000204",
+    "stg_00000000-0000-4000-8000-000000000205",
+    "stg_00000000-0000-4000-8000-000000000206"
+  ]
 }

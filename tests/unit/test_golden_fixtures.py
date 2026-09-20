@@ -40,6 +40,14 @@ class GoldenFixtureTests(unittest.TestCase):
         errors = VERIFY.validate_semantics(broken)
         self.assertTrue(any("unknown stage dependency" in error for error in errors))
 
+    def test_stage_cycle_is_detected(self):
+        blueprint = self.load_apartment()
+        broken = copy.deepcopy(blueprint)
+        stage_ids = list(broken["stage_graph"]["nodes"])
+        broken["stage_graph"]["nodes"][stage_ids[0]]["depends_on"].append(stage_ids[1])
+        errors = VERIFY.validate_semantics(broken)
+        self.assertTrue(any("stage graph cycle" in error for error in errors))
+
     def test_missing_component_host_is_detected(self):
         blueprint = self.load_apartment()
         broken = copy.deepcopy(blueprint)

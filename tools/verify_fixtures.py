@@ -138,12 +138,13 @@ def validate_expected(name: str, blueprint: dict[str, Any], expected: dict[str, 
     if sorted(blueprint.get("capabilities", [])) != expected.get("required_capabilities"):
         errors.append(f"{name}: capability set mismatch")
 
-    stage_types = [
-        stage.get("stage_type")
-        for stage in blueprint.get("stage_graph", {}).get("nodes", {}).values()
-    ]
-    if stage_types != expected.get("expected_stage_types"):
-        errors.append(f"{name}: stage type/order mismatch")
+    stage_nodes = blueprint.get("stage_graph", {}).get("nodes", {})
+    stage_types = sorted(stage.get("stage_type") for stage in stage_nodes.values())
+    if stage_types != sorted(expected.get("expected_stage_types", [])):
+        errors.append(f"{name}: stage type set mismatch")
+
+    if sorted(stage_nodes) != expected.get("expected_stage_ids"):
+        errors.append(f"{name}: stage ID set mismatch")
 
     if len(blueprint.get("rules", {})) != expected.get("expected_rule_count"):
         errors.append(f"{name}: rule count mismatch")
