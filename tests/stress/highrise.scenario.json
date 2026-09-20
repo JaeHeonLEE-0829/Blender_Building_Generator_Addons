@@ -1,0 +1,16 @@
+{
+  "scenario_id": "BC_STRESS_HIGHRISE",
+  "status": "DEFERRED_BY_SPEC",
+  "purpose": "Measure tall-building plan/diff/apply scaling.",
+  "target": {
+    "floors": 100,
+    "facade_regions": 4,
+    "approx_openings": 2400
+  },
+  "metrics": [
+    "plan_build_ms",
+    "diff_ms",
+    "blender_apply_ms",
+    "serialization_ms"
+  ]
+}

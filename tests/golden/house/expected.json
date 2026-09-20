@@ -1,0 +1,45 @@
+{
+  "fixture_version": "1.0.0",
+  "blueprint_file": "blueprint.json",
+  "canonical_sha256": "6b60e56205660036144eb24ffa5f14bcb5888b7cda6299a072ccef94811c657e",
+  "building_id": "bldg_00000000-0000-4000-8000-000000000002",
+  "expected_stage_types": [
+    "SITE",
+    "MASSING",
+    "ROOF",
+    "FACADE",
+    "OPENINGS",
+    "EXTERIOR"
+  ],
+  "expected_component_count": 6,
+  "expected_component_ids": [
+    "cmp_00000000-0000-4000-8000-000000001101",
+    "cmp_00000000-0000-4000-8000-000000001102",
+    "cmp_00000000-0000-4000-8000-000000001103",
+    "cmp_00000000-0000-4000-8000-000000001104",
+    "cmp_00000000-0000-4000-8000-000000001105",
+    "cmp_00000000-0000-4000-8000-000000001106"
+  ],
+  "required_semantics": [
+    "BUILDING.MASSING",
+    "EXTERIOR.PORCH",
+    "FACADE.REGION.FRONT",
+    "OPENING.DOOR.MAIN",
+    "ROOF.PITCHED",
+    "SITE.FOOTPRINT"
+  ],
+  "semantic_counts": {
+    "BUILDING.MASSING": 1,
+    "EXTERIOR.PORCH": 1,
+    "FACADE.REGION.FRONT": 1,
+    "OPENING.DOOR.MAIN": 1,
+    "ROOF.PITCHED": 1,
+    "SITE.FOOTPRINT": 1
+  },
+  "required_capabilities": [
+    "PORCH",
+    "ROOF_PITCHED"
+  ],
+  "expected_rule_count": 1,
+  "expected_distribution_count": 1
+}

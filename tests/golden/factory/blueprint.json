@@ -1,0 +1,581 @@
+{
+  "$schema": "building-creator://schema/blueprint/1.0",
+  "schema_version": "1.0.0",
+  "building_id": "bldg_00000000-0000-4000-8000-000000000003",
+  "revision": 1,
+  "generator": {
+    "addon_version": "0.7.0",
+    "generator_api_version": 1,
+    "asset_schema_version": "1.0.0",
+    "plugin_sdk_version": "1.0.0"
+  },
+  "metadata": {
+    "display_name": "BC_GOLDEN_FACTORY_SMALL",
+    "created_at": "2026-09-21T00:00:00+09:00",
+    "modified_at": "2026-09-21T00:00:00+09:00",
+    "author": "Golden Fixture",
+    "description": "Deterministic v0.7 golden reference fixture."
+  },
+  "coordinate_system": {
+    "unit": "METER",
+    "up_axis": "+Z",
+    "front_axis": "-Y",
+    "right_axis": "+X",
+    "handedness": "RIGHT_HANDED"
+  },
+  "profile_stack": [
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000221",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 100
+    },
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000222",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 200
+    },
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000223",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 300
+    },
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000224",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 400
+    }
+  ],
+  "capabilities": [
+    "LOADING_DOCK",
+    "EXTERNAL_MEP",
+    "ROOF_FLAT"
+  ],
+  "stage_graph": {
+    "nodes": {
+      "stg_00000000-0000-4000-8000-000000000301": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000301",
+        "stage_type": "SITE",
+        "state": "COMPLETE",
+        "depends_on": [],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000302"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000302": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000302",
+        "stage_type": "MASSING",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000301"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000303",
+          "stg_00000000-0000-4000-8000-000000000304"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000303": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000303",
+        "stage_type": "ROOF",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000302"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000306"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000304": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000304",
+        "stage_type": "FACADE",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000302"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000305"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000305": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000305",
+        "stage_type": "OPENINGS",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000304"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000306"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000306": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000306",
+        "stage_type": "FIXTURES",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000305",
+          "stg_00000000-0000-4000-8000-000000000303"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000307"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000307": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000307",
+        "stage_type": "MEP",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000306"
+        ],
+        "dependents": [],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      }
+    }
+  },
+  "parameters": {
+    "building.clear_height": 8,
+    "facade.bay_count": 5,
+    "loading_dock.enabled": true
+  },
+  "components": {
+    "cmp_00000000-0000-4000-8000-000000001201": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001201",
+      "component_type": "FOOTPRINT",
+      "semantic": "SITE.FOOTPRINT",
+      "slot_key": null,
+      "host_id": null,
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.footprint.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 301,
+      "parameters": {
+        "width_m": 30,
+        "depth_m": 18
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001202": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001202",
+      "component_type": "MASSING",
+      "semantic": "BUILDING.MASSING.INDUSTRIAL",
+      "slot_key": null,
+      "host_id": "cmp_00000000-0000-4000-8000-000000001201",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.massing.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 302,
+      "parameters": {
+        "clear_height_m": 8
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001201",
+          "type": "GEOMETRY",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001203": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001203",
+      "component_type": "ROOF",
+      "semantic": "ROOF.FLAT",
+      "slot_key": null,
+      "host_id": "cmp_00000000-0000-4000-8000-000000001202",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          0,
+          8
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.roof.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 303,
+      "parameters": {
+        "parapet_height_m": 0.6
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001202",
+          "type": "GEOMETRY",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001204": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001204",
+      "component_type": "FACADE",
+      "semantic": "FACADE.REGION.FRONT",
+      "slot_key": "facade.front",
+      "host_id": "cmp_00000000-0000-4000-8000-000000001202",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          -9,
+          0
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.facade.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 304,
+      "parameters": {
+        "bay_count": 5
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001202",
+          "type": "GEOMETRY",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001205": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001205",
+      "component_type": "OPENING",
+      "semantic": "OPENING.LOADING_DOCK",
+      "slot_key": "facade.front.loading_dock.0",
+      "host_id": "cmp_00000000-0000-4000-8000-000000001204",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          -9,
+          1.6
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.opening.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 305,
+      "parameters": {
+        "width_m": 4,
+        "height_m": 4.5
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001204",
+          "type": "PLACEMENT",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001206": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001206",
+      "component_type": "FIXTURE",
+      "semantic": "FIXTURE.VENT.INDUSTRIAL",
+      "slot_key": "roof.vent.0",
+      "host_id": "cmp_00000000-0000-4000-8000-000000001203",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          4,
+          0,
+          8.8
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.fixture.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 306,
+      "parameters": {
+        "diameter_m": 1.2
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001203",
+          "type": "PLACEMENT",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001207": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001207",
+      "component_type": "MEP_ROUTE",
+      "semantic": "MEP.EXHAUST",
+      "slot_key": "mep.exhaust.0",
+      "host_id": "cmp_00000000-0000-4000-8000-000000001206",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          4,
+          0,
+          5
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.mep_route.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 307,
+      "parameters": {
+        "route_type": "DUCT"
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001206",
+          "type": "ROUTE",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    }
+  },
+  "rules": {
+    "rule_00000000-0000-4000-8000-000000000321": {
+      "rule_id": "rule_00000000-0000-4000-8000-000000000321",
+      "version": "1.0.0",
+      "priority": 100,
+      "enabled": true,
+      "condition": {
+        "eq": [
+          {
+            "ref": "facade.orientation"
+          },
+          "FRONT"
+        ]
+      },
+      "actions": [
+        {
+          "op": "SET",
+          "target": "loading_dock.enabled",
+          "value": true
+        }
+      ],
+      "extensions": {}
+    }
+  },
+  "distributions": {
+    "dist_00000000-0000-4000-8000-000000000421": {
+      "distribution_id": "dist_00000000-0000-4000-8000-000000000421",
+      "input_ref": "building.height",
+      "output_ref": "vent.density",
+      "curve": {
+        "type": "CONSTANT",
+        "points": [],
+        "parameters": {}
+      },
+      "strength": 1,
+      "blend_mode": "REPLACE",
+      "mask_rule_id": null,
+      "extensions": {}
+    }
+  },
+  "asset_bindings": {},
+  "overrides": {},
+  "extensions": {}
+}

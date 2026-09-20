@@ -1,0 +1,519 @@
+{
+  "$schema": "building-creator://schema/blueprint/1.0",
+  "schema_version": "1.0.0",
+  "building_id": "bldg_00000000-0000-4000-8000-000000000002",
+  "revision": 1,
+  "generator": {
+    "addon_version": "0.7.0",
+    "generator_api_version": 1,
+    "asset_schema_version": "1.0.0",
+    "plugin_sdk_version": "1.0.0"
+  },
+  "metadata": {
+    "display_name": "BC_GOLDEN_HOUSE_SMALL",
+    "created_at": "2026-09-21T00:00:00+09:00",
+    "modified_at": "2026-09-21T00:00:00+09:00",
+    "author": "Golden Fixture",
+    "description": "Deterministic v0.7 golden reference fixture."
+  },
+  "coordinate_system": {
+    "unit": "METER",
+    "up_axis": "+Z",
+    "front_axis": "-Y",
+    "right_axis": "+X",
+    "handedness": "RIGHT_HANDED"
+  },
+  "profile_stack": [
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000211",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 100
+    },
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000212",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 200
+    },
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000213",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 300
+    },
+    {
+      "profile_id": "prof_00000000-0000-4000-8000-000000000214",
+      "version": "1.0.0",
+      "enabled": true,
+      "priority": 500
+    }
+  ],
+  "capabilities": [
+    "ROOF_PITCHED",
+    "PORCH"
+  ],
+  "stage_graph": {
+    "nodes": {
+      "stg_00000000-0000-4000-8000-000000000201": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000201",
+        "stage_type": "SITE",
+        "state": "COMPLETE",
+        "depends_on": [],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000202"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000202": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000202",
+        "stage_type": "MASSING",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000201"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000203",
+          "stg_00000000-0000-4000-8000-000000000204"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000203": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000203",
+        "stage_type": "ROOF",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000202"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000204"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000204": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000204",
+        "stage_type": "FACADE",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000202",
+          "stg_00000000-0000-4000-8000-000000000203"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000205"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000205": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000205",
+        "stage_type": "OPENINGS",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000204"
+        ],
+        "dependents": [
+          "stg_00000000-0000-4000-8000-000000000206"
+        ],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      },
+      "stg_00000000-0000-4000-8000-000000000206": {
+        "stage_id": "stg_00000000-0000-4000-8000-000000000206",
+        "stage_type": "EXTERIOR",
+        "state": "COMPLETE",
+        "depends_on": [
+          "stg_00000000-0000-4000-8000-000000000205"
+        ],
+        "dependents": [],
+        "dirty_domains": [],
+        "input_hash": null,
+        "inputs": [],
+        "outputs": [],
+        "extensions": {}
+      }
+    }
+  },
+  "parameters": {
+    "building.floor_count": 2,
+    "roof.slope": 32,
+    "porch.enabled": true
+  },
+  "components": {
+    "cmp_00000000-0000-4000-8000-000000001101": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001101",
+      "component_type": "FOOTPRINT",
+      "semantic": "SITE.FOOTPRINT",
+      "slot_key": null,
+      "host_id": null,
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.footprint.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 201,
+      "parameters": {
+        "width_m": 11,
+        "depth_m": 8
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001102": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001102",
+      "component_type": "MASSING",
+      "semantic": "BUILDING.MASSING",
+      "slot_key": null,
+      "host_id": "cmp_00000000-0000-4000-8000-000000001101",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.massing.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 202,
+      "parameters": {
+        "floor_count": 2,
+        "floor_height_m": 2.9
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001101",
+          "type": "GEOMETRY",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001103": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001103",
+      "component_type": "ROOF",
+      "semantic": "ROOF.PITCHED",
+      "slot_key": null,
+      "host_id": "cmp_00000000-0000-4000-8000-000000001102",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          0,
+          6.2
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.roof.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 203,
+      "parameters": {
+        "slope_deg": 32
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001102",
+          "type": "GEOMETRY",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001104": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001104",
+      "component_type": "FACADE",
+      "semantic": "FACADE.REGION.FRONT",
+      "slot_key": "facade.front",
+      "host_id": "cmp_00000000-0000-4000-8000-000000001102",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          -4,
+          0
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.facade.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 204,
+      "parameters": {
+        "bay_count": 3
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001102",
+          "type": "GEOMETRY",
+          "required": true
+        },
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001103",
+          "type": "PLACEMENT",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001105": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001105",
+      "component_type": "OPENING",
+      "semantic": "OPENING.DOOR.MAIN",
+      "slot_key": "facade.front.floor.01.bay.02.door.0",
+      "host_id": "cmp_00000000-0000-4000-8000-000000001104",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          -4,
+          1.1
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.opening.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 205,
+      "parameters": {
+        "width_m": 1,
+        "height_m": 2.1
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001104",
+          "type": "PLACEMENT",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    },
+    "cmp_00000000-0000-4000-8000-000000001106": {
+      "component_id": "cmp_00000000-0000-4000-8000-000000001106",
+      "component_type": "EXTERIOR_STRUCTURE",
+      "semantic": "EXTERIOR.PORCH",
+      "slot_key": "facade.front.porch.0",
+      "host_id": "cmp_00000000-0000-4000-8000-000000001105",
+      "transform": {
+        "space": "BUILDING",
+        "position": [
+          0,
+          -5,
+          0.25
+        ],
+        "rotation_quaternion": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "state": {
+        "generation": "GENERATED",
+        "override": "NONE",
+        "lock": "UNLOCKED",
+        "health": "VALID"
+      },
+      "generator": {
+        "id": "org.buildingcreator.exterior_structure.reference",
+        "version": "1.0.0",
+        "api_version": 1
+      },
+      "seed": 206,
+      "parameters": {
+        "width_m": 3,
+        "depth_m": 1.5
+      },
+      "anchors": [],
+      "ports": [],
+      "clearances": [],
+      "dependencies": [
+        {
+          "target_component_id": "cmp_00000000-0000-4000-8000-000000001105",
+          "type": "PLACEMENT",
+          "required": true
+        }
+      ],
+      "extensions": {}
+    }
+  },
+  "rules": {
+    "rule_00000000-0000-4000-8000-000000000311": {
+      "rule_id": "rule_00000000-0000-4000-8000-000000000311",
+      "version": "1.0.0",
+      "priority": 100,
+      "enabled": true,
+      "condition": {
+        "eq": [
+          {
+            "ref": "component.semantic"
+          },
+          "OPENING.DOOR.MAIN"
+        ]
+      },
+      "actions": [
+        {
+          "op": "SET",
+          "target": "porch.enabled",
+          "value": true
+        }
+      ],
+      "extensions": {}
+    }
+  },
+  "distributions": {
+    "dist_00000000-0000-4000-8000-000000000411": {
+      "distribution_id": "dist_00000000-0000-4000-8000-000000000411",
+      "input_ref": "facade.orientation",
+      "output_ref": "roof.detail_density",
+      "curve": {
+        "type": "CONSTANT",
+        "points": [],
+        "parameters": {}
+      },
+      "strength": 1,
+      "blend_mode": "REPLACE",
+      "mask_rule_id": null,
+      "extensions": {}
+    }
+  },
+  "asset_bindings": {},
+  "overrides": {},
+  "extensions": {}
+}

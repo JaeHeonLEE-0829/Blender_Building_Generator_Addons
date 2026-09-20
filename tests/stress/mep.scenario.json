@@ -1,0 +1,15 @@
+{
+  "scenario_id": "BC_STRESS_MEP",
+  "status": "DEFERRED_BY_SPEC",
+  "purpose": "Measure routing graph and branch scaling.",
+  "target": {
+    "ports": 1000,
+    "junctions": 250,
+    "branches": 750
+  },
+  "metrics": [
+    "route_solve_ms",
+    "plan_build_ms",
+    "blender_apply_ms"
+  ]
+}

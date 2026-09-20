@@ -1,0 +1,14 @@
+{
+  "scenario_id": "BC_STRESS_VEGETATION",
+  "status": "DEFERRED_BY_SPEC",
+  "purpose": "Measure clearance-aware vegetation planning and realization.",
+  "target": {
+    "candidate_points": 100000,
+    "instance_budget": 25000
+  },
+  "metrics": [
+    "mask_eval_ms",
+    "plan_build_ms",
+    "blender_apply_ms"
+  ]
+}
