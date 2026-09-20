@@ -2,6 +2,15 @@
 
 Universal, non-destructive building/background authoring add-on for Blender.
 
-The project architecture is currently frozen at **v0.7 — Implementation Architecture Freeze**.
+The project architecture is frozen at v0.7 — Implementation Architecture Freeze.
 
-This repository is being initialized from the approved v0.7 planning baseline. Functional implementation, harnesses, JSON schemas, fixtures, and Codex implementation instructions will be added in later steps.
+Repository layout:
+- src/building_creator/ — add-on source packages
+- docs/ — planning and architecture documentation
+- schemas/ — versioned JSON Schemas
+- tests/ — unit, integration, golden, and stress tests
+- tools/ — repository/development utilities
+
+See docs/architecture/repository_structure.md for module boundaries and dependency rules.
+
+This structure commit intentionally contains no functional implementation, harness, concrete schemas, fixtures, or Codex implementation instructions.

@@ -1,0 +1,1 @@
+"""Sidebar and editor panels."""
