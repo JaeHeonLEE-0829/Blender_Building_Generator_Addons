@@ -12,8 +12,49 @@ from building_creator.ui.localization.strings import tr
 
 
 def selected_id(context):
+    scene=context.scene
+    preview_source=scene.get('bc_preview_source_id') if scene.get('bc_preview') else None
+    if preview_source and load_blueprint(preview_source) is not None:
+        return preview_source
+    candidates=[]
     obj=context.active_object
-    return obj.get('bc_building_id') if obj and obj.get('bc_building_id') else context.scene.bc_settings.building_id
+    if obj and obj.get('bc_building_id'):
+        candidates.append(obj.get('bc_building_id'))
+    if hasattr(scene,'bc_settings') and scene.bc_settings.building_id:
+        candidates.append(scene.bc_settings.building_id)
+    for selected in getattr(context,'selected_objects',()):
+        if selected.get('bc_building_id'):
+            candidates.append(selected.get('bc_building_id'))
+    for bid in dict.fromkeys(candidates):
+        if load_blueprint(bid) is not None:
+            return bid
+    return candidates[0] if candidates else None
+
+
+def authoring_scene(context,bid=None):
+    scene=context.scene
+    if scene.get('bc_preview'):
+        source=bpy.data.scenes.get(scene.get('bc_preview_source_scene',''))
+        if source is not None:
+            return source
+    if bid:
+        for candidate in bpy.data.scenes:
+            if candidate.get('bc_preview'):
+                continue
+            if hasattr(candidate,'bc_settings') and candidate.bc_settings.building_id==bid:
+                return candidate
+            if any(obj.get('bc_building_id')==bid for obj in candidate.objects):
+                return candidate
+    return scene
+
+
+def selected_component_object(context,bid,scene=None):
+    scene=scene or authoring_scene(context,bid)
+    obj=context.active_object
+    cid=obj.get('bc_component_id') if obj else None
+    if cid and scene is not context.scene:
+        return next((item for item in scene.objects if item.get('bc_building_id')==bid and item.get('bc_component_id')==cid),None)
+    return obj
 
 
 def component_edit(blueprint, component_id, action, *, roles=(), max_distance=5):
@@ -103,13 +144,16 @@ class BC_OT_action(bpy.types.Operator):
     target_stage: StringProperty()
 
     def execute(self,context):
-        settings=context.scene.bc_settings; diag=runtime.diagnostics()
-        bid=selected_id(context)
+        bid=selected_id(context); work_scene=authoring_scene(context,bid)
+        settings=work_scene.bc_settings; diag=runtime.diagnostics()
         try:
             with runtime.MutationGuard():
+                if self.action=='RETURN_SOURCE':
+                    context.window.scene=work_scene
+                    return {'FINISHED'}
                 if self.action=='CREATE':
                     blueprint=create_blueprint(settings.profile,seed=settings.seed)
-                    blueprint,plan,receipt=runtime.service(context.scene).generate(blueprint)
+                    blueprint,plan,receipt=runtime.service(work_scene).generate(blueprint)
                     synchronize(settings,blueprint)
                 elif self.action=='CAPTURE':
                     diag.capture(diag.operation(bid or None),{'binding':{'count':len(context.scene.objects)}})
@@ -174,7 +218,7 @@ class BC_OT_action(bpy.types.Operator):
                         from building_creator.blender.preview.sandbox import build_preview
                         from building_creator.blender.adapters.assets import registry
                         candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
-                        scene,_,_=build_preview(candidate,diag,registry())
+                        scene,_,_=build_preview(candidate,diag,registry(),source_scene=work_scene)
                         context.window.scene=scene
                     elif self.action=='HEALTH':
                         issues=svc.health(blueprint,previous)
@@ -196,7 +240,7 @@ class BC_OT_action(bpy.types.Operator):
                             values.append(settings.stage)
                         settings.bookmarks=canonical_json(values)
                     elif self.action in ('SNAP','SEED_LOCK'):
-                        obj=context.active_object
+                        obj=selected_component_object(context,bid,work_scene)
                         if obj is None or obj.get('bc_building_id')!=bid:
                             raise ValueError('Select a managed component')
                         candidate=component_edit(blueprint,obj.get('bc_component_id'),self.action,
@@ -266,12 +310,12 @@ class BC_OT_action(bpy.types.Operator):
                         svc.generate(edited,previous)
                     elif self.action in ('DETACH','ACCEPT','RESTORE'):
                         from building_creator.blender.adapters.editing import resolve_edit
-                        blueprint,plan=resolve_edit(context.scene,context.active_object,blueprint,previous,self.action,diag)
+                        blueprint,plan=resolve_edit(work_scene,selected_component_object(context,bid,work_scene),blueprint,previous,self.action,diag)
                     else:
                         raise ValueError('Unknown command: '+self.action)
         except Exception as exc:
             failure_context=getattr(exc,'diagnostic_context',None) or diag.operation(bid or None)
-            diag.report('BC.OPERATOR.ACTION_FAILED',failure_context,actual=type(exc).__name__,cause=getattr(exc,'diagnostic_id',None))
+            diag.report('BC.OPERATOR.ACTION_FAILED',failure_context,actual=type(exc).__name__,cause=getattr(exc,'diagnostic_id',None),details={'message':str(exc)})
             self.report({'ERROR'},str(exc)); settings.last_message=str(exc)
             return {'CANCELLED'}
         return {'FINISHED'}
@@ -326,9 +370,10 @@ class BC_OT_json(bpy.types.Operator):
                 blueprint=manual_component_edit(original,cid,values)
             else:
                 blueprint=original.edited(update)
+            work_scene=authoring_scene(context,bid)
             with runtime.MutationGuard():
-                blueprint,_,_=runtime.service(context.scene).generate(blueprint,load_plan(bid))
-            synchronize(context.scene.bc_settings,blueprint)
+                blueprint,_,_=runtime.service(work_scene).generate(blueprint,load_plan(bid))
+            synchronize(work_scene.bc_settings,blueprint)
         except (ValueError,RuntimeError,TypeError,KeyError) as exc:
             self.report({'ERROR'},str(exc)); return {'CANCELLED'}
         return {'FINISHED'}
@@ -370,7 +415,7 @@ class BC_OT_inspect(bpy.types.Operator):
                 if blueprint is None:
                     raise ValueError('Select a building to inspect')
                 obj=context.active_object
-                cid=obj.get('bc_component_id') if obj and obj.get('bc_building_id')==bid else None
+                cid=obj.get('bc_component_id') if obj and obj.get('bc_component_id') in blueprint.to_dict()['components'] else None
                 report=inspector_report(blueprint,load_plan(bid),cid,self.kind)
             text=next((item for item in bpy.data.texts if item.get('bc_inspector_kind')==self.kind),None)
             if text is None:

@@ -20,9 +20,12 @@ def clear_preview():
             bpy.data.scenes.remove(scene)
 
 
-def build_preview(blueprint,diagnostics,assets=None):
+def build_preview(blueprint,diagnostics,assets=None,source_scene=None):
     main_thread(); clear_preview()
+    source_scene=source_scene or bpy.context.scene
     scene=bpy.data.scenes.new('Building Creator Preview'); scene['bc_preview']=True
+    scene['bc_preview_source_id']=blueprint.building_id
+    scene['bc_preview_source_scene']=source_scene.name
     try:
         from building_creator.profiles.authoring import compile_blueprint
         document=compile_blueprint(blueprint).to_dict(); document['building_id']=new_id('bldg')

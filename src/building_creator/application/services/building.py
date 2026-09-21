@@ -194,7 +194,7 @@ class BuildingService:
         except Exception as exc:
             failure_context=getattr(exc,'diagnostic_context',ctx)
             did=self.diagnostics.report('BC.GEN.OPERATION_FAILED',failure_context,actual=type(exc).__name__,
-                cause=getattr(exc,'diagnostic_id',None))
+                cause=getattr(exc,'diagnostic_id',None),details={'message':str(exc)})
             exc.diagnostic_context=failure_context; exc.diagnostic_id=did
             raise
 

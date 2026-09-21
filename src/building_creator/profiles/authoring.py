@@ -45,7 +45,8 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
        'roof.slope':32 if 'ROOF_PITCHED' in defaults['capabilities'] else 0,
        'balcony.enabled':profile=='APARTMENT','vegetation.count':4,'lighting.energy':80,
        'aging.strength':.15,'material.style':'HYBRID','material.color':[.62,.64,.67,1],
-       'destruction.enabled':False,'authoring.mode':'AUTO'}
+       'destruction.enabled':False,'authoring.mode':'AUTO','optimization.component_budget':5000,
+       'optimization.allow_large_generation':False}
     p.update({'window.width':1.8,'window.height':1.5,'window.frame':.07,'window.mullions':1,
               'door.width':4 if profile=='FACTORY' else 1.8,'door.height':4.5 if profile=='FACTORY' else 2.2,
               'site.setback':0.,'site.orientation':0.,'massing.taper':0.,'massing.offset':0.,
@@ -59,7 +60,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     bid=building_id or new_id('bldg')
     now=datetime.now(timezone.utc).isoformat()
     doc={'$schema':'building-creator://schema/blueprint/1.0','schema_version':'1.0.0',
-         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.0','generator_api_version':1,
+         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.2','generator_api_version':1,
          'asset_schema_version':'1.0.0','plugin_sdk_version':'1.0.0'},
          'metadata':{'display_name':profile.title(),'created_at':now,'modified_at':now},
          'coordinate_system':{'unit':'METER','up_axis':'+Z','front_axis':'-Y','right_axis':'+X','handedness':'RIGHT_HANDED'},
@@ -156,6 +157,12 @@ def compile_blueprint(blueprint):
         return cid
     source_polygon=p['site.polygon'] if 'site.polygon' in p else archetype(p.get('building.archetype','RECTANGLE'),width,depth)
     polygon=setback(source_polygon,p.get('site.setback',0))
+    estimate=len(polygon)*floors*bays*(2 if p.get('balcony.enabled') else 1)+100
+    budget=int(p.get('optimization.component_budget',5000))
+    if budget<100 or budget>50000:
+        raise ValueError('Component budget must be between 100 and 50000')
+    if estimate>budget and not p.get('optimization.allow_large_generation',False):
+        raise ValueError(f'Estimated generation size {estimate} exceeds safety budget {budget}; reduce floors/bays or explicitly allow large generation')
     orientation=math.radians(p.get('site.orientation',0))
     polygon=[[x*math.cos(orientation)-y*math.sin(orientation),x*math.sin(orientation)+y*math.cos(orientation)] for x,y in polygon]
     footprint=add('site','FOOTPRINT','SITE.FOOTPRINT','SITE',params={'width_m':width,'depth_m':depth,'polygon':polygon})
@@ -175,6 +182,12 @@ def compile_blueprint(blueprint):
     for name,origin,w,angle in edges:
         from building_creator.profiles.facade import facade_settings,resolve_cell
         config=facade_settings(p,name,bays); region_bays=config['bays']; cells=[]; reserved=[]
+        explicit_region=(not p.get('facade.linked',True) and isinstance(p.get('facade.regions',{}).get(name),dict)
+                         and 'bays' in p.get('facade.regions',{}).get(name,{}))
+        if len(polygon)!=4 and not explicit_region:
+            target=max(.25,width/max(1,bays))
+            region_bays=max(1,min(region_bays,round(w/target)))
+            config=dict(config); config['bays']=region_bays
         facade=add('facade.'+name,'FACADE','FACADE.REGION.'+name.upper(),'FACADE',mass,origin,angle,
                    {'width_m':w,'height_m':floors*fh,'bay_count':region_bays})
         for floor in range(floors):
@@ -198,9 +211,10 @@ def compile_blueprint(blueprint):
                 slot=f'facade.{name}.floor.{floor+1:02}.bay.{bay+1:02}.'+('door' if default_door else 'window')
                 semantic=('OPENING.LOADING_DOCK' if classification=='DOOR_MAIN' and profile=='FACTORY' else
                     'OPENING.'+classification.replace('_','.') if classification!='WINDOW' else 'OPENING.WINDOW.RESIDENTIAL')
+                safe_frame=max(.001,min(config['frame'],min(ow,oh)*.2))
                 oid=add(slot,'OPENING',semantic,
                         'DOORS' if door else 'OPENINGS',facade,position,angle,
-                        {'width_m':ow,'height_m':oh,'frame_m':config['frame'],'mullions':config['mullions'],
+                        {'width_m':ow,'height_m':oh,'frame_m':safe_frame,'mullions':config['mullions'],
                          'facade_rect':[u-ow/2,v-oh/2,u+ow/2,v+oh/2]})
                 if door:
                     if classification=='DOOR_MAIN':

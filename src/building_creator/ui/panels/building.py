@@ -13,7 +13,11 @@ class BC_PT_building(bpy.types.Panel):
     bl_category='Building Creator'
 
     def draw(self,context):
-        layout=self.layout; settings=context.scene.bc_settings; language=settings.language
+        from building_creator.operators.building import authoring_scene, selected_id
+        layout=self.layout; source_scene=authoring_scene(context,selected_id(context)); settings=source_scene.bc_settings; language=settings.language
+        if context.scene.get('bc_preview'):
+            banner=layout.box(); banner.label(text='Preview scene (read-only) / 미리보기 장면 (읽기 전용)',icon='INFO')
+            banner.operator('building_creator.action',text='Return to authoring scene / 편집 장면으로 돌아가기').action='RETURN_SOURCE'
         layout.prop(settings,'language',text='Language / 언어')
         layout.prop(settings,'profile',text=tr('profile',language))
         layout.operator('building_creator.generate',text=tr('create',language),icon='ADD').new_building=True
@@ -59,14 +63,34 @@ class BC_PT_building(bpy.types.Panel):
             layout.prop(settings,field,text=tr(labels.get(field,field),language))
         if stage=='SITE':
             layout.operator('building_creator.action',text='Use selected boundary / 선택 경계선 사용',icon='CURVE_PATH').action='CAPTURE_SITE'
-        layout.operator('building_creator.edit_json',text=tr('advanced',language),icon='PREFERENCES')
+        advanced=layout.box()
+        advanced.prop(settings,'show_advanced',text=tr('advanced',language),icon='DISCLOSURE_TRI_DOWN' if settings.show_advanced else 'DISCLOSURE_TRI_RIGHT')
+        if settings.show_advanced:
+            advanced_fields={
+                'SITE':['site_setback','site_orientation'],
+                'MASSING':['massing_taper','massing_offset','podium','mechanical','penthouse'],
+                'FACADE':['facade_linked','window_width','window_height','door_width','door_height','frame','mullions'],
+                'DOORS':['door_width','door_height','frame'],
+                'OPENINGS':['window_width','window_height','frame','mullions'],
+                'ROOF':['roof_parapet'],
+                'FIXTURES':['fixture_type'],
+                'MEP':['mep_radius','mep_support_spacing'],
+                'MATERIALS':['material_style','material_mapping','material_roughness','material_metallic'],
+                'AGING':['aging_kind'],
+                'VEGETATION':['vegetation_spacing','vegetation_setback'],
+                'LIGHTING':['window_glow'],
+                'DESTRUCTION':['destruction_state','destruction_severity'],
+            }.get(stage,[])
+            for field in advanced_fields:
+                advanced.prop(settings,field)
+            advanced.operator('building_creator.edit_json',text='Expert JSON / 전문가 JSON',icon='TEXT').target='PARAMETERS'
         row=layout.row()
         row.operator('building_creator.action',text=tr('preview',language)).action='PREVIEW'
-        row.operator('building_creator.generate',text=tr('regenerate',language),icon='FILE_REFRESH')
+        apply=row.operator('building_creator.generate',text=tr('regenerate',language),icon='FILE_REFRESH')
+        apply.new_building=False
         layout.operator('building_creator.action',text='Preview scene / 미리보기 장면').action='SANDBOX'
         from building_creator.ui.help.content import stage_help
         from building_creator.blender.adapters.execution import load_blueprint
-        from building_creator.operators.building import selected_id
         blueprint=load_blueprint(selected_id(context))
         document=blueprint.to_dict() if blueprint else {}
         stages=document.get('stage_graph',{}).get('nodes',{})

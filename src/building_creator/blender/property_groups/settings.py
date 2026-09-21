@@ -39,7 +39,36 @@ class BCSettings(bpy.types.PropertyGroup):
     width: FloatProperty(default=18,min=2,max=1000)
     depth: FloatProperty(default=10,min=2,max=1000)
     bays: IntProperty(default=4,min=1,max=100)
-    seed: IntProperty(default=1,min=0)
+    seed: IntProperty(default=1,min=0,max=2147483647)
+    show_advanced: BoolProperty(default=False)
+    site_setback: FloatProperty(default=0,min=0,max=100,subtype='DISTANCE')
+    site_orientation: FloatProperty(default=0,min=-180,max=180,subtype='ANGLE')
+    massing_taper: FloatProperty(default=0,min=0,max=.8)
+    massing_offset: FloatProperty(default=0,min=-100,max=100,subtype='DISTANCE')
+    podium: BoolProperty(default=False)
+    mechanical: BoolProperty(default=False)
+    penthouse: BoolProperty(default=False)
+    facade_linked: BoolProperty(default=True)
+    window_width: FloatProperty(default=1.8,min=.05,max=50,subtype='DISTANCE')
+    window_height: FloatProperty(default=1.5,min=.05,max=50,subtype='DISTANCE')
+    door_width: FloatProperty(default=1.8,min=.05,max=50,subtype='DISTANCE')
+    door_height: FloatProperty(default=2.2,min=.05,max=50,subtype='DISTANCE')
+    frame: FloatProperty(default=.07,min=.001,max=5,subtype='DISTANCE')
+    mullions: IntProperty(default=1,min=0,max=32)
+    roof_parapet: FloatProperty(default=.6,min=0,max=10,subtype='DISTANCE')
+    fixture_type: EnumProperty(items=[('AC','AC',''),('VENT','Vent / 환기',''),('METER','Meter / 계량기',''),('CCTV','CCTV',''),('ANTENNA','Antenna / 안테나','')],default='AC')
+    mep_radius: FloatProperty(default=.06,min=.005,max=2,subtype='DISTANCE')
+    mep_support_spacing: FloatProperty(default=1.5,min=.1,max=20,subtype='DISTANCE')
+    material_style: EnumProperty(items=[('NPR','NPR',''),('HYBRID','Hybrid / 혼합',''),('PBR','PBR','')],default='HYBRID')
+    material_mapping: EnumProperty(items=[('UV','UV',''),('OBJECT','Object',''),('GENERATED','Generated',''),('TRIPLANAR','Triplanar','')],default='OBJECT')
+    material_roughness: FloatProperty(default=.65,min=0,max=1)
+    material_metallic: FloatProperty(default=0,min=0,max=1)
+    aging_kind: EnumProperty(items=[('DIRT','Dirt / 먼지',''),('RUST','Rust / 녹',''),('LEAK','Leak / 누수',''),('STAIN','Stain / 얼룩',''),('PAINT_WEAR','Paint wear / 도장 마모',''),('CRACK','Crack / 표면 균열','')],default='DIRT')
+    vegetation_spacing: FloatProperty(default=1.2,min=.1,max=50,subtype='DISTANCE')
+    vegetation_setback: FloatProperty(default=1.2,min=0,max=100,subtype='DISTANCE')
+    window_glow: FloatProperty(default=.25,min=0,max=100)
+    destruction_state: EnumProperty(items=[('SURFACE','Surface / 표면',''),('CRACK','Crack / 균열',''),('SPALL','Spall / 박락',''),('BREACH','Breach / 파공',''),('COLLAPSE','Collapse / 붕괴','')],default='SURFACE')
+    destruction_severity: FloatProperty(default=.5,min=0,max=1)
     slope: FloatProperty(default=0,min=0,max=75)
     balcony: BoolProperty(default=True)
     vegetation: IntProperty(default=4,min=0,max=25000)
@@ -61,7 +90,16 @@ class BCSettings(bpy.types.PropertyGroup):
 PARAMETERS={'floors':'building.floor_count','floor_height':'building.floor_height','width':'site.width',
             'depth':'site.depth','bays':'facade.bays','seed':'building.seed','slope':'roof.slope',
             'balcony':'balcony.enabled','vegetation':'vegetation.count','aging':'aging.strength',
-            'energy':'lighting.energy','color':'material.color','damage':'destruction.enabled','mode':'authoring.mode'}
+            'energy':'lighting.energy','color':'material.color','damage':'destruction.enabled','mode':'authoring.mode',
+            'site_setback':'site.setback','site_orientation':'site.orientation',
+            'massing_taper':'massing.taper','massing_offset':'massing.offset','podium':'massing.podium',
+            'mechanical':'massing.mechanical','penthouse':'massing.penthouse','facade_linked':'facade.linked',
+            'window_width':'window.width','window_height':'window.height','door_width':'door.width','door_height':'door.height',
+            'frame':'window.frame','mullions':'window.mullions','roof_parapet':'roof.parapet','fixture_type':'fixture.type',
+            'mep_radius':'mep.radius','mep_support_spacing':'mep.support_spacing','material_style':'material.style',
+            'material_mapping':'material.mapping','material_roughness':'material.roughness','material_metallic':'material.metallic',
+            'aging_kind':'aging.kind','vegetation_spacing':'vegetation.spacing','vegetation_setback':'vegetation.setback',
+            'window_glow':'lighting.window_glow','destruction_state':'destruction.state','destruction_severity':'destruction.severity'}
 
 
 def parameter_values(settings,baseline=None):

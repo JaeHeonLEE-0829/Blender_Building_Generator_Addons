@@ -34,9 +34,10 @@ class WorkflowTests(unittest.TestCase):
     def test_preview_is_separate_and_canonical_text_untouched(self):
         bp,plan,_=self.service.generate(self.blueprint())
         original=load_blueprint(bp.building_id).hash; count=len(self.scene.objects)
-        preview,preview_plan,_=build_preview(bp,self.diag)
+        preview,preview_plan,_=build_preview(bp,self.diag,source_scene=self.scene)
         self.assertNotEqual(bp.building_id,preview_plan.building_id)
-        self.assertTrue(preview['bc_preview']); self.assertEqual(count,len(self.scene.objects))
+        self.assertTrue(preview['bc_preview']); self.assertEqual(bp.building_id,preview['bc_preview_source_id'])
+        self.assertEqual(self.scene.name,preview['bc_preview_source_scene']); self.assertEqual(count,len(self.scene.objects))
         self.assertEqual(original,load_blueprint(bp.building_id).hash)
         clear_preview(); self.assertEqual(original,load_blueprint(bp.building_id).hash)
 

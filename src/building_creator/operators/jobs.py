@@ -9,7 +9,7 @@ from building_creator.blender.property_groups.settings import parameter_values,s
 from building_creator.application.services.building import BuildingService
 from building_creator.application.services.transaction import BuildingTransaction
 from building_creator.profiles.authoring import create_blueprint
-from building_creator.operators.building import selected_id
+from building_creator.operators.building import selected_id,authoring_scene
 
 _active=set()
 
@@ -26,9 +26,15 @@ class BC_OT_generate(bpy.types.Operator):
     new_building: BoolProperty(default=False)
 
     def execute(self,context):
-        settings=context.scene.bc_settings
+        if _active:
+            self.report({'WARNING'},'Building generation is already running / 건물 생성이 이미 진행 중입니다')
+            return {'CANCELLED'}
+        bid=selected_id(context); self._scene=authoring_scene(context,bid)
+        if self._scene is not context.scene:
+            context.window.scene=self._scene
+        settings=self._scene.bc_settings
         self._diag=runtime.diagnostics(); self._cancelled=False; self._steps=None; self._guard=None
-        self._pool=None; self._timer=None; self._scene=context.scene
+        self._pool=None; self._timer=None
         try:
             if self.new_building:
                 blueprint=create_blueprint(settings.profile,seed=settings.seed); self._previous=None
@@ -36,7 +42,7 @@ class BC_OT_generate(bpy.types.Operator):
                 bid=selected_id(context); blueprint=load_blueprint(bid); self._previous=load_plan(bid)
                 if blueprint is None or self._previous is None:
                     raise ValueError('No editable building')
-                svc=runtime.service(context.scene)
+                svc=runtime.service(self._scene)
                 if svc.health(blueprint,self._previous):
                     raise ValueError('Resolve external edits or missing bindings first')
                 blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
@@ -80,7 +86,7 @@ class BC_OT_generate(bpy.types.Operator):
             self._finish(context); return {'FINISHED'}
         except Exception as exc:
             self._diag.report('BC.GEN.OPERATION_FAILED',getattr(exc,'diagnostic_context',self._context),
-                              actual=type(exc).__name__,cause=getattr(exc,'diagnostic_id',None))
+                              actual=type(exc).__name__,cause=getattr(exc,'diagnostic_id',None),details={'message':str(exc)})
             self.report({'ERROR'},str(exc)); self._finish(context); return {'CANCELLED'}
         return {'RUNNING_MODAL'}
 

@@ -11,7 +11,7 @@ from building_creator.blender import runtime
 from building_creator.blender.adapters.execution import load_blueprint,load_plan
 from building_creator.blender.property_groups.settings import synchronize
 from building_creator.profiles.authoring import create_blueprint
-from building_creator.operators.building import component_edit
+from building_creator.operators.building import component_edit,selected_id,authoring_scene
 
 
 class AuthoringUITests(unittest.TestCase):
@@ -81,6 +81,20 @@ class AuthoringUITests(unittest.TestCase):
             self.assertEqual({'FINISHED'},bpy.ops.building_creator.inspect(kind=kind))
             report=next(text for text in bpy.data.texts if text.get('bc_inspector_kind')==kind)
             self.assertIn(self.blueprint.building_id,report.as_string())
+
+    def test_preview_scene_keeps_authoritative_building_context(self):
+        from building_creator.blender.preview.sandbox import build_preview,clear_preview
+        preview,_,_=build_preview(self.blueprint,runtime.diagnostics(),source_scene=self.scene)
+        bpy.context.window.scene=preview
+        candidate=next(obj for obj in preview.objects if obj.get('bc_component_id')==self.obj.get('bc_component_id'))
+        preview.view_layers[0].objects.active=candidate; candidate.select_set(True)
+        self.assertEqual(self.blueprint.building_id,selected_id(bpy.context))
+        self.assertEqual(self.scene,authoring_scene(bpy.context,self.blueprint.building_id))
+        self.assertEqual({'FINISHED'},bpy.ops.building_creator.inspect(kind='COMPONENT'))
+        self.assertEqual({'FINISHED'},bpy.ops.building_creator.action(action='PREVIEW'))
+        self.assertEqual({'FINISHED'},bpy.ops.building_creator.action(action='RETURN_SOURCE'))
+        self.assertEqual(self.scene,bpy.context.window.scene)
+        clear_preview()
 
     def test_detached_seed_edit_rejected_without_changing_input(self):
         cid=self.obj['bc_component_id']

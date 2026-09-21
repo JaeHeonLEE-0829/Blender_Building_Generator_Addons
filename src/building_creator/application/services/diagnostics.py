@@ -184,7 +184,7 @@ class Diagnostics:
                                   **self._stamp(), state=state, context=ids,
                                   transaction_id=ids['transaction_id'], details=compact(details or {})))
 
-    def report(self, code, context, expected=None, actual=None, severity='ERROR', cause=None):
+    def report(self, code, context, expected=None, actual=None, severity='ERROR', cause=None, details=None):
         if not self.enabled:
             return None
         with self._lock:
@@ -216,7 +216,7 @@ class Diagnostics:
                           context=ids, message_key=code, cause_diagnostic_id=cause,
                           expected=compact(expected), actual=compact(actual), affected_count=1,
                           sample_component_ids=[ids['component_id']] if 'component_id' in ids else [],
-                          suppressed_duplicates=0, fingerprint=fingerprint, details={})
+                          suppressed_duplicates=0, fingerprint=fingerprint, details=compact(details or {}))
             validate(record, 'diagnostic')
             self._diagnostics[did] = record
             self._fingerprints[fingerprint] = did
@@ -305,7 +305,7 @@ class Diagnostics:
                          f"{incident['affected_count']} affected ({incident['incident_id']})")
         return '\n'.join(lines)
 
-    def export(self, path, manifests=None, environment=None, addon_version='0.7.0',
+    def export(self, path, manifests=None, environment=None, addon_version='0.7.2',
                blender_version='unavailable', context=None):
         """Write only generated text evidence, never follow source paths or read assets."""
         entries = []
