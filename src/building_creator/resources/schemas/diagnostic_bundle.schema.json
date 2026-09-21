@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "building-creator://schema/diagnostic-bundle/1.0",
+  "title": "Building Creator Diagnostic Bundle Manifest 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "const": "building-creator://schema/diagnostic-bundle/1.0"
+    },
+    "bundle_format_version": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+    },
+    "bundle_id": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/diagnosticBundleId"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "session_id": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/sessionId"
+    },
+    "privacy_mode": {
+      "type": "string",
+      "enum": [
+        "DEFAULT_SANITIZED",
+        "DETAILED_SANITIZED"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "addon_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "blender_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "diagnostic_schema_id": {
+          "const": "building-creator://schema/diagnostic/1.0"
+        }
+      },
+      "required": [
+        "addon_version",
+        "blender_version",
+        "diagnostic_schema_id"
+      ]
+    },
+    "incident_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/incidentId"
+      },
+      "uniqueItems": true
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "SESSION",
+              "EVENTS",
+              "INCIDENTS",
+              "ENVIRONMENT",
+              "OPERATION",
+              "BLUEPRINT_MANIFEST",
+              "PLAN_MANIFEST",
+              "CHANGESET_MANIFEST",
+              "EXECUTION_RECEIPT",
+              "BINDING_MANIFEST",
+              "REPORT",
+              "OTHER"
+            ]
+          },
+          "relative_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "$ref": "building-creator://schema/common/1.0#/$defs/sha256"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sanitized": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "role",
+          "relative_path",
+          "sha256",
+          "size_bytes",
+          "sanitized"
+        ]
+      }
+    },
+    "redaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "absolute_paths_removed": {
+          "type": "boolean"
+        },
+        "binary_assets_omitted": {
+          "type": "boolean"
+        },
+        "full_blueprint_included": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "absolute_paths_removed",
+        "binary_assets_omitted",
+        "full_blueprint_included",
+        "notes"
+      ]
+    },
+    "extensions": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/extensions"
+    }
+  },
+  "required": [
+    "$schema",
+    "bundle_format_version",
+    "bundle_id",
+    "created_at",
+    "session_id",
+    "privacy_mode",
+    "source",
+    "incident_ids",
+    "files",
+    "redaction",
+    "extensions"
+  ]
+}

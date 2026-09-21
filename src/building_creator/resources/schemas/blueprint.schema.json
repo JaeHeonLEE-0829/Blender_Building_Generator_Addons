@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "building-creator://schema/blueprint/1.0",
+  "title": "Building Creator Blueprint 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+    },
+    "building_id": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/buildingId"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "generator": {
+      "$ref": "building-creator://schema/blueprint/1.0#/$defs/generatorMeta"
+    },
+    "metadata": {
+      "$ref": "building-creator://schema/blueprint/1.0#/$defs/metadata"
+    },
+    "coordinate_system": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/coordinateSystem"
+    },
+    "profile_stack": {
+      "type": "array",
+      "items": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/profileRef"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_]*$"
+      },
+      "uniqueItems": true
+    },
+    "stage_graph": {
+      "$ref": "building-creator://schema/blueprint/1.0#/$defs/stageGraph"
+    },
+    "parameters": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/parameterKey"
+      },
+      "additionalProperties": true
+    },
+    "components": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+      },
+      "additionalProperties": {
+        "$ref": "building-creator://schema/component/1.0"
+      }
+    },
+    "rules": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/ruleId"
+      },
+      "additionalProperties": {
+        "$ref": "building-creator://schema/rule/1.0"
+      }
+    },
+    "distributions": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/distributionId"
+      },
+      "additionalProperties": {
+        "$ref": "building-creator://schema/distribution/1.0"
+      }
+    },
+    "asset_bindings": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+      },
+      "additionalProperties": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/assetBinding"
+      }
+    },
+    "overrides": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/parameterKey"
+      },
+      "additionalProperties": {
+        "$ref": "building-creator://schema/blueprint/1.0#/$defs/overrideEntry"
+      }
+    },
+    "snapshots": {
+      "type": "array",
+      "items": {
+        "$ref": "building-creator://schema/common/1.0#/$defs/snapshot"
+      }
+    },
+    "extensions": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/extensions"
+    },
+    "$schema": {
+      "const": "building-creator://schema/blueprint/1.0"
+    }
+  },
+  "required": [
+    "$schema",
+    "schema_version",
+    "building_id",
+    "revision",
+    "generator",
+    "metadata",
+    "coordinate_system",
+    "profile_stack",
+    "capabilities",
+    "stage_graph",
+    "parameters",
+    "components",
+    "rules",
+    "distributions",
+    "asset_bindings",
+    "overrides",
+    "extensions"
+  ],
+  "$defs": {
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "modified_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "author": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "document_hash": {
+          "anyOf": [
+            {
+              "$ref": "building-creator://schema/common/1.0#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "display_name",
+        "created_at",
+        "modified_at"
+      ]
+    },
+    "generatorMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "addon_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "generator_api_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "asset_schema_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "plugin_sdk_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        }
+      },
+      "required": [
+        "addon_version",
+        "generator_api_version",
+        "asset_schema_version",
+        "plugin_sdk_version"
+      ]
+    },
+    "stageGraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "building-creator://schema/common/1.0#/$defs/stageId"
+          },
+          "additionalProperties": {
+            "$ref": "building-creator://schema/stage/1.0"
+          }
+        }
+      },
+      "required": [
+        "nodes"
+      ]
+    },
+    "overrideEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "OVERRIDDEN",
+            "LOCKED_OVERRIDE"
+          ]
+        },
+        "value": {},
+        "source": {
+          "type": "string",
+          "enum": [
+            "USER",
+            "PROJECT",
+            "MIGRATION"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "value",
+        "source"
+      ]
+    }
+  }
+}

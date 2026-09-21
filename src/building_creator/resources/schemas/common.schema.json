@@ -1,0 +1,375 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "building-creator://schema/common/1.0",
+  "title": "Building Creator Common Definitions 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "$defs": {
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "semverRange": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$"
+    },
+    "buildingId": {
+      "type": "string",
+      "pattern": "^bldg_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "componentId": {
+      "type": "string",
+      "pattern": "^cmp_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "stageId": {
+      "type": "string",
+      "pattern": "^stg_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "assetId": {
+      "type": "string",
+      "pattern": "^ast_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "profileId": {
+      "type": "string",
+      "pattern": "^prof_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "ruleId": {
+      "type": "string",
+      "pattern": "^rule_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "distributionId": {
+      "type": "string",
+      "pattern": "^dist_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "transactionId": {
+      "type": "string",
+      "pattern": "^txn_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "jobId": {
+      "type": "string",
+      "pattern": "^job_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "anchorId": {
+      "type": "string",
+      "pattern": "^anc_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "portId": {
+      "type": "string",
+      "pattern": "^port_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "snapshotId": {
+      "type": "string",
+      "pattern": "^snap_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "clearanceId": {
+      "type": "string",
+      "pattern": "^clr_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "semantic": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Z][A-Z0-9_]*)*$"
+    },
+    "parameterKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*$"
+    },
+    "referenceKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$"
+    },
+    "localizedString": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z]{2}(?:_[A-Z]{2})?$": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "quat": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "coordinateSystem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "unit": {
+          "const": "METER"
+        },
+        "up_axis": {
+          "const": "+Z"
+        },
+        "front_axis": {
+          "const": "-Y"
+        },
+        "right_axis": {
+          "const": "+X"
+        },
+        "handedness": {
+          "const": "RIGHT_HANDED"
+        }
+      },
+      "required": [
+        "unit",
+        "up_axis",
+        "front_axis",
+        "right_axis",
+        "handedness"
+      ]
+    },
+    "transform": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space": {
+          "type": "string",
+          "enum": [
+            "BUILDING",
+            "FACADE",
+            "ASSET",
+            "LOCAL",
+            "WORLD"
+          ]
+        },
+        "position": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/vec3"
+        },
+        "rotation_quaternion": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/quat"
+        },
+        "scale": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/vec3"
+        }
+      },
+      "required": [
+        "space",
+        "position",
+        "rotation_quaternion",
+        "scale"
+      ]
+    },
+    "dirtyDomain": {
+      "type": "string",
+      "enum": [
+        "GEOMETRY",
+        "SEMANTIC",
+        "PLACEMENT",
+        "ROUTE",
+        "MATERIAL",
+        "LIGHTING",
+        "PHYSICS",
+        "OPTIMIZATION"
+      ]
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "INFO",
+        "WARNING",
+        "ERROR",
+        "CRITICAL"
+      ]
+    },
+    "profileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/profileId"
+        },
+        "version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "profile_id",
+        "version",
+        "enabled",
+        "priority"
+      ]
+    },
+    "generatorRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+        },
+        "version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "api_version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ]
+    },
+    "assetBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/assetId"
+        },
+        "asset_version": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/semver"
+        },
+        "content_hash": {
+          "anyOf": [
+            {
+              "$ref": "building-creator://schema/common/1.0#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "binding_mode": {
+          "type": "string",
+          "enum": [
+            "AUTO",
+            "EXACT"
+          ],
+          "default": "AUTO"
+        },
+        "resolver_score": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "asset_id",
+        "asset_version",
+        "binding_mode"
+      ]
+    },
+    "extensions": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+      },
+      "additionalProperties": true
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snapshot_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/snapshotId"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "TRANSACTION",
+            "MANUAL",
+            "BOOKMARK",
+            "FINISH",
+            "MIGRATION",
+            "RECOVERY"
+          ]
+        },
+        "blueprint_hash": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/sha256"
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "snapshot_id",
+        "revision",
+        "created_at",
+        "reason",
+        "blueprint_hash"
+      ]
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^ses_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "operationId": {
+      "type": "string",
+      "pattern": "^op_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "spanId": {
+      "type": "string",
+      "pattern": "^spn_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "diagnosticId": {
+      "type": "string",
+      "pattern": "^diag_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "incidentId": {
+      "type": "string",
+      "pattern": "^inc_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "diagnosticBundleId": {
+      "type": "string",
+      "pattern": "^dbundle_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    }
+  }
+}

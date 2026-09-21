@@ -1,0 +1,280 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "building-creator://schema/component/1.0",
+  "title": "Building Creator Component 1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "component_id": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+    },
+    "component_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "semantic": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/semantic"
+    },
+    "slot_key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "host_id": {
+      "anyOf": [
+        {
+          "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "transform": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/transform"
+    },
+    "state": {
+      "$ref": "building-creator://schema/component/1.0#/$defs/state"
+    },
+    "generator": {
+      "anyOf": [
+        {
+          "$ref": "building-creator://schema/common/1.0#/$defs/generatorRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "anchors": {
+      "type": "array",
+      "items": {
+        "$ref": "building-creator://schema/component/1.0#/$defs/anchor"
+      }
+    },
+    "ports": {
+      "type": "array",
+      "items": {
+        "$ref": "building-creator://schema/component/1.0#/$defs/port"
+      }
+    },
+    "clearances": {
+      "type": "array",
+      "items": {
+        "$ref": "building-creator://schema/component/1.0#/$defs/clearance"
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "building-creator://schema/component/1.0#/$defs/dependency"
+      }
+    },
+    "extensions": {
+      "$ref": "building-creator://schema/common/1.0#/$defs/extensions"
+    }
+  },
+  "required": [
+    "component_id",
+    "component_type",
+    "semantic",
+    "transform",
+    "state",
+    "parameters",
+    "anchors",
+    "ports",
+    "clearances",
+    "dependencies"
+  ],
+  "$defs": {
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "type": "string",
+          "enum": [
+            "PLANNED",
+            "GENERATED",
+            "DETACHED",
+            "MISSING"
+          ]
+        },
+        "override": {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "OVERRIDDEN",
+            "LOCKED_OVERRIDE",
+            "EXTERNAL_MODIFIED"
+          ]
+        },
+        "lock": {
+          "type": "string",
+          "enum": [
+            "UNLOCKED",
+            "LOCKED"
+          ]
+        },
+        "health": {
+          "type": "string",
+          "enum": [
+            "VALID",
+            "WARNING",
+            "ERROR"
+          ]
+        }
+      },
+      "required": [
+        "generation",
+        "override",
+        "lock",
+        "health"
+      ]
+    },
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "anchor_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/anchorId"
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transform": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/transform"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "anchor_id",
+        "role",
+        "transform"
+      ]
+    },
+    "port": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/portId"
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transform": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/transform"
+        },
+        "direction": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/vec3"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "capacity": {},
+        "compatible_route_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "port_id",
+        "type",
+        "transform",
+        "direction",
+        "required"
+      ]
+    },
+    "clearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clearance_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/clearanceId"
+        },
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "ACCESS",
+            "MAINTENANCE",
+            "NO_PLACEMENT",
+            "SAFETY",
+            "DOOR_SWING",
+            "CUSTOM"
+          ]
+        },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "BOX",
+            "CYLINDER",
+            "CAPSULE",
+            "CUSTOM"
+          ]
+        },
+        "transform": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/transform"
+        },
+        "dimensions": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/vec3"
+        }
+      },
+      "required": [
+        "clearance_id",
+        "purpose",
+        "shape",
+        "transform",
+        "dimensions"
+      ]
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target_component_id": {
+          "$ref": "building-creator://schema/common/1.0#/$defs/componentId"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "GEOMETRY",
+            "SEMANTIC",
+            "PLACEMENT",
+            "MATERIAL",
+            "ROUTE",
+            "PHYSICS"
+          ]
+        },
+        "required": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "target_component_id",
+        "type"
+      ]
+    }
+  }
+}
