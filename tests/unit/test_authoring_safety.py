@@ -6,6 +6,8 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'src'))
 from building_creator.profiles.authoring import create_blueprint
+from building_creator.application.services.building import BuildingService
+from building_creator.application.services.diagnostics import Diagnostics
 
 
 class AuthoringSafetyTests(unittest.TestCase):
@@ -35,6 +37,35 @@ class AuthoringSafetyTests(unittest.TestCase):
             p=component['parameters']
             self.assertGreater(p['width_m'],2*p['frame_m'])
             self.assertGreater(p['height_m'],2*p['frame_m'])
+
+    def test_custom_boundary_plans_mep_without_false_port_collision(self):
+        polygon=[[-6,-3],[0,-4],[6,-2],[7,2],[2,4],[-5,3]]
+        blueprint=create_blueprint('APARTMENT',parameters={
+            'site.polygon':polygon,
+            'building.floor_count':2,
+            'facade.bays':3,
+            'balcony.enabled':False,
+            'vegetation.count':0,
+        })
+        compiled,plan,changes=BuildingService(None,Diagnostics()).prepare(blueprint)
+        self.assertEqual(compiled.building_id,plan.building_id)
+        self.assertTrue(any(c.payload['component']['component_type']=='MEP_ROUTE' for c in plan.components))
+        self.assertTrue(changes.changes)
+
+    def test_guided_entrance_and_structure_settings_compile(self):
+        blueprint=create_blueprint('APARTMENT',parameters={
+            'building.floor_count':2,
+            'facade.bays':4,
+            'entrance.facade':'right',
+            'entrance.bay':1,
+            'structure.columns_enabled':False,
+            'vegetation.count':0,
+        })
+        doc=blueprint.to_dict()
+        door=next(c for c in doc['components'].values() if c['semantic']=='OPENING.DOOR.MAIN')
+        self.assertIn('facade.right.floor.01.bay.01',door['slot_key'])
+        mass=next(c for c in doc['components'].values() if c['component_type']=='MASSING' and not c['parameters'].get('detail_volume'))
+        self.assertFalse(mass['parameters']['columns_enabled'])
 
 
 if __name__=='__main__':
