@@ -1,0 +1,95 @@
+name: Release Building Creator
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "release/VERSION"
+      - "release/v*.md"
+      - ".github/workflows/release.yml"
+      - "tools/package_addon.py"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read release version
+        id: version
+        shell: bash
+        run: |
+          VERSION="$(tr -d '\r\n' < release/VERSION)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify source version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          version=Path("release/VERSION").read_text().strip()
+          init=Path("src/building_creator/__init__.py").read_text(encoding="utf-8")
+          tree=ast.parse(init)
+          bl_info=None
+          for node in tree.body:
+              if isinstance(node,ast.Assign):
+                  for target in node.targets:
+                      if isinstance(target,ast.Name) and target.id=="bl_info":
+                          bl_info=ast.literal_eval(node.value)
+          if not bl_info:
+              raise SystemExit("bl_info not found")
+          actual=".".join(map(str,bl_info["version"]))
+          if actual != version:
+              raise SystemExit(f"release/VERSION={version} but bl_info version={actual}")
+          print(f"Version verified: {version}")
+          PY
+
+      - name: Install development validator
+        run: python -m pip install --disable-pip-version-check jsonschema
+
+      - name: Run release gates
+        shell: bash
+        run: |
+          python tools/verify_repo.py --strict
+          python tools/verify_schemas.py
+          python tools/verify_fixtures.py --require-jsonschema
+          python -m unittest discover -s tests/unit -p "test_*.py"
+          python -m compileall -q src tools
+
+      - name: Package add-on
+        shell: bash
+        run: |
+          python tools/package_addon.py
+          test -f "dist/building_creator-${{ steps.version.outputs.version }}.zip"
+          cd dist
+          sha256sum "building_creator-${{ steps.version.outputs.version }}.zip" > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION="${{ steps.version.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$TAG" \
+            "dist/building_creator-$VERSION.zip" \
+            "dist/SHA256SUMS.txt" \
+            --target "$GITHUB_SHA" \
+            --title "Building Creator v$VERSION" \
+            --notes-file "release/v$VERSION.md"
