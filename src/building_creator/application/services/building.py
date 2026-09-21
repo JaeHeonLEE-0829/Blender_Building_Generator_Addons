@@ -13,12 +13,14 @@ from building_creator.core.values import digest,stable_id,Transform,canonical_js
 
 
 class BuildingService:
-    def __init__(self,adapter,diagnostics,generator=None,assets=None,events=None,cache=None):
+    def __init__(self,adapter,diagnostics,generator=None,assets=None,events=None,cache=None,asset_realizations=None):
         self.adapter=adapter; self.diagnostics=diagnostics
         from building_creator.application.services.extensions import generator as extension_generator,asset_providers
         self.generator=generator or extension_generator()
         self.assets=assets or AssetRegistry()
         asset_providers(self.assets)
+        import copy
+        self.asset_realizations=copy.deepcopy(asset_realizations or {})
         from building_creator.application.services.cache import PlanCache
         from building_creator.application.events.bus import EventBus
         self.cache=cache if cache is not None else PlanCache()
@@ -91,13 +93,26 @@ class BuildingService:
         document=blueprint.to_dict(); geometries={}; port_remap={}
         for cid,binding in document['asset_bindings'].items():
             component=document['components'][cid]
+            parameters=document['parameters']; local=component['parameters']
+            host=document['components'].get(component.get('host_id'),{})
+            dimensions=local.get('dimensions')
+            if dimensions is None and 'width_m' in local and 'height_m' in local:
+                dimensions=[local['width_m'],local.get('depth_m',.24),local['height_m']]
             resolution=AssetResolver(self.assets).resolve({'semantic':component['semantic'],
-                'building_type':document['parameters'].get('building.type'),
-                'capabilities':document['capabilities']},binding=binding,seed=component.get('seed',0))
+                'building_type':parameters.get('building.type'),'host':host.get('semantic'),
+                'architectural_style':parameters.get('building.style',parameters.get('architectural.style')),
+                'region':parameters.get('building.region',parameters.get('region')),
+                'era':parameters.get('building.era',parameters.get('era')),
+                'render_style':parameters.get('material.mode',parameters.get('material.style','HYBRID')),
+                'dimensions':dimensions,'capabilities':document['capabilities']},binding=binding,seed=component.get('seed',0))
             if not resolution.ok:
                 raise ValueError('Asset resolution failed: '+','.join(resolution.reasons))
             asset=resolution.asset.to_dict()
             geometry=copy.deepcopy(asset.get('extensions',{}).get('org.buildingcreator.geometry'))
+            if geometry is None:
+                geometry=copy.deepcopy(self.asset_realizations.get((asset['asset_id'],asset['version'])))
+                if geometry and 'error' in geometry:
+                    raise ValueError('Asset source unavailable: '+geometry['error'])
             if geometry is None:
                 raise ValueError('Asset source requires a registered realization provider')
             geometry['asset_binding']=resolution.binding
@@ -105,7 +120,8 @@ class BuildingService:
             if geometry.get('kind')=='MESH':
                 geometry['vertices']=[transform_point(v,adapter) for v in geometry['vertices']]
             geometries[cid]=geometry
-            if component['state']['generation']=='DETACHED' or component['state']['lock']=='LOCKED':
+            if (component['state']['generation']=='DETACHED' or component['state']['lock']=='LOCKED' or
+                    component['state']['override']!='NONE'):
                 continue
             for source,target,id_key,prefix in [('anchors','anchors','anchor_id','anc'),
                     ('ports','ports','port_id','port'),('clearance','clearances','clearance_id','clr')]:
@@ -114,14 +130,21 @@ class BuildingService:
                 values=copy.deepcopy(asset[source])
                 for item in values:
                     item[id_key]=stable_id(prefix,cid,asset['asset_id'],item[id_key])
-                    item['transform']=self.compose_asset_transform(adapter,item['transform'])
                     if target=='clearances':
-                        item['dimensions']=[abs(adapter['scale'][i])*v for i,v in enumerate(item['dimensions'])]
+                        from building_creator.core.semantic.spatial import clearance_bounds
+                        low,high=clearance_bounds({'transform':adapter},item)
+                        item['shape']='BOX'
+                        item['dimensions']=[high[i]-low[i] for i in range(3)]
+                        item['transform']=Transform(tuple((low[i]+high[i])/2 for i in range(3)),space='LOCAL').to_dict()
+                    else:
+                        item['transform']=self.compose_asset_transform(adapter,item['transform'])
                     if target=='ports':
                         origin=transform_point((0,0,0),adapter)
                         endpoint=transform_point(item['direction'],adapter)
                         direction=[endpoint[i]-origin[i] for i in range(3)]
                         length=sum(v*v for v in direction)**.5
+                        if length<1e-12:
+                            raise ValueError('Asset adapter collapses port direction')
                         item['direction']=[v/length for v in direction]
                 if target=='ports':
                     for old in component['ports']:
@@ -151,9 +174,13 @@ class BuildingService:
         if previous:
             issues=reconcile(previous,self.adapter.bindings(blueprint.building_id))
             if issues:
+                root=None
                 for code,cid,expected,actual in issues:
-                    self.diagnostics.report(code,ctx.child(component_id=cid),expected=expected,actual=actual)
-                raise ValueError('Existing realization needs explicit reconciliation before regeneration')
+                    did=self.diagnostics.report(code,ctx.child(component_id=cid),expected=expected,actual=actual)
+                    root=root or did
+                error=ValueError('Existing realization needs explicit reconciliation before regeneration')
+                error.diagnostic_context=ctx; error.diagnostic_id=root
+                raise error
         try:
             compiled,plan,changes=self.prepare(blueprint,previous)
             self.diagnostics.trace('GENERATION.PLAN',ctx,{'hash':plan.hash,'count':len(plan.components)})
@@ -165,12 +192,30 @@ class BuildingService:
                 self.diagnostics.report('BC.EVENT.SUBSCRIBER_FAILED',ctx,actual=type(exc).__name__,severity='WARNING')
             return compiled,plan,receipt
         except Exception as exc:
-            self.diagnostics.report('BC.GEN.OPERATION_FAILED',ctx,actual=type(exc).__name__)
+            failure_context=getattr(exc,'diagnostic_context',ctx)
+            did=self.diagnostics.report('BC.GEN.OPERATION_FAILED',failure_context,actual=type(exc).__name__,
+                cause=getattr(exc,'diagnostic_id',None))
+            exc.diagnostic_context=failure_context; exc.diagnostic_id=did
             raise
 
     def health(self,blueprint,plan):
         ctx=self.diagnostics.operation(blueprint.building_id)
         issues=reconcile(plan,self.adapter.bindings(blueprint.building_id))
+        if blueprint.hash!=plan.input_hash or blueprint.building_id!=plan.building_id:
+            issues.insert(0,('BC.RECONCILIATION.SOURCE_MISMATCH',None,blueprint.hash,plan.input_hash))
         for code,cid,expected,actual in issues:
             self.diagnostics.report(code,ctx.child(component_id=cid),expected=expected,actual=actual)
         return issues
+
+    def restore_missing(self,blueprint,plan):
+        """Explicit guided repair from the validated saved plan, preserving surviving objects."""
+        from building_creator.core.contracts.generation import Change,ChangeSet
+        validate_plan(blueprint,plan)
+        issues=reconcile(plan,self.adapter.bindings(blueprint.building_id))
+        if any(issue[0]!='BC.BINDING.MISSING' for issue in issues):
+            raise ValueError('Resolve duplicates, orphans and external edits before restoring missing components')
+        missing=sorted({issue[1] for issue in issues})
+        changes=ChangeSet(plan.building_id,plan.hash,plan.hash,
+                         tuple(Change('CREATE',cid,None,plan.by_id[cid]) for cid in missing))
+        return BuildingTransaction(self.adapter,self.diagnostics).execute(
+            blueprint,plan,plan,changes,self.diagnostics.operation(blueprint.building_id))

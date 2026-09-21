@@ -11,8 +11,13 @@ from building_creator.core.rules import apply_rules
 from building_creator.core.distribution import apply_distributions
 from building_creator.core.semantic.spatial import clearance_bounds,transform_point
 from building_creator.generators.roof.drainage import solve_drainage
-from building_creator.core.values import seed_for
+from building_creator.core.values import seed_for,digest
 from building_creator.generators.site.footprint import setback
+
+
+def _primary_mass(components):
+    candidates=[c for c in components.values() if c['component_type']=='MASSING' and not c['parameters'].get('detail_volume')]
+    return min(candidates,key=lambda c:(c['semantic']!='BUILDING.MASSING',c['component_id'])) if candidates else None
 
 
 def massing_point(point, floor_height, floors, taper=0, offset=0):
@@ -187,7 +192,7 @@ def _envelope_mesh(geometry,component,doc):
         return geometry
     if component['component_type'] not in ('FACADE','OPENING','EXTERIOR_STRUCTURE','RAILING','ROOF','DAMAGE'):
         return geometry
-    mass=next((c for c in doc['components'].values() if c['component_type']=='MASSING'),None)
+    mass=_primary_mass(doc['components'])
     if mass is None:
         return geometry
     parameters=mass['parameters']; taper=parameters.get('taper',0); offset=parameters.get('offset_x',0)
@@ -216,7 +221,7 @@ def _envelope_mesh(geometry,component,doc):
 
 
 def control_dimensions(doc):
-    mass=next((c for c in doc['components'].values() if c['component_type']=='MASSING'),None)
+    mass=_primary_mass(doc['components'])
     mp=mass['parameters'] if mass else {}
     fh=mp.get('floor_height_m',mp.get('clear_height_m',3)); floors=mp.get('floor_count',1)
     return fh,floors
@@ -338,8 +343,17 @@ class BuildingGenerator:
             component = components[key]
             generator = component.get('generator') or {}
             provider = self.registry.providers.get(generator.get('id'))
-            if key in asset_geometry:
+            if component.get('extensions',{}).get('org.buildingcreator.override'):
+                geometry=copy.deepcopy(component['extensions']['org.buildingcreator.override']['geometry'])
+            elif key in asset_geometry:
                 geometry=copy.deepcopy(asset_geometry[key])
+                if geometry.get('kind')=='MATERIAL':
+                    geometry=self.geometry(component,doc,collision_regions=collision_regions)
+                    geometry['asset_binding']=asset_geometry[key].get('asset_binding')
+                if component['component_type']=='FIXTURE' and asset_geometry[key].get('kind')=='MESH':
+                    scale=component['parameters'].get('resolved_scale',1)
+                    if geometry.get('kind')=='MESH':
+                        geometry['vertices']=[[value*scale for value in point] for point in geometry['vertices']]
             elif provider:
                 if hasattr(provider,'generate'):
                     provided=provider.generate(context)
@@ -352,12 +366,17 @@ class BuildingGenerator:
                 raise ValueError('Missing generator; preserve existing realization: ' + generator['id'])
             else:
                 geometry = self.geometry(component, doc, collision_regions=collision_regions)
-            if key not in asset_geometry:
+            if key not in asset_geometry or asset_geometry[key].get('kind')=='MATERIAL':
                 geometry=_envelope_mesh(geometry,component,doc)
             if key in suppressed:
                 geometry['visible']=False
             geometry['appearance'] = {k:v for k,v in doc['parameters'].items()
                                       if k.startswith(('material.','aging.','lighting.'))}
+            if key in asset_geometry and asset_geometry[key].get('kind')=='MATERIAL':
+                geometry['appearance'].update(asset_geometry[key]['appearance'])
+                geometry['appearance']['material.override_all']=True
+                geometry['appearance']['material.mode']=asset_geometry[key]['appearance'].get('material.style','PBR')
+                geometry['appearance']['aging.strength']=0
             if component.get('extensions',{}).get('org.buildingcreator.simulation',{}).get('hidden'):
                 geometry['visible']=False
             planned.append(PlannedComponent.create(component,geometry))
@@ -377,7 +396,7 @@ class BuildingGenerator:
         foot = next((x for x in components.values() if x['component_type']=='FOOTPRINT'), None)
         fp = foot['parameters'] if foot else {}
         width, depth = fp.get('width_m',18), fp.get('depth_m',10)
-        mass = next((x for x in components.values() if x['component_type']=='MASSING'), None)
+        mass = _primary_mass(components)
         mp = mass['parameters'] if mass else {}
         floors, height = int(mp.get('floor_count',1)), mp.get('floor_height_m',mp.get('clear_height_m',3))
         total = floors*height
@@ -386,22 +405,42 @@ class BuildingGenerator:
             polygon = p.get('polygon', [[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]])
             parts.append(prism(polygon,-p.get('foundation_depth_m',.3),0,'foundation'))
         elif typ == 'MASSING':
+            detail=bool(p.get('detail_volume'))
+            if detail:
+                floors=int(p.get('floor_count',1)); height=p.get('floor_height_m',3); total=floors*height
+            base_polygon=(p['polygon'] if detail else fp.get('polygon',
+                          [[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]]))
+            mass_taper=0 if detail else p.get('taper',0)
+            mass_offset=0 if detail else p.get('offset_x',0)
             for floor in range(floors+1):
-                taper = max(.2, 1-p.get('taper',0)*floor/max(floors,1))
-                polygon=fp.get('polygon',[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]])
-                polygon=[[x*taper+p.get('offset_x',0)*floor,y*taper] for x,y in polygon]
+                taper = max(.2, 1-mass_taper*floor/max(floors,1))
+                polygon=[[x*taper+mass_offset*floor,y*taper] for x,y in base_polygon]
                 parts.append(prism(polygon,floor*height-.09,floor*height+.09,'slab'))
-            original_polygon=fp.get('polygon',[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]])
+            original_polygon=base_polygon
+            if detail:
+                width=max(v[0] for v in base_polygon)-min(v[0] for v in base_polygon)
+                depth=max(v[1] for v in base_polygon)-min(v[1] for v in base_polygon)
             supports=setback(original_polygon,min(.2,width/10,depth/10))
             column_width=min(.12,width/20,depth/20)
             for x,y in supports:
                 column=box((column_width,column_width,total),(x,y,total/2),'structure')
-                column['vertices']=[massing_point(v,height,floors,p.get('taper',0),p.get('offset_x',0)) for v in column['vertices']]
+                column['vertices']=[massing_point(v,height,floors,mass_taper,mass_offset) for v in column['vertices']]
                 parts.append(column)
+            if detail and p.get('enclosed',True):
+                wall_thickness=min(.18,width/20,depth/20)
+                for a,b in zip(base_polygon,base_polygon[1:]+base_polygon[:1]):
+                    dx,dy=b[0]-a[0],b[1]-a[1]; length=math.hypot(dx,dy)
+                    nx,ny=-dy/length*wall_thickness,dx/length*wall_thickness
+                    wall=[a,b,[b[0]+nx,b[1]+ny],[a[0]+nx,a[1]+ny]]
+                    parts.append(prism(wall,0,total,'wall'))
             evidence = {'floor_levels':[i*height for i in range(floors+1)],
                         'structural_grid':[-width/2,0,width/2], 'core_bounds':[-1,-1,1,1],
                         'vertical_circulation_candidates':[[0,0,0]], 'structural_role':'LOAD_BEARING'}
             evidence['column_centers']=supports
+            if detail:
+                evidence.update(detail_volume=True,massing_family=p.get('massing_family','CUSTOM'),
+                                enclosed=p.get('enclosed',True),interior_generation=False,
+                                building_floor_levels=[c['transform']['position'][2]+i*height for i in range(floors+1)])
         elif typ == 'FACADE':
             w, h = p.get('width_m',width), p.get('height_m',total)
             openings = [x for x in components.values() if x.get('host_id') == c['component_id'] and x['component_type']=='OPENING'
@@ -417,7 +456,8 @@ class BuildingGenerator:
                           x.get('host_id')==c['component_id'] and x['component_type']=='DAMAGE' and
                           x['parameters'].get('failure_state','').upper() in ('BREACH','COLLAPSE','COLLAPSED')
                           and x['parameters'].get('facade_rect')]
-            holes.extend(damage_holes)
+            damage_holes.sort()
+            holes=sorted(holes+damage_holes)
             xs = sorted({-w/2,w/2} | {max(-w/2,min(w/2,r[i])) for r in holes for i in (0,2)})
             zs = sorted({0,h} | {max(0,min(h,r[i])) for r in holes for i in (1,3)})
             for a,b in zip(xs,xs[1:]):
@@ -436,12 +476,33 @@ class BuildingGenerator:
             for z in (-h/2+frame/2,h/2-frame/2):
                 parts.append(box((w-2*frame,.24,frame),(0,0,z),'frame'))
             door = 'DOOR' in c['semantic'] or 'LOADING' in c['semantic'] or 'GARAGE' in c['semantic']
-            parts.append(box((w-2*frame,.025,h-2*frame),(0,.06,0),'door' if door else 'glass'))
-            for m in range(1,int(p.get('mullions',1))+1):
-                parts.append(box((frame*.6,.15,h-2*frame),(-w/2+m*w/(p.get('mullions',1)+1),0,0),'frame'))
-            if not door and p.get('interior_proxy',True):
+            louver='VENT' in c['semantic'] or 'LOUVER' in c['semantic']
+            proxy=not door and not louver and p.get('interior_proxy',True)
+            if louver:
+                count=p.get('louver_count',max(2,math.ceil((h-2*frame)/.15)))
+                angle=p.get('louver_angle_deg',30); blade_depth=p.get('louver_depth_m',.16)
+                if type(count) is not int or not 1<=count<=256 or not math.isfinite(angle) or not -80<=angle<=80 or not math.isfinite(blade_depth) or blade_depth<=0:
+                    raise ValueError('Invalid louver count, angle or depth')
+                angle=math.radians(angle)
+                for index in range(count):
+                    center=-h/2+frame+(index+.5)*(h-2*frame)/count
+                    blade=box((w-2*frame,blade_depth,min(.025,(h-2*frame)/count*.2)),material='metal')
+                    blade['vertices']=[[x,y*math.cos(angle)-z*math.sin(angle),
+                                        center+y*math.sin(angle)+z*math.cos(angle)] for x,y,z in blade['vertices']]
+                    parts.append(blade)
+                if p.get('vent_backing',False):
+                    parts.append(box((w-2*frame,.02,h-2*frame),(0,.15,0),'metal'))
+            else:
+                panel_material=p.get('panel_material','door' if door else 'glass')
+                panel_depth=p.get('panel_depth_m',.025)
+                if not isinstance(panel_material,str) or not panel_material or not math.isfinite(panel_depth) or panel_depth<=0:
+                    raise ValueError('Invalid opening panel material/depth')
+                parts.append(box((w-2*frame,panel_depth,h-2*frame),(0,.06,0),panel_material))
+                for m in range(1,int(p.get('mullions',1))+1):
+                    parts.append(box((frame*.6,.15,h-2*frame),(-w/2+m*w/(p.get('mullions',1)+1),0,0),'frame'))
+            if proxy:
                 parts.append(box((w-2*frame,.03,h-2*frame),(0,.35,0),'interior'))
-            evidence={'interior_proxy':not door, 'opening_class':c['semantic']}
+            evidence={'interior_proxy':proxy, 'opening_class':c['semantic'],'louver_count':count if louver else 0}
         elif typ in ('EXTERIOR_STRUCTURE','RAILING'):
             if not c.get('host_id'):
                 raise ValueError('Exterior structure/railing requires a host')
@@ -460,6 +521,14 @@ class BuildingGenerator:
             if p.get('stairs'):
                 for i in range(5):
                     parts.append(box((w/2,.28,.16*(i+1)),(0,-d/2-.28*(5-i),-.4+.08*(i+1)),'slab'))
+            if p.get('canopy'):
+                support_height=p.get('support_height_m',2.6); support_width=p.get('support_width_m',.08)
+                if not all(type(v) in (int,float) and math.isfinite(v) and v>0 for v in (support_height,support_width)):
+                    raise ValueError('Canopy supports require positive finite dimensions')
+                for x in (-w/2+support_width,w/2-support_width):
+                    parts.append(box((support_width,support_width,support_height),
+                                     (x,-d/2+support_width,-support_height/2),'structure'))
+                evidence={'canopy':True,'support_height_m':support_height,'support_count':2}
         elif typ=='ROOF':
             slope = p.get('slope_deg',32 if 'PITCHED' in c['semantic'] else 0)
             if slope:
@@ -559,27 +628,65 @@ class BuildingGenerator:
             if 'target_port' in endpoints:
                 route_end,evidence_end=_port_escape(end,*endpoints['target_port'],collision_regions,clearance)
                 apertures.extend(evidence_end)
-            points=[]
-            waypoints=[route_start,*p.get('pins',[]),route_end]
-            for a,b in zip(waypoints,waypoints[1:]):
-                segment=_outside_route(a,b,obstacles,clearance)
-                points.extend(segment if not points else segment[1:])
-            if route_start!=list(start):
-                points.insert(0,list(start))
-            if route_end!=list(end):
-                points.append(list(end))
-            parts.append(tube(points,p.get('radius_m',.06)))
+            if p.get('branches') or p.get('junctions'):
+                from building_creator.generators.mep.network import solve_network,graph_from_polylines
+                branches=copy.deepcopy(p.get('branches',[])); branch_ports={}; branch_stubs={}
+                for branch in branches:
+                    branch.setdefault('id',digest(branch)[:24])
+                    port_id=branch.pop('target_port',None)
+                    if port_id:
+                        matches=[(host,port) for host in components.values() for port in host['ports'] if port['port_id']==port_id]
+                        if len(matches)!=1:
+                            raise ValueError('Branch target port missing or duplicate')
+                        host,port=matches[0]
+                        if port.get('compatible_route_types') and p.get('route_type','PIPE') not in port['compatible_route_types']:
+                            raise ValueError('Incompatible branch target port')
+                        terminal=transform_point(port['transform']['position'],host['transform'])
+                        branch['end'],branch_apertures=_port_escape(terminal,host,port,collision_regions,clearance)
+                        apertures.extend(branch_apertures)
+                        branch_stubs[branch['id']]=terminal; branch_ports[branch['id']]=port_id
+                network=solve_network(route_start,route_end,junctions=p.get('junctions',[]),branches=branches,
+                    pins=p.get('pins',[]),clearance=clearance,
+                    router=lambda a,b:_outside_route(a,b,obstacles,clearance))
+                paths=network['polylines']
+                if route_start!=list(start):
+                    paths[0]['points'].insert(0,list(start))
+                if route_end!=list(end):
+                    paths[0]['points'].append(list(end))
+                for path in paths[1:]:
+                    endpoint=branch_stubs.get(path['id'])
+                    if endpoint is not None and endpoint!=path['points'][-1]:
+                        path['points'].append(endpoint)
+                graph=graph_from_polylines(paths,declared_junctions={j['id']:j['position'] for j in p.get('junctions',[])})['graph']
+                for endpoint in graph['ports']:
+                    endpoint['port_id']=(p.get('source_port') if endpoint['role']=='SOURCE' else
+                        p.get('target_port') if endpoint['role']=='TARGET' else branch_ports.get(endpoint['branch_id']))
+                segments=[(graph['nodes'][a],graph['nodes'][b]) for a,b in graph['edges']]
+                parts.extend(tube([a,b],clearance) for a,b in segments)
+            else:
+                points=[]
+                waypoints=[route_start,*p.get('pins',[]),route_end]
+                for a,b in zip(waypoints,waypoints[1:]):
+                    segment=_outside_route(a,b,obstacles,clearance)
+                    points.extend(segment if not points else segment[1:])
+                if route_start!=list(start):
+                    points.insert(0,list(start))
+                if route_end!=list(end):
+                    points.append(list(end))
+                parts.append(tube(points,clearance))
+                segments=list(zip(points,points[1:]))
+                graph={'nodes':points,'edges':[[i,i+1] for i in range(len(points)-1)],
+                       'ports':[{'role':'SOURCE','node':0,'port_id':p.get('source_port')},
+                                {'role':'TARGET','node':len(points)-1,'port_id':p.get('target_port')}],
+                       'junctions':[],'trunk':list(range(len(points)-1)),'branches':{}}
             supports=[]
-            for a,b in zip(points,points[1:]):
+            for a,b in segments:
                 count=max(1,math.ceil(math.dist(a,b)/p.get('support_spacing_m',1.5)))
                 for i in range(count):
                     pt=[a[j]+(b[j]-a[j])*i/count for j in range(3)]
                     supports.append(pt)
                     parts.append(box((.2,.12,.06),pt,'frame'))
-            evidence={'route_graph':{'nodes':points,'edges':[[i,i+1] for i in range(len(points)-1)],
-                                    'ports':[p.get('source_port'),p.get('target_port')],
-                                    'junctions':list(range(1,len(points)-1)),
-                                    'trunk':len(points)-2,'branches':list(range(max(0,len(points)-2)))},'supports':supports,
+            evidence={'route_graph':graph,'supports':supports,
                       'collision_region_count':len(collision_regions),'port_apertures':apertures}
         elif typ=='VEGETATION':
             parts.append(tube([[0,0,0],[0,0,p.get('height_m',2)]],.06,'bark'))

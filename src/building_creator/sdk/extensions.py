@@ -138,6 +138,7 @@ class DataPack:
     manifest_json: str
     documents_json: str
     content_hash: str
+    source_root: str | None = None  # Runtime locator, excluded from canonical pack/asset documents.
 
     @property
     def manifest(self):
@@ -199,7 +200,7 @@ def load_data_pack(directory, *, addon_version='0.7.0', manifest_name='bc_pack.j
                         confined_path(root, locator)
             documents[category].append(document)
             hashes[relative] = digest(document)
-    return DataPack(canonical_json(manifest), canonical_json(documents), digest([manifest, hashes]))
+    return DataPack(canonical_json(manifest), canonical_json(documents), digest([manifest, hashes]),str(root))
 
 
 class DataPackRegistry:
@@ -222,6 +223,13 @@ class DataPackRegistry:
     def unregister(self, pack_id):
         self.assets.unregister_owner(pack_id)
         del self._packs[pack_id]
+
+    def source_root_for(self,asset_id,version):
+        roots={pack.source_root for pack in self._packs.values() for asset in pack.documents.get('assets',())
+               if asset['asset_id']==asset_id and asset['version']==version}
+        if len(roots)>1:
+            raise ValueError('Ambiguous asset source owner')
+        return next(iter(roots),None)
 
     def documents(self, category):
         """Stable priority order; downstream profile/rule resolvers retain authority."""

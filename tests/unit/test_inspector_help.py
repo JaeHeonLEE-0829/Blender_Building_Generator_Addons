@@ -7,11 +7,39 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'src'))
 from building_creator.profiles.authoring import create_blueprint
 from building_creator.application.services.building import BuildingService
 from building_creator.ui.help.content import HELP,stage_help
-from building_creator.ui.inspectors.report import inspector_report
+from building_creator.ui.inspectors.report import inspector_report,stage_overview
 from building_creator.core.values import stable_id
 
 
 class InspectorHelpTests(unittest.TestCase):
+    def test_stage_overview_orders_dependencies_and_preserves_disabled_locked_states(self):
+        blueprint=create_blueprint('HOUSE',parameters={'vegetation.count':0,'building.floor_count':1,'facade.bays':1})
+        def edit(document):
+            for node in document['stage_graph']['nodes'].values():
+                node['state']='GENERATED'
+                if node['stage_type']=='AGING':
+                    node['extensions']['org.buildingcreator.profile']={'enabled':False}
+                if node['stage_type']=='ROOF':
+                    node['state']='LOCKED'; node['dirty_domains']=['GEOMETRY']
+        blueprint=blueprint.edited(edit)
+        before=blueprint.dumps()
+        overview=stage_overview(blueprint)
+        rows=overview['stages']; by_id={row['stage_id']:index for index,row in enumerate(rows)}
+        for row in rows:
+            self.assertTrue(all(by_id[parent]<by_id[row['stage_id']] for parent in row['depends_on']))
+        by_type={row['stage_type']:row for row in rows}
+        self.assertLess(by_id[by_type['ROOF']['stage_id']],by_id[by_type['FACADE']['stage_id']])
+        self.assertTrue(by_type['AGING']['disabled'])
+        self.assertEqual('GENERATED',by_type['AGING']['state'])
+        self.assertFalse(by_type['AGING']['ready'])
+        self.assertTrue(by_type['ROOF']['locked'])
+        self.assertTrue(by_type['ROOF']['dirty'])
+        self.assertFalse(by_type['ROOF']['ready'])
+        self.assertEqual(16,overview['total'])
+        self.assertEqual(15,overview['enabled'])
+        self.assertEqual(14,overview['ready'])
+        self.assertEqual(before,blueprint.dumps())
+
     def test_pack_localization_and_contextual_help_reach_ui(self):
         from building_creator.sdk import DataPack,runtime_packs
         from building_creator.core.values import canonical_json,digest

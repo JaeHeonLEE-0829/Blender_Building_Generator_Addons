@@ -254,7 +254,7 @@ class BlenderExecutionAdapter:
             [list(obj.location),list(obj.rotation_quaternion),list(obj.scale)])
 
     def material(self,role,appearance):
-        mode=appearance.get('material.mode','HYBRID')
+        mode=appearance.get('material.mode',appearance.get('material.style','HYBRID'))
         mapping=appearance.get('material.mapping','OBJECT')
         if mode not in ('NPR','HYBRID','PBR') or mapping not in ('UV','OBJECT','GENERATED','TRIPLANAR'):
             raise ValueError('Unsupported material mode or mapping')
@@ -267,17 +267,26 @@ class BlenderExecutionAdapter:
                  'foliage':[.13,.28,.08,1],'bark':[.2,.12,.06,1],'damage':[.09,.08,.06,1],
                  'interior':[.5,.33,.15,1],'door':[.2,.15,.1,1]}
         color=palette.get(role,[.4,.4,.4,1])
+        if appearance.get('material.override_all'):
+            color=appearance.get('material.color',color)
         material=bpy.data.materials.new('BC '+role); material['bc_material_key']=key
         material.diffuse_color=color; material.use_nodes=True
         tree=material.node_tree; shader=tree.nodes.get('Principled BSDF')
         shader.inputs['Base Color'].default_value=color
-        shader.inputs['Roughness'].default_value=.15 if role=='glass' else .65
-        shader.inputs['Metallic'].default_value=.65 if role in ('metal','frame') else 0
+        shader.inputs['Roughness'].default_value=appearance.get('material.roughness',.15 if role=='glass' else .65)
+        shader.inputs['Metallic'].default_value=appearance.get('material.metallic',.65 if role in ('metal','frame') else 0)
+        shader.inputs['IOR'].default_value=appearance.get('material.ior',1.5)
+        shader.inputs['Alpha'].default_value=appearance.get('material.alpha',1.)
         if role in ('glass','interior'):
             shader.inputs['Emission Color'].default_value=color
             shader.inputs['Emission Strength'].default_value=appearance.get('lighting.window_glow',.25 if role=='glass' else .7)
         if mode=='PBR' and role=='glass':
             shader.inputs['Transmission Weight'].default_value=.9
+        if 'material.transmission' in appearance:
+            shader.inputs['Transmission Weight'].default_value=appearance['material.transmission']
+        if 'material.emission_color' in appearance:
+            shader.inputs['Emission Color'].default_value=appearance['material.emission_color']
+            shader.inputs['Emission Strength'].default_value=appearance.get('material.emission_strength',0.)
         strength=appearance.get('aging.strength',0)
         aging_kind=appearance.get('aging.kind','DIRT').upper()
         if aging_kind not in ('DIRT','RUST','LEAK','STAIN','PAINT_WEAR','CRACK'):

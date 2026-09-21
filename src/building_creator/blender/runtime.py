@@ -25,8 +25,9 @@ def diagnostics():
 
 
 def service(scene=None):
-    from building_creator.blender.adapters.assets import registry
-    return BuildingService(BlenderExecutionAdapter(scene),diagnostics(),assets=registry())
+    from building_creator.blender.adapters.assets import registry,source_snapshots
+    assets=registry()
+    return BuildingService(BlenderExecutionAdapter(scene),diagnostics(),assets=assets,asset_realizations=source_snapshots(assets))
 
 
 def building_ids(scene):

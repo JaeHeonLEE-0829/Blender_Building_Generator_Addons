@@ -17,9 +17,19 @@ class BC_PT_building(bpy.types.Panel):
         layout.prop(settings,'language',text='Language / 언어')
         layout.prop(settings,'profile',text=tr('profile',language))
         layout.operator('building_creator.generate',text=tr('create',language),icon='ADD').new_building=True
+        packs=layout.box()
+        packs.prop(settings,'pack_directory')
+        row=packs.row()
+        row.operator('building_creator.action',text='Load data pack / 데이터 팩 로드').action='LOAD_PACK'
+        if settings.pack_id:
+            row.operator('building_creator.action',text='Unload / 해제').action='UNLOAD_PACK'
+            packs.label(text=settings.pack_id)
         if not settings.building_id and not (context.active_object and context.active_object.get('bc_building_id')):
             layout.label(text=tr('none',language)); return
         layout.prop(settings,'stage',text=tr('stage',language))
+        if settings.pack_profile_id:
+            packs.prop(settings,'pack_profile_id')
+            packs.operator('building_creator.action',text='Apply profile / 프로파일 적용').action='APPLY_PROFILE'
         row=layout.row()
         row.operator('building_creator.action',text=tr('lock',language),icon='LOCKED').action='LOCK'
         row.operator('building_creator.action',text=tr('favorite',language),icon='SOLO_ON').action='BOOKMARK'
@@ -61,6 +71,33 @@ class BC_PT_building(bpy.types.Panel):
         document=blueprint.to_dict() if blueprint else {}
         stages=document.get('stage_graph',{}).get('nodes',{})
         current_stage=next((node for node in stages.values() if node['stage_type']==stage),None)
+        if blueprint:
+            from building_creator.ui.inspectors.report import stage_overview
+            overview=stage_overview(blueprint)
+            progress=layout.box()
+            progress.label(text=(f"Stages ready: {overview['ready']}/{overview['enabled']}" if language=='EN' else
+                                 f"단계 준비: {overview['ready']}/{overview['enabled']}"))
+            states={'EMPTY':('Empty','미설정'),'CONFIGURED':('Configured','설정됨'),
+                    'PREVIEW':('Preview','미리보기'),'GENERATED':('Generated','생성됨'),
+                    'MODIFIED':('Modified','수정됨'),'DIRTY':('Needs update','갱신 필요'),
+                    'WARNING':('Warning','경고'),'ERROR':('Error','오류'),
+                    'LOCKED':('Locked','잠김'),'COMPLETE':('Complete','완료')}
+            for item in overview['stages']:
+                row=progress.row(align=True)
+                icon=('HIDE_ON' if item['disabled'] else 'LOCKED' if item['locked'] else
+                      'ERROR' if item['state'] in ('WARNING','ERROR') else 'FILE_REFRESH' if item['dirty'] else
+                      'CHECKMARK' if item['ready'] else 'TIME')
+                label=tr(item['stage_type'],language)
+                button=row.operator('building_creator.action',text=label,icon=icon,
+                                    depress=item['stage_type']==stage)
+                button.action='OPEN_BOOKMARK'; button.target_stage=item['stage_type']
+                state=states.get(item['state'],(item['state'],item['state']))[language=='KO']
+                if item['disabled']:
+                    state=('Disabled' if language=='EN' else '비활성')+' · '+state
+                elif item['locked'] and item['dirty']:
+                    state+=' · '+('Needs update' if language=='EN' else '갱신 필요')
+                row.label(text=state)
+            progress.label(text='Dependency order / 선행 의존성 순서')
         layout.prop(settings,'help_detail',text='Help detail / 도움말 수준')
         help_box=layout.box()
         for line in stage_help(stage,language,settings.help_detail,current_stage,{key:node['stage_type'] for key,node in stages.items()}):
@@ -128,4 +165,5 @@ class BC_PT_diagnostics(bpy.types.Panel):
             button.kind='INCIDENT'; button.incident_id=incident['incident_id']
         for key,action in [('health','HEALTH'),('capture','CAPTURE'),('report','REPORT'),('logs','LOGS')]:
             layout.operator('building_creator.action',text=tr(key,lang)).action=action
+        layout.operator('building_creator.action',text='Restore missing components / 누락 요소 복원').action='RESTORE_MISSING'
         layout.operator('building_creator.export_bundle',text=tr('bundle',lang))

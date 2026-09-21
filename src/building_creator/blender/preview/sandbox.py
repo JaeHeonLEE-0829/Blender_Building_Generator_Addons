@@ -30,7 +30,9 @@ def build_preview(blueprint,diagnostics,assets=None):
         document['parameters']['authoring.mode']='EXACT'
         # A separate building identity also isolates rollback Text lookups.
         preview=BuildingBlueprint(document)
-        _,plan,receipt=BuildingService(PreviewAdapter(scene),diagnostics,assets=assets).generate(preview)
+        from building_creator.blender.adapters.assets import source_snapshots
+        snapshots=source_snapshots(assets) if assets is not None else {}
+        _,plan,receipt=BuildingService(PreviewAdapter(scene),diagnostics,assets=assets,asset_realizations=snapshots).generate(preview)
         scene['bc_preview_source_id']=blueprint.building_id
         return scene,plan,receipt
     except Exception:

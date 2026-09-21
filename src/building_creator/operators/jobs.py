@@ -4,7 +4,7 @@ import bpy
 from bpy.props import BoolProperty
 from building_creator.blender import runtime
 from building_creator.blender.adapters.execution import load_blueprint,load_plan,BlenderExecutionAdapter
-from building_creator.blender.adapters.assets import registry
+from building_creator.blender.adapters.assets import registry,source_snapshots
 from building_creator.blender.property_groups.settings import parameter_values,synchronize
 from building_creator.application.services.building import BuildingService
 from building_creator.application.services.transaction import BuildingTransaction
@@ -39,9 +39,10 @@ class BC_OT_generate(bpy.types.Operator):
                 svc=runtime.service(context.scene)
                 if svc.health(blueprint,self._previous):
                     raise ValueError('Resolve external edits or missing bindings first')
-                blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings)))
+                blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
             self._context=self._diag.job(self._diag.operation(blueprint.building_id))
-            pure=BuildingService(None,self._diag,assets=registry())
+            assets=registry()
+            pure=BuildingService(None,self._diag,assets=assets,asset_realizations=source_snapshots(assets))
             self._pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-plan')
             self._future=self._pool.submit(pure.prepare,blueprint,self._previous)
             self._timer=context.window_manager.event_timer_add(.03,window=context.window)
@@ -78,7 +79,8 @@ class BC_OT_generate(bpy.types.Operator):
             synchronize(context.scene.bc_settings,self._blueprint)
             self._finish(context); return {'FINISHED'}
         except Exception as exc:
-            self._diag.report('BC.GEN.OPERATION_FAILED',self._context,actual=type(exc).__name__)
+            self._diag.report('BC.GEN.OPERATION_FAILED',getattr(exc,'diagnostic_context',self._context),
+                              actual=type(exc).__name__,cause=getattr(exc,'diagnostic_id',None))
             self.report({'ERROR'},str(exc)); self._finish(context); return {'CANCELLED'}
         return {'RUNNING_MODAL'}
 

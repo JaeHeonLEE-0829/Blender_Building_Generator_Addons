@@ -125,6 +125,19 @@ class BC_OT_action(bpy.types.Operator):
                     if self.target_stage not in STAGES:
                         raise ValueError('Unknown bookmarked stage')
                     settings.stage=self.target_stage
+                elif self.action=='LOAD_PACK':
+                    from building_creator.sdk import runtime_packs,load_data_pack
+                    pack=load_data_pack(bpy.path.abspath(settings.pack_directory))
+                    runtime_packs.register(pack)
+                    settings.pack_id=pack.manifest['id']
+                    profiles=pack.documents.get('profiles',[])
+                    settings.pack_profile_id=profiles[0]['profile_id'] if profiles else ''
+                    settings.last_message='Data pack loaded / 데이터 팩 로드됨: '+settings.pack_id
+                elif self.action=='UNLOAD_PACK':
+                    from building_creator.sdk import runtime_packs
+                    runtime_packs.unregister(settings.pack_id)
+                    settings.last_message='Data pack unloaded; existing geometry retained / 팩 해제, 기존 형상 유지'
+                    settings.pack_id=''
                 else:
                     if not bid:
                         raise ValueError(tr('none',settings.language))
@@ -133,11 +146,26 @@ class BC_OT_action(bpy.types.Operator):
                         raise ValueError('Authoritative Blueprint or saved plan is missing')
                     svc=runtime.service(context.scene)
                     if self.action=='REGENERATE':
-                        blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings)))
+                        blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
                         blueprint,plan,receipt=svc.generate(blueprint,previous)
                         synchronize(settings,blueprint)
+                    elif self.action=='APPLY_PROFILE':
+                        from building_creator.application.services.extensions import profile_documents
+                        candidates=[p for p in profile_documents() if p['profile_id']==settings.pack_profile_id]
+                        if len(candidates)!=1:
+                            raise ValueError('Choose an available unambiguous profile ID')
+                        profile=candidates[0]
+                        def apply_profile(document):
+                            refs=document['profile_stack']
+                            refs[:]=[r for r in refs if r['profile_id']!=profile['profile_id']]
+                            refs.append({'profile_id':profile['profile_id'],'version':profile['version'],
+                                         'enabled':True,'priority':profile.get('priority',100)})
+                            # Explicit user application chooses this layer's values over current controls.
+                            document['parameters'].update(profile.get('parameters',{}))
+                        blueprint,_,_=svc.generate(blueprint.edited(apply_profile),previous)
+                        synchronize(settings,blueprint)
                     elif self.action=='PREVIEW':
-                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings)))
+                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
                         _,plan,changes=svc.prepare(candidate,previous)
                         counts={kind:sum(c.kind==kind for c in changes.changes) for kind in ('CREATE','UPDATE','DELETE')}
                         settings.last_message=canonical_json(counts)
@@ -145,12 +173,15 @@ class BC_OT_action(bpy.types.Operator):
                     elif self.action=='SANDBOX':
                         from building_creator.blender.preview.sandbox import build_preview
                         from building_creator.blender.adapters.assets import registry
-                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings)))
+                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
                         scene,_,_=build_preview(candidate,diag,registry())
                         context.window.scene=scene
                     elif self.action=='HEALTH':
                         issues=svc.health(blueprint,previous)
                         settings.last_message=f'{len(issues)} issue(s)'
+                    elif self.action=='RESTORE_MISSING':
+                        svc.restore_missing(blueprint,previous)
+                        settings.last_message='Missing components restored / 누락된 구성 요소 복원됨'
                     elif self.action=='LOCK':
                         def toggle(d):
                             stage=next(s for s in d['stage_graph']['nodes'].values() if s['stage_type']==settings.stage)
@@ -239,7 +270,8 @@ class BC_OT_action(bpy.types.Operator):
                     else:
                         raise ValueError('Unknown command: '+self.action)
         except Exception as exc:
-            diag.report('BC.OPERATOR.ACTION_FAILED',diag.operation(bid or None),actual=type(exc).__name__)
+            failure_context=getattr(exc,'diagnostic_context',None) or diag.operation(bid or None)
+            diag.report('BC.OPERATOR.ACTION_FAILED',failure_context,actual=type(exc).__name__,cause=getattr(exc,'diagnostic_id',None))
             self.report({'ERROR'},str(exc)); settings.last_message=str(exc)
             return {'CANCELLED'}
         return {'FINISHED'}

@@ -36,9 +36,13 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
         else:
             raise ValueError('Unknown resolution')
     edited=blueprint.edited(edit)
-    _,desired,_=BuildingService(adapter,diagnostics).prepare(edited,previous)
+    from building_creator.blender.adapters.assets import registry,source_snapshots
+    assets=registry()
+    compiled,desired,changes=BuildingService(adapter,diagnostics,assets=assets,asset_realizations=source_snapshots(assets)).prepare(edited,previous)
     new=desired.by_id[cid]
-    changes=ChangeSet(blueprint.building_id,previous.hash,desired.hash,(Change('UPDATE',cid,previous.by_id[cid],new),))
+    if not any(change.component_id==cid for change in changes.changes):
+        changes=ChangeSet(blueprint.building_id,previous.hash,desired.hash,
+            (*changes.changes,Change('UPDATE',cid,previous.by_id[cid],new)))
     adapter.restore_ids={cid}
     # Accept uses a metadata-only adapter operation, preserving user materials and modifiers.
     if action=='ACCEPT':
@@ -49,5 +53,5 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
             obj['bc_plan_hash']=new.hash; obj['bc_payload']=new.payload_json
             obj['bc_realized_hash']=digest(object_facts(obj))
         adapter.apply=accept
-    BuildingTransaction(adapter,diagnostics).execute(edited,previous,desired,changes,diagnostics.operation(blueprint.building_id))
-    return edited,desired
+    BuildingTransaction(adapter,diagnostics).execute(compiled,previous,desired,changes,diagnostics.operation(blueprint.building_id))
+    return compiled,desired

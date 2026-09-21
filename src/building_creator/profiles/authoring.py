@@ -139,6 +139,13 @@ def compile_blueprint(blueprint):
         if configured_generator:
             c['generator']['id']=configured_generator
         previous=old.get(cid)
+        if previous:
+            for namespace,payload in previous.get('extensions',{}).items():
+                if not namespace.startswith('org.buildingcreator.'):
+                    c['extensions'][namespace]=payload
+            old_generator=previous.get('generator')
+            if old_generator and not old_generator['id'].startswith('org.buildingcreator.') and not configured_generator:
+                c['generator']=old_generator
         if previous and previous.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('seed_locked'):
             c['seed']=previous.get('seed',c['seed'])
             c['extensions']['org.buildingcreator.authoring']['seed_locked']=True
@@ -154,6 +161,9 @@ def compile_blueprint(blueprint):
     footprint=add('site','FOOTPRINT','SITE.FOOTPRINT','SITE',params={'width_m':width,'depth_m':depth,'polygon':polygon})
     mass=add('massing','MASSING','BUILDING.MASSING','MASSING',footprint,params={
         'floor_count':floors,'floor_height_m':fh,'taper':p.get('massing.taper',0),'offset_x':p.get('massing.offset',0)})
+    from building_creator.profiles.details import add_massing_details
+    doc['extensions']['org.buildingcreator.authoring']['massing_details']=add_massing_details(
+        p,polygon,floors,fh,footprint,mass,add)
     roof=add('roof','ROOF','ROOF.PITCHED' if p['roof.slope'] else 'ROOF.FLAT','ROOF',mass,
              pos=(0,0,floors*fh),angle=orientation if p['roof.slope'] else 0,
              params={'slope_deg':p['roof.slope'],'parapet_height_m':p.get('roof.parapet',.6)})
@@ -163,35 +173,57 @@ def compile_blueprint(blueprint):
         name=('front','right','back','left')[i] if len(polygon)==4 else ('front' if i==0 else f'edge_{i}')
         edges.append((name,((a[0]+b[0])/2,(a[1]+b[1])/2,0),math.dist(a,b),math.atan2(b[1]-a[1],b[0]-a[0])))
     for name,origin,w,angle in edges:
+        from building_creator.profiles.facade import facade_settings,resolve_cell
+        config=facade_settings(p,name,bays); region_bays=config['bays']; cells=[]; reserved=[]
         facade=add('facade.'+name,'FACADE','FACADE.REGION.'+name.upper(),'FACADE',mass,origin,angle,
-                   {'width_m':w,'height_m':floors*fh,'bay_count':bays})
+                   {'width_m':w,'height_m':floors*fh,'bay_count':region_bays})
         for floor in range(floors):
-            for bay in range(bays):
-                door=name=='front' and floor==0 and bay==bays//2
-                u=-w/2+(bay+.5)*w/bays
-                ow=min(w/bays*.65,p.get('door.width',1.8) if door else p.get('window.width',1.8))
-                oh=min(fh-.4,p.get('door.height',2.2) if door else p.get('window.height',1.5))
+            for bay in range(region_bays):
+                default_door=name=='front' and floor==0 and bay==region_bays//2
+                classification=resolve_cell(p,name,floor+1,bay+1,'DOOR_MAIN' if default_door else 'WINDOW',settings=config)
+                cells.append({'floor':floor+1,'bay':bay+1,'class':classification})
+                u=-w/2+(bay+.5)*w/region_bays
+                if classification in ('BLIND','SERVICE','RESERVED','EXCLUSION'):
+                    if classification in ('RESERVED','EXCLUSION'):
+                        reserved.append({'clearance_id':stable_id('clr',facade,floor,bay,'reserved'),
+                            'purpose':'NO_PLACEMENT','shape':'BOX','transform':Transform((u,-.5,(floor+.5)*fh),space='LOCAL').to_dict(),
+                            'dimensions':[w/region_bays,1,fh]})
+                    continue
+                door=classification.startswith('DOOR_') or classification=='GARAGE'
+                ow=min(w/region_bays*.65,config['door_width'] if door else config['window_width'])
+                oh=min(fh-.4,config['door_height'] if door else config['window_height'])
                 v=floor*fh+(oh/2 if door else fh*.53)
                 position=(origin[0]+u*math.cos(angle)+.02*math.sin(angle),
                           origin[1]+u*math.sin(angle)-.02*math.cos(angle),v)
-                slot=f'facade.{name}.floor.{floor+1:02}.bay.{bay+1:02}.'+('door' if door else 'window')
-                oid=add(slot,'OPENING','OPENING.LOADING_DOCK' if door and profile=='FACTORY' else
-                        'OPENING.DOOR.MAIN' if door else 'OPENING.WINDOW.RESIDENTIAL',
+                slot=f'facade.{name}.floor.{floor+1:02}.bay.{bay+1:02}.'+('door' if default_door else 'window')
+                semantic=('OPENING.LOADING_DOCK' if classification=='DOOR_MAIN' and profile=='FACTORY' else
+                    'OPENING.'+classification.replace('_','.') if classification!='WINDOW' else 'OPENING.WINDOW.RESIDENTIAL')
+                oid=add(slot,'OPENING',semantic,
                         'DOORS' if door else 'OPENINGS',facade,position,angle,
-                        {'width_m':ow,'height_m':oh,'frame_m':p.get('window.frame',.07),'mullions':p.get('window.mullions',1),
+                        {'width_m':ow,'height_m':oh,'frame_m':config['frame'],'mullions':config['mullions'],
                          'facade_rect':[u-ow/2,v-oh/2,u+ow/2,v+oh/2]})
                 if door:
-                    door_id=oid
+                    if classification=='DOOR_MAIN':
+                        door_id=oid
                     if not protected(oid,'DOORS'):
                         components[oid]['clearances']=[{'clearance_id':stable_id('clr',oid,'access'),
                             'purpose':'ACCESS','shape':'BOX','transform':Transform((0,-1,-oh/2),space='LOCAL').to_dict(),
                             'dimensions':[ow+1,2,oh]}]
-                if name=='front' and floor>0 and p['balcony.enabled']:
+                if classification=='WINDOW' and name=='front' and floor>0 and p['balcony.enabled']:
                     add(slot+'.balcony','EXTERIOR_STRUCTURE','EXTERIOR.BALCONY','EXTERIOR',oid,
                         (position[0]+.8*math.sin(angle),position[1]-.8*math.cos(angle),floor*fh),angle=angle,
-                        params={'width_m':min(w/bays-.2,3),'depth_m':1.5})
+                        params={'width_m':min(w/region_bays-.2,3),'depth_m':1.5})
+        if not protected(facade,'FACADE'):
+            components[facade]['parameters']['cells']=cells
+            components[facade]['clearances']=reserved
     front_origin,front_width,front_angle=edges[0][1:]
     normal=(math.sin(front_angle),-math.cos(front_angle))
+    if p.get('entrance.canopy') and door_id:
+        door_position=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position'])
+        add('entrance.canopy','EXTERIOR_STRUCTURE','EXTERIOR.CANOPY','EXTERIOR',door_id,
+            (door_position[0]+normal[0]*.8,door_position[1]+normal[1]*.8,p.get('canopy.height',2.6)),front_angle,
+            {'width_m':p.get('canopy.width',3.),'depth_m':p.get('canopy.depth',1.5),
+             'canopy':True,'railing':False,'support_height_m':p.get('canopy.height',2.6)})
     if 'PORCH' in doc['capabilities'] and door_id:
         pos=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position'])
         add('porch','EXTERIOR_STRUCTURE','EXTERIOR.PORCH','EXTERIOR',door_id,(pos[0]+normal[0],pos[1]+normal[1],0),angle=front_angle,
@@ -228,6 +260,13 @@ def compile_blueprint(blueprint):
                                        'direction':[0,-1,0],'required':True,'compatible_route_types':[route_type]}]
     target_port=stable_id('port',footprint,'drain_outlet')
     exterior_corner=(polygon[1][0]+normal[0]*.8,polygon[1][1]+normal[1]*.8)
+    envelope_points=list(polygon)
+    for component in components.values():
+        if component['parameters'].get('detail_volume'):
+            envelope_points.extend(component['parameters']['polygon'])
+    projection=max(sum(point[i]*normal[i] for i in (0,1)) for point in envelope_points)+.8
+    delta=max(0,projection-sum(exterior_corner[i]*normal[i] for i in (0,1)))
+    exterior_corner=tuple(exterior_corner[i]+delta*normal[i] for i in (0,1))
     if not protected(footprint,'SITE'):
         components[footprint]['ports']=[{'port_id':target_port,'type':port_type+'_TERMINAL',
             'transform':Transform((*exterior_corner,0),space='LOCAL').to_dict(),
@@ -239,6 +278,9 @@ def compile_blueprint(blueprint):
     route_component=components[stable_id('cmp',bid,'mep.riser')]
     if not protected(route_component['component_id'],'MEP'):
         route_component['parameters'].update(radius_m=p.get('mep.radius',.06),support_spacing_m=p.get('mep.support_spacing',1.5))
+        for name in ('junctions','branches','pins'):
+            if 'mep.'+name in p:
+                route_component['parameters'][name]=p['mep.'+name]
     from building_creator.generators.vegetation.placement import scatter
     from building_creator.core.semantic.spatial import clearance_bounds
     placement=scatter(polygon,int(p.get('vegetation.count',0)),seed=seed_for(seed,'vegetation'),

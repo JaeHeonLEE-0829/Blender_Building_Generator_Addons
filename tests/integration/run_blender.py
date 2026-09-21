@@ -49,9 +49,11 @@ class BlenderPipelineTests(unittest.TestCase):
         obj=next(o for o in self.scene.objects if o.get('bc_component_id')==oid)
         pointer=obj.as_pointer()
         edited=blueprint.edited(lambda d:d['parameters'].update({'lighting.energy':120}))
-        _,next_plan,_=self.service.generate(edited,plan)
+        committed,next_plan,_=self.service.generate(edited,plan)
         self.assertEqual(pointer,obj.as_pointer())
-        self.assertEqual([],self.service.health(edited,next_plan))
+        self.assertEqual([],self.service.health(committed,next_plan))
+        self.assertEqual(committed.hash,load_blueprint(committed.building_id).hash)
+        self.assertTrue(any(issue[0]=='BC.RECONCILIATION.SOURCE_MISMATCH' for issue in self.service.health(edited,next_plan)))
 
     def test_partial_apply_rolls_back_geometry_and_text(self):
         blueprint=create_blueprint(parameters={'vegetation.count':0,'balcony.enabled':False})
@@ -71,6 +73,11 @@ class BlenderPipelineTests(unittest.TestCase):
             self.assertEqual(facts_before[o['bc_component_id']],object_facts(o))
         self.assertEqual(before,self.adapter.snapshot_signature(blueprint.building_id))
         self.assertEqual('ROLLED_BACK',self.diagnostics.last_outcome)
+        failures=[record for record in self.diagnostics.records if record.get('record_type')=='DIAGNOSTIC']
+        consequence=next(record for record in failures if record['code']=='BC.GEN.OPERATION_FAILED')
+        self.assertTrue(consequence['cause_diagnostic_id'])
+        incident=next(item for item in self.diagnostics.incidents if consequence['diagnostic_id'] in item['diagnostic_ids'])
+        self.assertNotEqual(consequence['diagnostic_id'],incident['root_diagnostic_id'])
 
     def test_external_edit_detected(self):
         blueprint=create_blueprint(parameters={'vegetation.count':0,'balcony.enabled':False})

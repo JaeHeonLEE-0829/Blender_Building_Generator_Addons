@@ -2,6 +2,36 @@
 from building_creator.core.profile import resolve_profiles
 
 
+def stage_overview(blueprint):
+    """Read-only DAG order and current progress; disabled is separate from state.
+
+    Depth is the longest prerequisite path, not a replacement hierarchy. A locked
+    stage with dirty inputs is preserved but is not counted as up-to-date output.
+    """
+    from building_creator.core.dependency.graph import DependencyGraph
+    from building_creator.profiles.authoring import STAGES
+    document = blueprint.to_dict()
+    nodes = document['stage_graph']['nodes']
+    ranks = {name: index for index, name in enumerate(STAGES)}
+    graph = DependencyGraph({key: node['depends_on'] for key, node in nodes.items()},
+                            priority={key: ranks.get(node['stage_type'], len(ranks)) for key, node in nodes.items()})
+    rows, depths = [], {}
+    for key in graph.order:
+        node = nodes[key]
+        depths[key] = max((depths[parent] + 1 for parent in node['depends_on']), default=0)
+        disabled = node.get('extensions', {}).get('org.buildingcreator.profile', {}).get('enabled') is False
+        dirty = bool(node.get('dirty_domains')) or node['state'] == 'DIRTY'
+        outputs = len(node.get('outputs', []))
+        ready = not disabled and not dirty and (node['state'] in ('GENERATED', 'COMPLETE') or
+                                                node['state'] == 'LOCKED' and outputs > 0)
+        rows.append({'stage_id': key, 'stage_type': node['stage_type'], 'state': node['state'],
+                     'depth': depths[key], 'depends_on': list(node['depends_on']),
+                     'locked': node['state'] == 'LOCKED', 'disabled': disabled, 'dirty': dirty,
+                     'output_count': outputs, 'ready': ready})
+    return {'stages': rows, 'total': len(rows), 'enabled': sum(not row['disabled'] for row in rows),
+            'ready': sum(row['ready'] for row in rows), 'disabled': sum(row['disabled'] for row in rows)}
+
+
 def incident_report(diagnostics,incident_id=None):
     incidents=diagnostics.incidents
     incident=next((item for item in incidents if item['incident_id']==incident_id),None) if incident_id else (incidents[-1] if incidents else None)

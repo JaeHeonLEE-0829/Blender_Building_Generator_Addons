@@ -13,6 +13,9 @@ class TransactionFailure(RuntimeError):
     def __init__(self, message, receipt):
         super().__init__(message)
         self.receipt=receipt
+        from building_creator.core.contracts.diagnostics import DiagnosticContext
+        self.diagnostic_context=DiagnosticContext.from_dict(receipt['context'])
+        self.diagnostic_id=receipt['diagnostic_ids'][0] if receipt['diagnostic_ids'] else None
 
 
 class BuildingTransaction:
@@ -30,6 +33,9 @@ class BuildingTransaction:
     def execute_steps(self, blueprint, previous, plan, changeset, context, cancelled=lambda:False,batch_size=8):
         """Yield bounded mutation batches for a modal/main-thread timer caller."""
         ctx=context.child(transaction_id=new_id('txn'))
+        if plan.input_hash!=blueprint.hash or plan.building_id!=blueprint.building_id:
+            self.diagnostics.report('BC.TXN.SOURCE_MISMATCH',ctx,expected=blueprint.hash,actual=plan.input_hash)
+            raise ValueError('Transaction plan does not match authoritative Blueprint')
         started=datetime.now(timezone.utc).isoformat(); clock=time.monotonic()
         applied=0; attempted=0; outcome='SUCCESS' if changeset.changes else 'NO_CHANGE'
         rollback={'attempted':False,'succeeded':None}; diagnostic_ids=[]
@@ -69,7 +75,7 @@ class BuildingTransaction:
         except Exception as exc:
             rollback['attempted']=True
             diagnostic_ids.append(self.diagnostics.report('BC.TXN.CANCELLED' if isinstance(exc,Cancelled) else 'BC.TXN.PARTIAL_APPLY',
-                                                         ctx,actual=type(exc).__name__))
+                                                         ctx,actual=type(exc).__name__,cause=diagnostic_ids[0] if diagnostic_ids else None))
             self.diagnostics.journal('ROLLBACK_BEGIN',ctx)
             try:
                 self.adapter.restore(before,ctx)
@@ -80,7 +86,8 @@ class BuildingTransaction:
                 self.diagnostics.journal('ROLLBACK_COMPLETE',ctx)
             except Exception as rollback_error:
                 rollback['succeeded']=False; outcome='FAILED'
-                diagnostic_ids.append(self.diagnostics.report('BC.TXN.ROLLBACK_FAILED',ctx,actual=type(rollback_error).__name__))
+                diagnostic_ids.append(self.diagnostics.report('BC.TXN.ROLLBACK_FAILED',ctx,actual=type(rollback_error).__name__,
+                                                             cause=diagnostic_ids[0]))
                 self.diagnostics.journal('ROLLBACK_FAILED',ctx)
             receipt=self._receipt(ctx,started,clock,changeset,applied,outcome,rollback,diagnostic_ids,attempted)
             self.diagnostics.emit(receipt)
@@ -97,5 +104,5 @@ class BuildingTransaction:
                 'context':ctx.to_dict(),'outcome':outcome,'started_at':started,
                 'finished_at':datetime.now(timezone.utc).isoformat(),'duration_ms':(time.monotonic()-clock)*1000,
                 'changes':{'requested':requested,'applied':applied,'failed':failed,'skipped':requested-applied-failed},
-                'rollback':rollback,'diagnostic_ids':list(dict.fromkeys(ids)),
+                'rollback':rollback,'diagnostic_ids':list(dict.fromkeys(value for value in ids if value)),
                 'sample_component_ids':list(dict.fromkeys(c.component_id for c in changeset.changes))[:50]}

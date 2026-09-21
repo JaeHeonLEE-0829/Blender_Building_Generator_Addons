@@ -30,6 +30,9 @@ class BCSettings(bpy.types.PropertyGroup):
     profile: EnumProperty(items=[('APARTMENT','Apartment / 아파트',''),('HOUSE','House / 주택',''),
                                ('FACTORY','Factory / 공장',''),('TRADITIONAL','Traditional / 전통',''),('CUSTOM','Custom / 사용자','')])
     building_id: StringProperty()
+    pack_directory: StringProperty(name='Data pack directory / 데이터 팩 폴더',subtype='DIR_PATH')
+    pack_id: StringProperty(name='Loaded pack ID / 로드된 팩 ID')
+    pack_profile_id: StringProperty(name='Profile ID / 프로파일 ID')
     stage: EnumProperty(items=stage_items)
     floors: IntProperty(default=5,min=1,max=200)
     floor_height: FloatProperty(default=2.8,min=.5,max=30)
@@ -61,8 +64,17 @@ PARAMETERS={'floors':'building.floor_count','floor_height':'building.floor_heigh
             'energy':'lighting.energy','color':'material.color','damage':'destruction.enabled','mode':'authoring.mode'}
 
 
-def parameter_values(settings):
-    return {key:list(getattr(settings,prop)) if prop=='color' else getattr(settings,prop) for prop,key in PARAMETERS.items()}
+def parameter_values(settings,baseline=None):
+    import struct
+    values={key:list(getattr(settings,prop)) if prop=='color' else getattr(settings,prop) for prop,key in PARAMETERS.items()}
+    def proxy(value):
+        if isinstance(value,list):
+            return [proxy(v) for v in value]
+        return struct.unpack('f',struct.pack('f',value))[0] if type(value) is float else value
+    for key,original in (baseline or {}).items():
+        if key in values and values[key]==proxy(original):
+            values[key]=original
+    return values
 
 
 def synchronize(settings,blueprint):

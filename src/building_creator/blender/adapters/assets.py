@@ -11,6 +11,25 @@ def registry():
     for text in bpy.data.texts:
         if text.get('bc_role')=='asset':
             result.register(json.loads(text.as_string()),owner='user')
+    from building_creator.application.services.extensions import asset_providers
+    return asset_providers(result)
+
+
+def source_snapshots(assets):
+    """Capture copied realization inputs on main thread before pure planning jobs."""
+    main_thread()
+    from building_creator.sdk import runtime_packs
+    result={}
+    for asset in assets.all():
+        document=asset.to_dict()
+        if document.get('extensions',{}).get('org.buildingcreator.geometry'):
+            continue
+        key=(document['asset_id'],document['version'])
+        try:
+            from building_creator.blender.adapters.asset_sources import geometry_from_source
+            result[key]=geometry_from_source(document,root=runtime_packs.source_root_for(*key))
+        except (ValueError,RuntimeError,OSError) as exc:
+            result[key]={'error':str(exc)}
     return result
 
 
