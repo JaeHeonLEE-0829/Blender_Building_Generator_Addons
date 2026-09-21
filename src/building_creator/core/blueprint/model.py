@@ -8,7 +8,14 @@ from building_creator.core.dependency.graph import DependencyGraph
 class BuildingBlueprint:
     def __init__(self, document):
         self._document = copy.deepcopy(document)
-        self.read_only = document.get('schema_version') != '1.0.0'
+        versions=document.get('generator',{})
+        self.read_only = (document.get('schema_version') != '1.0.0' or
+            versions.get('generator_api_version',1)!=1 or
+            versions.get('asset_schema_version','1.0.0')!='1.0.0' or
+            versions.get('plugin_sdk_version','1.0.0').split('.')[0]!='1' or
+            not versions.get('addon_version','0.7.0').startswith('0.7.') or
+            any(c.get('generator') and c['generator'].get('api_version',1)!=1
+                for c in document.get('components',{}).values()))
         if not self.read_only:
             self.check_references()
 
@@ -79,4 +86,13 @@ class BuildingBlueprint:
         if document == self._document:
             return self
         document['revision'] = self.revision + 1
+        changed={key for key in set(document['parameters'])|set(self._document['parameters'])
+                 if document['parameters'].get(key)!=self._document['parameters'].get(key)}
+        if changed:
+            nodes=document['stage_graph']['nodes']
+            roots=[key for key,stage in nodes.items() if any(
+                parameter==reference or (reference.endswith('.') and parameter.startswith(reference))
+                for parameter in changed for reference in stage.get('inputs',[]))]
+            if roots:
+                DependencyGraph({key:stage['depends_on'] for key,stage in nodes.items()}).dirty(nodes,roots,['GEOMETRY'])
         return BuildingBlueprint(document)

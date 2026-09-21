@@ -80,6 +80,10 @@ class PluginRegistry:
         self.capabilities = frozenset(capabilities)
         self._entries, self._plugins = {}, {}
 
+    def implementations(self,kind):
+        """Public read-only provider enumeration for Application integration."""
+        return tuple((name,value[1]) for (registered_kind,name),value in sorted(self._entries.items()) if registered_kind==kind)
+
     def register(self, manifest, plugin, *, granted_permissions=()):
         validate(manifest, 'bc-plugin')
         if not compatible(self.addon_version, manifest['requires']['building_creator']):

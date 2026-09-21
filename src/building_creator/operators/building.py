@@ -1,0 +1,372 @@
+"""Thin operator boundaries. Application owns generation; adapters own Blender mutation."""
+import json
+from pathlib import Path
+import bpy
+from bpy.props import StringProperty,EnumProperty
+from building_creator.blender import runtime
+from building_creator.blender.adapters.execution import load_blueprint,load_plan,object_facts
+from building_creator.blender.property_groups.settings import parameter_values,synchronize
+from building_creator.profiles.authoring import create_blueprint
+from building_creator.core.values import canonical_json,digest,new_id
+from building_creator.ui.localization.strings import tr
+
+
+def selected_id(context):
+    obj=context.active_object
+    return obj.get('bc_building_id') if obj and obj.get('bc_building_id') else context.scene.bc_settings.building_id
+
+
+def component_edit(blueprint, component_id, action, *, roles=(), max_distance=5):
+    """Compute a user edit; callers commit through BuildingService and its adapter."""
+    from building_creator.core.semantic.spatial import semantic_snap
+    document = blueprint.to_dict()
+    if component_id not in document['components']:
+        raise ValueError('Select a managed component of this building')
+    component = document['components'][component_id]
+    if component['state']['generation'] == 'DETACHED':
+        raise ValueError('Detached content is no longer editable by generators')
+    if component['state']['lock'] == 'LOCKED' or component['state']['override'] == 'LOCKED_OVERRIDE':
+        raise ValueError('Unlock the selected component before editing')
+    stage = component.get('extensions', {}).get('org.buildingcreator.authoring', {}).get('stage')
+    if any(node['stage_type'] == stage and node['state'] == 'LOCKED' for node in document['stage_graph']['nodes'].values()):
+        raise ValueError('Unlock the selected component stage before editing')
+    if action == 'SNAP':
+        candidates = [value for key, value in document['components'].items()
+                      if key != component_id and value['state']['generation'] != 'DETACHED']
+        accepted_roles = set(roles) or {anchor['role'] for value in candidates for anchor in value['anchors']}
+        target = semantic_snap(component['transform']['position'], candidates, accepted_roles, max_distance)
+        if target is None:
+            raise ValueError('No matching semantic anchor within snap distance')
+        if component['transform']['space'] not in ('BUILDING', 'WORLD'):
+            raise ValueError('Snap requires resolved building/world coordinates')
+        def update(value):
+            item = value['components'][component_id]
+            item['transform']['position'] = list(target[3])
+            item['state']['override'] = 'OVERRIDDEN'
+            authoring = item.setdefault('extensions', {}).setdefault('org.buildingcreator.authoring', {})
+            authoring['snap_target'] = {'component_id': target[1], 'anchor_id': target[2]}
+            # Existing facade hosts remain authoritative; move the opening cutout with its object.
+            if item['component_type'] == 'OPENING' and item.get('host_id'):
+                from mathutils import Matrix, Vector, Quaternion
+                host = value['components'][item['host_id']]
+                transform = host['transform']
+                matrix = Matrix.LocRotScale(Vector(transform['position']), Quaternion(transform['rotation_quaternion']), Vector(transform['scale']))
+                local = matrix.inverted() @ Vector(target[3])
+                if abs(local.y) > .25:
+                    raise ValueError('Opening snap target must remain on its host facade')
+                width, height = item['parameters']['width_m'], item['parameters']['height_m']
+                item['parameters']['facade_rect'] = [local.x-width/2, local.z-height/2, local.x+width/2, local.z+height/2]
+        return blueprint.edited(update)
+    if action == 'SEED_LOCK':
+        def update(value):
+            authoring = value['components'][component_id].setdefault('extensions', {}).setdefault('org.buildingcreator.authoring', {})
+            authoring['seed_locked'] = not authoring.get('seed_locked', False)
+        return blueprint.edited(update)
+    raise ValueError('Unknown component edit')
+
+
+def manual_component_edit(blueprint,component_id,values):
+    if not isinstance(values,dict) or not values or set(values)-{'semantic','parameters'}:
+        raise ValueError('Component edits accept semantic and parameters only')
+    document=blueprint.to_dict()
+    component=document['components'].get(component_id)
+    if component is None:
+        raise ValueError('Select a managed component')
+    state=component['state']
+    if state['generation']=='DETACHED' or state['lock']=='LOCKED' or state['override']=='LOCKED_OVERRIDE':
+        raise ValueError('Unlock the attached component before manual editing')
+    stage=component.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('stage')
+    if any(node['stage_type']==stage and node['state']=='LOCKED' for node in document['stage_graph']['nodes'].values()):
+        raise ValueError('Unlock the component stage before manual editing')
+    if 'org.buildingcreator.override' in component.get('extensions',{}):
+        raise ValueError('Restore generated geometry before editing its procedural parameters')
+    if 'parameters' in values and not isinstance(values['parameters'],dict):
+        raise ValueError('Component parameters must be an object')
+    def update(value):
+        item=value['components'][component_id]
+        if 'semantic' in values:
+            item['semantic']=values['semantic']
+        if 'parameters' in values:
+            item['parameters']=json.loads(canonical_json(values['parameters']))
+        if item['component_type']=='OPENING' and item['parameters'].get('facade_rect'):
+            p=item['parameters']; rect=p['facade_rect']; cx=(rect[0]+rect[2])/2; cz=(rect[1]+rect[3])/2
+            p['facade_rect']=[cx-p['width_m']/2,cz-p['height_m']/2,cx+p['width_m']/2,cz+p['height_m']/2]
+        item['state']['override']='OVERRIDDEN'
+    return blueprint.edited(update)
+
+
+class BC_OT_action(bpy.types.Operator):
+    bl_idname='building_creator.action'
+    bl_label='Building Creator'
+    bl_options={'REGISTER','UNDO'}
+    action: StringProperty()
+    target_stage: StringProperty()
+
+    def execute(self,context):
+        settings=context.scene.bc_settings; diag=runtime.diagnostics()
+        bid=selected_id(context)
+        try:
+            with runtime.MutationGuard():
+                if self.action=='CREATE':
+                    blueprint=create_blueprint(settings.profile,seed=settings.seed)
+                    blueprint,plan,receipt=runtime.service(context.scene).generate(blueprint)
+                    synchronize(settings,blueprint)
+                elif self.action=='CAPTURE':
+                    diag.capture(diag.operation(bid or None),{'binding':{'count':len(context.scene.objects)}})
+                elif self.action=='REPORT':
+                    context.window_manager.clipboard=diag.copy_report()
+                elif self.action=='LOGS':
+                    sink=diag.sink
+                    if sink is None:
+                        raise ValueError('Diagnostic storage is unavailable')
+                    bpy.ops.wm.path_open(filepath=str(sink.root))
+                elif self.action=='OPEN_BOOKMARK':
+                    from building_creator.profiles.authoring import STAGES
+                    if self.target_stage not in STAGES:
+                        raise ValueError('Unknown bookmarked stage')
+                    settings.stage=self.target_stage
+                else:
+                    if not bid:
+                        raise ValueError(tr('none',settings.language))
+                    blueprint=load_blueprint(bid); previous=load_plan(bid)
+                    if blueprint is None or previous is None:
+                        raise ValueError('Authoritative Blueprint or saved plan is missing')
+                    svc=runtime.service(context.scene)
+                    if self.action=='REGENERATE':
+                        blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings)))
+                        blueprint,plan,receipt=svc.generate(blueprint,previous)
+                        synchronize(settings,blueprint)
+                    elif self.action=='PREVIEW':
+                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings)))
+                        _,plan,changes=svc.prepare(candidate,previous)
+                        counts={kind:sum(c.kind==kind for c in changes.changes) for kind in ('CREATE','UPDATE','DELETE')}
+                        settings.last_message=canonical_json(counts)
+                        self.report({'INFO'},settings.last_message)
+                    elif self.action=='SANDBOX':
+                        from building_creator.blender.preview.sandbox import build_preview
+                        from building_creator.blender.adapters.assets import registry
+                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings)))
+                        scene,_,_=build_preview(candidate,diag,registry())
+                        context.window.scene=scene
+                    elif self.action=='HEALTH':
+                        issues=svc.health(blueprint,previous)
+                        settings.last_message=f'{len(issues)} issue(s)'
+                    elif self.action=='LOCK':
+                        def toggle(d):
+                            stage=next(s for s in d['stage_graph']['nodes'].values() if s['stage_type']==settings.stage)
+                            stage['state']='CONFIGURED' if stage['state']=='LOCKED' else 'LOCKED'
+                        blueprint=blueprint.edited(toggle)
+                        svc.generate(blueprint,previous)
+                    elif self.action=='BOOKMARK':
+                        values=json.loads(settings.bookmarks)
+                        if settings.stage in values:
+                            values.remove(settings.stage)
+                        else:
+                            values.append(settings.stage)
+                        settings.bookmarks=canonical_json(values)
+                    elif self.action in ('SNAP','SEED_LOCK'):
+                        obj=context.active_object
+                        if obj is None or obj.get('bc_building_id')!=bid:
+                            raise ValueError('Select a managed component')
+                        candidate=component_edit(blueprint,obj.get('bc_component_id'),self.action,
+                            roles=[role.strip() for role in settings.snap_roles.split(',') if role.strip()],
+                            max_distance=settings.snap_distance)
+                        blueprint,plan,receipt=svc.generate(candidate,previous)
+                        synchronize(settings,blueprint)
+                    elif self.action=='ASSIGN_ASSET':
+                        from building_creator.blender.adapters.assets import registry
+                        obj=context.active_object
+                        if obj is None or obj.get('bc_building_id')!=bid or obj.type!='MESH':
+                            raise ValueError('Select a managed mesh component for asset assignment')
+                        cid=obj['bc_component_id']; component=blueprint.to_dict()['components'][cid]
+                        stage=component.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('stage')
+                        if component['state']['generation']=='DETACHED' or component['state']['lock']=='LOCKED' or component['state']['override']!='NONE' or any(
+                                node['stage_type']==stage and node['state']=='LOCKED' for node in blueprint.to_dict()['stage_graph']['nodes'].values()):
+                            raise ValueError('Asset assignment requires an attached, unlocked component without a committed override')
+                        if settings.asset_choice=='NONE' or '@' not in settings.asset_choice:
+                            raise ValueError('Choose a registered asset and version')
+                        aid,version=settings.asset_choice.split('@',1)
+                        asset=registry().get(aid,version).to_dict()
+                        binding={'asset_id':aid,'asset_version':version,'content_hash':asset['content_hash'],'binding_mode':'EXACT'}
+                        candidate=blueprint.edited(lambda value:value['asset_bindings'].update({cid:binding}))
+                        blueprint,plan,receipt=svc.generate(candidate,previous)
+                        synchronize(settings,blueprint)
+                    elif self.action=='CAPTURE_SITE':
+                        from building_creator.blender.adapters.site import capture_site_boundary
+                        if blueprint.to_dict()['parameters'].get('authoring.mode') in ('MANUAL','EXACT'):
+                            raise ValueError('Site capture requires AUTO authoring so the boundary can regenerate')
+                        if any(node['stage_type']=='SITE' and node['state']=='LOCKED' for node in blueprint.to_dict()['stage_graph']['nodes'].values()):
+                            raise ValueError('Unlock the Site stage before importing its boundary')
+                        if context.active_object and context.active_object.get('bc_building_id'):
+                            raise ValueError('Select an independent mesh or curve as the site source')
+                        captured=capture_site_boundary(context.active_object)
+                        def update_site(value):
+                            value['parameters'].update({'site.polygon':captured['polygon'],'site.width':captured['width'],
+                                                        'site.depth':captured['depth'],'site.orientation':0})
+                            value['extensions']['org.buildingcreator.site_source']=captured['source']
+                        blueprint,plan,receipt=svc.generate(blueprint.edited(update_site),previous)
+                        synchronize(settings,blueprint)
+                        settings.last_message='Boundary projected to building ground / 경계선을 건물 지면에 투영했습니다'
+                    elif self.action=='SNAPSHOT':
+                        from building_creator.application.commands.editing import snapshot
+                        svc.generate(snapshot(blueprint),previous)
+                    elif self.action=='FINALIZE':
+                        from building_creator.application.commands.editing import snapshot
+                        from building_creator.validation.plans import validate_plan
+                        from datetime import datetime,timezone
+                        metrics=validate_plan(blueprint,previous)
+                        reviewed=blueprint
+                        finished=snapshot(blueprint,reason='FINISH')
+                        manifest={'version':1,'created_at':datetime.now(timezone.utc).isoformat(),
+                                  'reviewed_blueprint_hash':reviewed.hash,'reviewed_revision':reviewed.revision,
+                                  'plan_hash':previous.hash,'component_count':metrics['components'],
+                                  'vertices':metrics['vertices'],'snapshot_id':finished.to_dict()['snapshots'][-1]['snapshot_id'],
+                                  'editable':True}
+                        finished=finished.edited(lambda d:d['extensions'].update({'org.buildingcreator.finalization':manifest}))
+                        blueprint,plan,receipt=svc.generate(finished,previous)
+                        synchronize(settings,blueprint)
+                        settings.last_message='Finalized with editable snapshot / 편집 가능한 스냅샷으로 마무리했습니다'
+                    elif self.action=='SIMULATION':
+                        from building_creator.application.commands.destruction import build_simulation
+                        obj=context.active_object
+                        if not obj or obj.get('bc_building_id')!=bid:
+                            raise ValueError('Select a managed mesh component')
+                        edited=build_simulation(blueprint,previous,obj['bc_component_id'])
+                        svc.generate(edited,previous)
+                    elif self.action in ('DETACH','ACCEPT','RESTORE'):
+                        from building_creator.blender.adapters.editing import resolve_edit
+                        blueprint,plan=resolve_edit(context.scene,context.active_object,blueprint,previous,self.action,diag)
+                    else:
+                        raise ValueError('Unknown command: '+self.action)
+        except Exception as exc:
+            diag.report('BC.OPERATOR.ACTION_FAILED',diag.operation(bid or None),actual=type(exc).__name__)
+            self.report({'ERROR'},str(exc)); settings.last_message=str(exc)
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class BC_OT_json(bpy.types.Operator):
+    bl_idname='building_creator.edit_json'
+    bl_label='Advanced parameters / 고급 매개변수'
+    bl_options={'REGISTER','UNDO'}
+    payload: StringProperty()
+    component_id: StringProperty()
+    building_id: StringProperty()
+    target: EnumProperty(items=[('PARAMETERS','Parameters / 매개변수',''),('RULES','Rules / 규칙',''),
+                               ('DISTRIBUTIONS','Distributions / 분포',''),('COMPONENT','Selected component / 선택 구성 요소','')],default='PARAMETERS')
+
+    def invoke(self,context,event):
+        blueprint=load_blueprint(selected_id(context))
+        if not blueprint or blueprint.read_only:
+            self.report({'ERROR'},'No editable Blueprint'); return {'CANCELLED'}
+        self.building_id=blueprint.building_id
+        if self.target=='COMPONENT':
+            obj=context.active_object
+            self.component_id=obj.get('bc_component_id','') if obj and obj.get('bc_building_id')==blueprint.building_id else ''
+            component=blueprint.to_dict()['components'].get(self.component_id)
+            if component is None:
+                self.report({'ERROR'},'Select a managed component'); return {'CANCELLED'}
+            self.payload=canonical_json({'semantic':component['semantic'],'parameters':component['parameters']})
+        else:
+            self.payload=canonical_json(blueprint.to_dict()[self.target.lower()])
+        return context.window_manager.invoke_props_dialog(self,width=700)
+
+    def draw(self,context):
+        self.layout.prop(self,'payload',text='JSON')
+
+    def execute(self,context):
+        bid=self.building_id or selected_id(context)
+        try:
+            values=json.loads(self.payload)
+            if not isinstance(values,dict):
+                raise ValueError('Edited JSON must be an object')
+            def update(document):
+                if self.target=='PARAMETERS':
+                    document['parameters'].update(values)
+                else:
+                    document[self.target.lower()]=values
+            original=load_blueprint(bid)
+            if original is None:
+                raise ValueError('Authoritative Blueprint is missing')
+            if self.target=='COMPONENT':
+                obj=context.active_object
+                cid=self.component_id or (obj.get('bc_component_id') if obj and obj.get('bc_building_id')==bid else None)
+                blueprint=manual_component_edit(original,cid,values)
+            else:
+                blueprint=original.edited(update)
+            with runtime.MutationGuard():
+                blueprint,_,_=runtime.service(context.scene).generate(blueprint,load_plan(bid))
+            synchronize(context.scene.bc_settings,blueprint)
+        except (ValueError,RuntimeError,TypeError,KeyError) as exc:
+            self.report({'ERROR'},str(exc)); return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class BC_OT_bundle(bpy.types.Operator):
+    bl_idname='building_creator.export_bundle'
+    bl_label='Diagnostic bundle / 진단 묶음'
+    filepath: StringProperty(subtype='FILE_PATH',default='building-diagnostics.zip')
+
+    def invoke(self,context,event):
+        context.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
+
+    def execute(self,context):
+        try:
+            bid=selected_id(context); plan=load_plan(bid) if bid else None
+            runtime.diagnostics().export(self.filepath,manifests={'plan':plan.manifest() if plan else {}},
+                                         environment={'blender_version':bpy.app.version_string})
+        except (OSError,ValueError) as exc:
+            self.report({'ERROR'},str(exc)); return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class BC_OT_inspect(bpy.types.Operator):
+    bl_idname='building_creator.inspect'
+    bl_label='Component inspector / 구성 요소 검사'
+    kind: EnumProperty(items=[('COMPONENT','Component / 구성 요소',''),('PROVENANCE','Parameter sources / 매개변수 출처',''),
+                             ('DEPENDENCIES','Dependencies / 의존성',''),('RULES','Rules / 규칙',''),
+                             ('PERFORMANCE','Performance review / 성능 검토',''),('INCIDENT','Incident / 문제 원인','')],default='COMPONENT')
+    incident_id: StringProperty()
+
+    def execute(self,context):
+        from building_creator.ui.inspectors.report import inspector_report,incident_report
+        try:
+            if self.kind=='INCIDENT':
+                report=incident_report(runtime.diagnostics(),self.incident_id or None)
+            else:
+                bid=selected_id(context); blueprint=load_blueprint(bid)
+                if blueprint is None:
+                    raise ValueError('Select a building to inspect')
+                obj=context.active_object
+                cid=obj.get('bc_component_id') if obj and obj.get('bc_building_id')==bid else None
+                report=inspector_report(blueprint,load_plan(bid),cid,self.kind)
+            text=next((item for item in bpy.data.texts if item.get('bc_inspector_kind')==self.kind),None)
+            if text is None:
+                text=bpy.data.texts.new('Building Creator '+self.kind.title()+' Inspector')
+                text['bc_inspector_kind']=self.kind
+            text.clear(); text.write(json.dumps(report,ensure_ascii=False,indent=2))
+            context.scene.bc_settings.last_message=text.name+' (Text Editor / 텍스트 편집기)'
+            if context.area and context.area.type=='TEXT_EDITOR':
+                context.space_data.text=text
+            self.report({'INFO'},context.scene.bc_settings.last_message)
+        except (ValueError,KeyError,TypeError) as exc:
+            self.report({'ERROR'},str(exc)); return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class BC_OT_export(bpy.types.Operator):
+    bl_idname='building_creator.export'
+    bl_label='Export building / 건물 내보내기'
+    filepath: StringProperty(subtype='FILE_PATH')
+    format: EnumProperty(items=[('GLB','GLB',''),('FBX','FBX',''),('BLEND','Blender','')])
+
+    def invoke(self,context,event):
+        context.window_manager.fileselect_add(self); return {'RUNNING_MODAL'}
+
+    def execute(self,context):
+        from building_creator.blender.adapters.export import export_building
+        try:
+            export_building(context.scene,selected_id(context),self.filepath,self.format,runtime.diagnostics())
+        except Exception as exc:
+            self.report({'ERROR'},str(exc)); return {'CANCELLED'}
+        return {'FINISHED'}

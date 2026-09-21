@@ -1,0 +1,314 @@
+"""Built-in reference profiles compiled into editable, schema-compatible Blueprints."""
+import math
+from datetime import datetime, timezone
+from building_creator.core.blueprint.model import BuildingBlueprint
+from building_creator.core.values import new_id, stable_id, seed_for, Transform
+from building_creator.generators.site.footprint import archetype,setback
+from building_creator.core.profile import resolve_profiles
+from building_creator.generators.building import component_controls,control_dimensions,population_selected,preserve_population,massing_point
+
+
+STAGES = ['SETUP','SITE','MASSING','FACADE','DOORS','OPENINGS','EXTERIOR','ROOF',
+          'FIXTURES','MEP','MATERIALS','AGING','VEGETATION','LIGHTING','DESTRUCTION','FINISH']
+DEPENDENCIES = {'SETUP':[], 'SITE':['SETUP'], 'MASSING':['SITE'], 'FACADE':['MASSING'],
+                'DOORS':['FACADE'], 'OPENINGS':['DOORS'], 'EXTERIOR':['OPENINGS'],
+                'ROOF':['MASSING'], 'FIXTURES':['ROOF','EXTERIOR'], 'MEP':['FIXTURES','OPENINGS'],
+                'MATERIALS':['MEP'], 'AGING':['MATERIALS'], 'VEGETATION':['SITE','MEP'],
+                'LIGHTING':['OPENINGS','FIXTURES'], 'DESTRUCTION':['AGING'],
+                'FINISH':['DESTRUCTION','VEGETATION','LIGHTING']}
+PROFILES = {
+    'APARTMENT': {'floors':5,'height':2.8,'width':18.,'depth':10.,'bays':4,
+                  'capabilities':['REPETITIVE_FACADE','BALCONY','EXTERNAL_MEP','ROOF_FLAT']},
+    'HOUSE': {'floors':2,'height':2.9,'width':11.,'depth':8.,'bays':3,
+              'capabilities':['ROOF_PITCHED','PORCH']},
+    'FACTORY': {'floors':1,'height':8.,'width':30.,'depth':18.,'bays':5,
+                'capabilities':['ROOF_FLAT','LOADING_DOCK','INDUSTRIAL_MEP']},
+    'TRADITIONAL': {'floors':1,'height':3.,'width':12.,'depth':8.,'bays':4,
+                    'capabilities':['ROOF_PITCHED','PORCH']},
+    'CUSTOM': {'floors':3,'height':3.,'width':12.,'depth':10.,'bays':4,'capabilities':['ROOF_FLAT']},
+}
+
+
+def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameters=None, profile_layers=(),
+                     rules=(), distributions=()):
+    """Create reference authoring input with optional schema-shaped rule/distribution documents.
+
+    Profile references are resolved against these explicit documents; no missing
+    reference is discarded or implicitly downloaded/executed.
+    """
+    if profile not in PROFILES:
+        raise ValueError('Unknown built-in profile')
+    defaults=PROFILES[profile]
+    p={'building.type':profile,'building.archetype':'RECTANGLE','building.seed':seed,
+       'building.floor_count':defaults['floors'],'building.floor_height':defaults['height'],
+       'site.width':defaults['width'],'site.depth':defaults['depth'],'facade.bays':defaults['bays'],
+       'roof.slope':32 if 'ROOF_PITCHED' in defaults['capabilities'] else 0,
+       'balcony.enabled':profile=='APARTMENT','vegetation.count':4,'lighting.energy':80,
+       'aging.strength':.15,'material.style':'HYBRID','material.color':[.62,.64,.67,1],
+       'destruction.enabled':False,'authoring.mode':'AUTO'}
+    p.update({'window.width':1.8,'window.height':1.5,'window.frame':.07,'window.mullions':1,
+              'door.width':4 if profile=='FACTORY' else 1.8,'door.height':4.5 if profile=='FACTORY' else 2.2,
+              'site.setback':0.,'site.orientation':0.,'massing.taper':0.,'massing.offset':0.,
+              'roof.parapet':.6,'mep.radius':.06,'mep.support_spacing':1.5,'fixture.type':'VENT' if profile=='FACTORY' else 'AC'})
+    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.0.0','kind':'BUILDING_TYPE',
+                  'priority':100,'enabled':True,'display_name':profile,'capabilities':defaults['capabilities'],
+                  'parameters':p}
+    layers=[base_profile,*profile_layers]
+    resolved=resolve_profiles(layers,parameters=parameters or {})
+    p=resolved.parameters
+    bid=building_id or new_id('bldg')
+    now=datetime.now(timezone.utc).isoformat()
+    doc={'$schema':'building-creator://schema/blueprint/1.0','schema_version':'1.0.0',
+         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.0','generator_api_version':1,
+         'asset_schema_version':'1.0.0','plugin_sdk_version':'1.0.0'},
+         'metadata':{'display_name':profile.title(),'created_at':now,'modified_at':now},
+         'coordinate_system':{'unit':'METER','up_axis':'+Z','front_axis':'-Y','right_axis':'+X','handedness':'RIGHT_HANDED'},
+         'profile_stack':[{'profile_id':v['profile_id'],'version':v['version'],'enabled':v['enabled'],'priority':v['priority']} for v in layers],
+         'capabilities':list(resolved.capabilities),'stage_graph':{'nodes':{}},'parameters':p,
+         'components':{},'rules':_documents(rules,'rule_id'),'distributions':_documents(distributions,'distribution_id'),
+         'asset_bindings':{},'overrides':{},
+         'extensions':{'org.buildingcreator.authoring':{'version':1,'profile':profile},
+                       'org.buildingcreator.profiles':{'documents':layers}}}
+    ids={s:stable_id('stg',bid,s) for s in STAGES}
+    deps={k:list(v) for k,v in DEPENDENCIES.items()}
+    if profile in ('HOUSE','TRADITIONAL'):
+        deps['FACADE'].append('ROOF')
+    for s in STAGES:
+        inputs={'SITE':['site.','building.archetype'],'MASSING':['building.floor_count','building.floor_height','massing.'],
+                'FACADE':['facade.'],'DOORS':['door.'],'OPENINGS':['window.'],'EXTERIOR':['balcony.'],
+                'ROOF':['roof.'],'FIXTURES':['fixture.'],'MEP':['mep.'],'MATERIALS':['material.'],
+                'AGING':['aging.'],'VEGETATION':['vegetation.'],'LIGHTING':['lighting.'],
+                'DESTRUCTION':['destruction.'],'FINISH':['optimization.'],'SETUP':['building.seed']}
+        doc['stage_graph']['nodes'][ids[s]]={'stage_id':ids[s],'stage_type':s,'state':'CONFIGURED',
+            'depends_on':[ids[d] for d in deps[s]],'dependents':[ids[k] for k,v in deps.items() if s in v],
+            'dirty_domains':[],'inputs':inputs[s],'outputs':[],'extensions':{}}
+    return compile_blueprint(BuildingBlueprint(doc))
+
+
+def compile_blueprint(blueprint):
+    """Recompute auto slots; preserve explicit component overrides, locked stages and detach."""
+    doc=blueprint.to_dict(); p=doc['parameters']
+    if 'org.buildingcreator.authoring' not in doc.get('extensions',{}):
+        return blueprint
+    if p.get('authoring.mode') in ('MANUAL','EXACT'):
+        return blueprint
+    profiles=doc.get('extensions',{}).get('org.buildingcreator.profiles',{}).get('documents',[])
+    disabled=set(); stage_configuration={}
+    if profiles:
+        resolved=resolve_profiles(profiles,stack=doc['profile_stack'],parameters=p,
+                                  property_overrides={key:value['value'] for key,value in doc['overrides'].items()})
+        p=resolved.parameters; doc['parameters']=p; doc['capabilities']=list(resolved.capabilities)
+        stage_configuration={s['stage_type']:s for s in resolved.stage_configuration}
+        disabled={s['stage_type'] for s in resolved.stage_configuration if not s.get('enabled',True)}
+        if set(resolved.rule_refs)-set(doc['rules']) or set(resolved.distribution_refs)-set(doc['distributions']):
+            raise ValueError('Profile references unresolved rules or distributions')
+    for key,override in doc['overrides'].items():
+        p[key]=override['value']
+    bid=doc['building_id']; profile=p['building.type']; seed=p['building.seed']
+    width,depth,floors,fh,bays=p['site.width'],p['site.depth'],p['building.floor_count'],p['building.floor_height'],p['facade.bays']
+    if not 1<=floors<=200 or not 1<=bays<=100 or min(width,depth,fh)<=0:
+        raise ValueError('Building dimensions outside supported positive budgets')
+    if int(floors)!=floors or int(bays)!=bays:
+        raise ValueError('Floor and bay counts must be integers')
+    floors,bays=int(floors),int(bays)
+    old=doc['components']; components={}; stage_by_type={s['stage_type']:s for s in doc['stage_graph']['nodes'].values()}
+    for stage,configuration in stage_configuration.items():
+        if stage not in stage_by_type:
+            raise ValueError('Profile configures an unavailable stage: '+stage)
+        stage_by_type[stage]['extensions']['org.buildingcreator.profile']=dict(configuration)
+    def protected(cid,stage):
+        c=old.get(cid)
+        return c and (c['state']['generation']=='DETACHED' or c['state']['override']!='NONE' or
+                      c['state']['lock']=='LOCKED' or stage_by_type[stage]['state']=='LOCKED')
+    def add(slot,typ,semantic,stage,host=None,pos=(0,0,0),angle=0,params=None):
+        cid=stable_id('cmp',bid,slot)
+        mapped=(massing_point(pos,fh,floors,p.get('massing.taper',0),p.get('massing.offset',0))
+                if stage in ('FACADE','DOORS','OPENINGS','EXTERIOR','ROOF','FIXTURES','LIGHTING','DESTRUCTION') else pos)
+        transform=Transform(tuple(mapped),(math.cos(angle/2),0,0,math.sin(angle/2))).to_dict()
+        c={'component_id':cid,'component_type':typ,'semantic':semantic,'slot_key':slot,'host_id':host,
+           'transform':transform,'state':{'generation':'GENERATED','override':'NONE','lock':'UNLOCKED','health':'VALID'},
+           'generator':{'id':'org.buildingcreator.'+typ.lower()+'.reference','version':'1.0.0','api_version':1},
+           'seed':seed_for(seed,stage,slot),'parameters':params or {},'anchors':[], 'ports':[], 'clearances':[],
+           'dependencies':([{'target_component_id':host,'type':'PLACEMENT','required':True}] if host else []),
+           'extensions':{'org.buildingcreator.authoring':{'stage':stage}}}
+        if stage in ('FACADE','DOORS','OPENINGS','EXTERIOR','ROOF','FIXTURES','LIGHTING','DESTRUCTION'):
+            c['extensions']['org.buildingcreator.authoring']['nominal_position']=list(pos)
+        c['anchors']=[{'anchor_id':stable_id('anc',cid,'origin'),'role':semantic,
+                       'transform':Transform(space='LOCAL').to_dict()}]
+        configured_generator=stage_configuration.get(stage,{}).get('generator_id')
+        if configured_generator:
+            c['generator']['id']=configured_generator
+        previous=old.get(cid)
+        if previous and previous.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('seed_locked'):
+            c['seed']=previous.get('seed',c['seed'])
+            c['extensions']['org.buildingcreator.authoring']['seed_locked']=True
+        if previous and (previous['state']['generation']=='DETACHED' or previous['state']['override']!='NONE'
+                         or previous['state']['lock']=='LOCKED' or stage_by_type[stage]['state']=='LOCKED'):
+            c=previous
+        components[cid]=c
+        return cid
+    source_polygon=p['site.polygon'] if 'site.polygon' in p else archetype(p.get('building.archetype','RECTANGLE'),width,depth)
+    polygon=setback(source_polygon,p.get('site.setback',0))
+    orientation=math.radians(p.get('site.orientation',0))
+    polygon=[[x*math.cos(orientation)-y*math.sin(orientation),x*math.sin(orientation)+y*math.cos(orientation)] for x,y in polygon]
+    footprint=add('site','FOOTPRINT','SITE.FOOTPRINT','SITE',params={'width_m':width,'depth_m':depth,'polygon':polygon})
+    mass=add('massing','MASSING','BUILDING.MASSING','MASSING',footprint,params={
+        'floor_count':floors,'floor_height_m':fh,'taper':p.get('massing.taper',0),'offset_x':p.get('massing.offset',0)})
+    roof=add('roof','ROOF','ROOF.PITCHED' if p['roof.slope'] else 'ROOF.FLAT','ROOF',mass,
+             pos=(0,0,floors*fh),angle=orientation if p['roof.slope'] else 0,
+             params={'slope_deg':p['roof.slope'],'parapet_height_m':p.get('roof.parapet',.6)})
+    door_id=None
+    edges=[]
+    for i,(a,b) in enumerate(zip(polygon,polygon[1:]+polygon[:1])):
+        name=('front','right','back','left')[i] if len(polygon)==4 else ('front' if i==0 else f'edge_{i}')
+        edges.append((name,((a[0]+b[0])/2,(a[1]+b[1])/2,0),math.dist(a,b),math.atan2(b[1]-a[1],b[0]-a[0])))
+    for name,origin,w,angle in edges:
+        facade=add('facade.'+name,'FACADE','FACADE.REGION.'+name.upper(),'FACADE',mass,origin,angle,
+                   {'width_m':w,'height_m':floors*fh,'bay_count':bays})
+        for floor in range(floors):
+            for bay in range(bays):
+                door=name=='front' and floor==0 and bay==bays//2
+                u=-w/2+(bay+.5)*w/bays
+                ow=min(w/bays*.65,p.get('door.width',1.8) if door else p.get('window.width',1.8))
+                oh=min(fh-.4,p.get('door.height',2.2) if door else p.get('window.height',1.5))
+                v=floor*fh+(oh/2 if door else fh*.53)
+                position=(origin[0]+u*math.cos(angle)+.02*math.sin(angle),
+                          origin[1]+u*math.sin(angle)-.02*math.cos(angle),v)
+                slot=f'facade.{name}.floor.{floor+1:02}.bay.{bay+1:02}.'+('door' if door else 'window')
+                oid=add(slot,'OPENING','OPENING.LOADING_DOCK' if door and profile=='FACTORY' else
+                        'OPENING.DOOR.MAIN' if door else 'OPENING.WINDOW.RESIDENTIAL',
+                        'DOORS' if door else 'OPENINGS',facade,position,angle,
+                        {'width_m':ow,'height_m':oh,'frame_m':p.get('window.frame',.07),'mullions':p.get('window.mullions',1),
+                         'facade_rect':[u-ow/2,v-oh/2,u+ow/2,v+oh/2]})
+                if door:
+                    door_id=oid
+                    if not protected(oid,'DOORS'):
+                        components[oid]['clearances']=[{'clearance_id':stable_id('clr',oid,'access'),
+                            'purpose':'ACCESS','shape':'BOX','transform':Transform((0,-1,-oh/2),space='LOCAL').to_dict(),
+                            'dimensions':[ow+1,2,oh]}]
+                if name=='front' and floor>0 and p['balcony.enabled']:
+                    add(slot+'.balcony','EXTERIOR_STRUCTURE','EXTERIOR.BALCONY','EXTERIOR',oid,
+                        (position[0]+.8*math.sin(angle),position[1]-.8*math.cos(angle),floor*fh),angle=angle,
+                        params={'width_m':min(w/bays-.2,3),'depth_m':1.5})
+    front_origin,front_width,front_angle=edges[0][1:]
+    normal=(math.sin(front_angle),-math.cos(front_angle))
+    if 'PORCH' in doc['capabilities'] and door_id:
+        pos=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position'])
+        add('porch','EXTERIOR_STRUCTURE','EXTERIOR.PORCH','EXTERIOR',door_id,(pos[0]+normal[0],pos[1]+normal[1],0),angle=front_angle,
+            params={'width_m':3,'depth_m':2,'stairs':True})
+    # Place equipment inside an actual footprint edge, then rotate its frame to that edge.
+    roof_inset=setback(polygon,min(.7,width/10,depth/10))
+    fixture_xy=[sum(point[axis] for point in roof_inset[:2])/2 for axis in (0,1)]
+    roof_local_y=-fixture_xy[0]*math.sin(orientation)+fixture_xy[1]*math.cos(orientation)
+    roof_local_ys=[-point[0]*math.sin(orientation)+point[1]*math.cos(orientation) for point in polygon]
+    roof_ridge=(min(roof_local_ys)+max(roof_local_ys))/2
+    roof_extent=(max(roof_local_ys)-min(roof_local_ys))/2
+    fixture_rise=(max(0,roof_extent-abs(roof_local_y-roof_ridge))*math.tan(math.radians(p['roof.slope']))
+                  *max(.2,1-p.get('massing.taper',0))) if p['roof.slope'] else 0
+    fixture_kind=p.get('fixture.type','AC').upper()
+    fixture_types={'AC':('FIXTURE.AC','DRAIN','PIPE'),
+                   'VENT':('FIXTURE.VENT.INDUSTRIAL' if profile=='FACTORY' else 'FIXTURE.VENT','AIR','DUCT'),
+                   'METER':('FIXTURE.METER.ELECTRIC','ELECTRIC','CABLE'),
+                   'CCTV':('FIXTURE.CCTV','DATA','CABLE'),
+                   'ANTENNA':('FIXTURE.ANTENNA','SIGNAL','CABLE')}
+    if fixture_kind not in fixture_types:
+        raise ValueError('Unsupported fixture type: '+fixture_kind)
+    fixture_semantic,port_type,route_type=fixture_types[fixture_kind]
+    fixture_host=roof; fixture_position=(*fixture_xy,floors*fh+fixture_rise+.4)
+    if fixture_kind in ('METER','CCTV'):
+        fixture_host=stable_id('cmp',bid,'facade.front')
+        mount_u=-front_width/2+.3
+        fixture_position=(front_origin[0]+mount_u*math.cos(front_angle)+normal[0]*.3,
+                          front_origin[1]+mount_u*math.sin(front_angle)+normal[1]*.3,min(fh*.7,2.4))
+    fixture=add('fixture.roof','FIXTURE',fixture_semantic,'FIXTURES',fixture_host,fixture_position,
+                angle=front_angle,params={'fixture_kind':fixture_kind})
+    port=stable_id('port',fixture,'drain')
+    if not protected(fixture,'FIXTURES'):
+        components[fixture]['ports']=[{'port_id':port,'type':port_type,'transform':Transform((0,-.3,0),space='LOCAL').to_dict(),
+                                       'direction':[0,-1,0],'required':True,'compatible_route_types':[route_type]}]
+    target_port=stable_id('port',footprint,'drain_outlet')
+    exterior_corner=(polygon[1][0]+normal[0]*.8,polygon[1][1]+normal[1]*.8)
+    if not protected(footprint,'SITE'):
+        components[footprint]['ports']=[{'port_id':target_port,'type':port_type+'_TERMINAL',
+            'transform':Transform((*exterior_corner,0),space='LOCAL').to_dict(),
+            'direction':[0,0,1],'required':False,'compatible_route_types':[route_type]}]
+    add('mep.riser','MEP_ROUTE','MEP.'+route_type+'.'+port_type,'MEP',fixture,
+        params={'start':[width/3,-.3,floors*fh+.4],'end':[*exterior_corner,0],
+                'pins':[[*exterior_corner,floors*fh+fixture_rise+.4]],'source_port':port,'target_port':target_port,
+                'route_type':route_type})
+    route_component=components[stable_id('cmp',bid,'mep.riser')]
+    if not protected(route_component['component_id'],'MEP'):
+        route_component['parameters'].update(radius_m=p.get('mep.radius',.06),support_spacing_m=p.get('mep.support_spacing',1.5))
+    from building_creator.generators.vegetation.placement import scatter
+    from building_creator.core.semantic.spatial import clearance_bounds
+    placement=scatter(polygon,int(p.get('vegetation.count',0)),seed=seed_for(seed,'vegetation'),
+        surfaces=p.get('vegetation.surfaces',()),
+        clearances=[clearance_bounds(host,clearance) for host in components.values() for clearance in host['clearances']],
+        spacing=p.get('vegetation.spacing',1.2),setback=p.get('vegetation.setback',1.2),
+        band_width=p.get('vegetation.band_width',2.),instance_budget=p.get('vegetation.budget',25000))
+    for index,position,surface in zip(placement['candidate_indices'],placement['positions'],placement['surface_ids']):
+        add(f'vegetation.{index}','VEGETATION','VEGETATION.TREE','VEGETATION',footprint,position,
+            params={'placement_surface':surface})
+    doc['extensions']['org.buildingcreator.authoring']['vegetation_placement']={
+        'metrics':placement['metrics'],'warnings':placement['warnings']}
+    for side in (-1,1):
+        reference=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position']) if door_id else front_origin
+        add(f'light.{side}','LIGHT','LIGHT.FIXTURE','LIGHTING',door_id or mass,
+            (reference[0]+side*2*math.cos(front_angle)+normal[0],
+             reference[1]+side*2*math.sin(front_angle)+normal[1],2.5),params={'energy':p.get('lighting.energy',80)})
+    if p.get('destruction.enabled'):
+        damage_width=p.get('destruction.width',1.); damage_height=p.get('destruction.height',.5)
+        damage_u=p.get('destruction.u',0.); damage_v=p.get('destruction.v',fh)
+        damage_state=p.get('destruction.state','SURFACE').upper()
+        add('damage.front','DAMAGE','DAMAGE.'+damage_state,'DESTRUCTION',stable_id('cmp',bid,'facade.front'),
+            (front_origin[0]+damage_u*math.cos(front_angle)+normal[0]*.13,
+             front_origin[1]+damage_u*math.sin(front_angle)+normal[1]*.13,damage_v),angle=front_angle,
+            params={'failure_state':damage_state,'width_m':damage_width,'height_m':damage_height,
+                    'severity':p.get('destruction.severity',.5),
+                    'facade_rect':[damage_u-damage_width/2,damage_v-damage_height/2,
+                                   damage_u+damage_width/2,damage_v+damage_height/2]})
+    locked_stages={s for s,node in stage_by_type.items() if node['state']=='LOCKED'}
+    stage_of=lambda c:c.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('stage')
+    components={cid:c for cid,c in components.items() if stage_of(c) not in locked_stages}
+    for cid,c in old.items():
+        if cid not in components and (c['state']['generation']=='DETACHED' or c['state']['override']!='NONE' or
+                                      c['state']['lock']=='LOCKED' or stage_of(c) in locked_stages):
+            components[cid]=c
+    # Committed overrides and exact bindings retain their transitive required hosts.
+    preserved={cid for cid,c in components.items() if preserve_population(c,doc)}
+    pending=[components[cid] for cid in preserved]
+    while pending:
+        c=pending.pop()
+        refs=[c.get('host_id')]+[d['target_component_id'] for d in c['dependencies'] if d.get('required',True)]
+        for ref in refs:
+            if ref and ref not in preserved:
+                if ref not in components and ref in old:
+                    components[ref]=old[ref]
+                if ref in components:
+                    preserved.add(ref); pending.append(components[ref])
+    evaluation_doc={**doc,'components':components}
+    dimensions=control_dimensions(evaluation_doc)
+    excluded={cid for cid,c in components.items() if cid not in preserved and
+              (stage_of(c) in disabled or not population_selected(c,component_controls(c,evaluation_doc,dimensions=dimensions)[1]))}
+    for cid in excluded:
+        del components[cid]
+    # Disabled/unselected hosts remove only unprotected dependents; do not
+    # resurrect old disabled hosts for ordinary auto-generated descendants.
+    while True:
+        invalid=[cid for cid,c in components.items() if cid not in preserved and any(ref and ref not in components
+                 for ref in [c.get('host_id')]+[d['target_component_id'] for d in c['dependencies'] if d.get('required',True)])]
+        if not invalid:
+            break
+        for cid in invalid:
+            del components[cid]
+    doc['asset_bindings']={cid:value for cid,value in doc['asset_bindings'].items() if cid in components}
+    doc['components']=components
+    return BuildingBlueprint(doc)
+
+
+def _documents(documents,identity):
+    values=list(documents.values() if isinstance(documents,dict) else documents)
+    result={value[identity]:value for value in values}
+    if len(result)!=len(values):
+        raise ValueError('Duplicate authoring document identity: '+identity)
+    return result

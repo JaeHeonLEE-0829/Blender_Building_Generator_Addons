@@ -4,4 +4,7 @@ from .extensions import (DataPack, DataPackRegistry, PluginRegistry, Registratio
 
 SDK_VERSION = '1.0.0'
 __all__ = ['SDK_VERSION', 'DataPack', 'DataPackRegistry', 'PluginRegistry',
-           'RegistrationContext', 'compatible', 'load_data_pack']
+           'RegistrationContext', 'compatible', 'load_data_pack', 'runtime_registry', 'runtime_packs']
+runtime_registry = PluginRegistry(capabilities=('REPETITIVE_FACADE','BALCONY','EXTERNAL_MEP','ROOF_FLAT',
+    'ROOF_PITCHED','PORCH','LOADING_DOCK','INDUSTRIAL_MEP'))
+runtime_packs = DataPackRegistry()

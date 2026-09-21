@@ -3,7 +3,8 @@ import heapq
 
 
 class DependencyGraph:
-    def __init__(self, dependencies):
+    def __init__(self, dependencies,priority=None):
+        self.priority=priority or {}
         self.parents = {k: set(v) for k, v in dependencies.items()}
         self.children = {k: set() for k in dependencies}
         for node, parents in self.parents.items():
@@ -15,16 +16,16 @@ class DependencyGraph:
 
     def _sort(self):
         counts = {k: len(v) for k, v in self.parents.items()}
-        ready = [k for k, n in counts.items() if not n]
+        ready = [(self.priority.get(k,0),k) for k, n in counts.items() if not n]
         heapq.heapify(ready)
         order = []
         while ready:
-            node = heapq.heappop(ready)
+            _,node = heapq.heappop(ready)
             order.append(node)
             for child in sorted(self.children[node]):
                 counts[child] -= 1
                 if counts[child] == 0:
-                    heapq.heappush(ready, child)
+                    heapq.heappush(ready, (self.priority.get(child,0),child))
         if len(order) != len(counts):
             raise ValueError('Dependency cycle')
         return tuple(order)

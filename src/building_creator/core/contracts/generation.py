@@ -52,6 +52,7 @@ class GenerationPlan:
 class GenerationContext:
     blueprint: object
     profile_parameters: tuple = ()
+    asset_geometry: tuple = ()  # (component_id, canonical JSON geometry), copied immutable inputs
 
 
 class Generator(Protocol):

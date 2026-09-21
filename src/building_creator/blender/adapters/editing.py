@@ -1,0 +1,53 @@
+"""Explicit external-edit resolution through the standard transaction boundary."""
+from building_creator.core.contracts.generation import PlannedComponent,GenerationPlan,Change,ChangeSet,PlanDiffService
+from building_creator.core.values import digest
+from building_creator.application.services.transaction import BuildingTransaction
+from building_creator.application.services.building import BuildingService
+from building_creator.blender.adapters.execution import BlenderExecutionAdapter,object_facts
+
+
+def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
+    if obj is None or obj.get('bc_building_id')!=blueprint.building_id:
+        raise ValueError('Select a component of this building')
+    cid=obj.get('bc_component_id')
+    if cid not in previous.by_id:
+        raise ValueError('Selected component has no authoritative binding')
+    if obj.get('bc_detached'):
+        raise ValueError('Detached content cannot be regenerated')
+    adapter=BlenderExecutionAdapter(scene)
+    def edit(doc):
+        c=doc['components'][cid]
+        if action=='DETACH':
+            c['state']['generation']='DETACHED'
+        elif action=='ACCEPT':
+            c['state']['override']='OVERRIDDEN'
+            position,rotation,scale=obj.matrix_world.decompose()
+            c['transform'].update(position=list(position),rotation_quaternion=list(rotation),scale=list(scale))
+            geometry=previous.by_id[cid].payload['geometry']
+            if obj.type=='MESH':
+                geometry.update(vertices=[list(v.co) for v in obj.data.vertices],faces=[list(p.vertices) for p in obj.data.polygons],
+                                face_materials=[p.material_index for p in obj.data.polygons])
+            elif obj.type=='LIGHT':
+                geometry.update(energy=obj.data.energy,color=list(obj.data.color))
+            c.setdefault('extensions',{})['org.buildingcreator.override']={'geometry':geometry}
+        elif action=='RESTORE':
+            c['state']['override']='NONE'
+            c.get('extensions',{}).pop('org.buildingcreator.override',None)
+        else:
+            raise ValueError('Unknown resolution')
+    edited=blueprint.edited(edit)
+    _,desired,_=BuildingService(adapter,diagnostics).prepare(edited,previous)
+    new=desired.by_id[cid]
+    changes=ChangeSet(blueprint.building_id,previous.hash,desired.hash,(Change('UPDATE',cid,previous.by_id[cid],new),))
+    adapter.restore_ids={cid}
+    # Accept uses a metadata-only adapter operation, preserving user materials and modifiers.
+    if action=='ACCEPT':
+        actual_apply=adapter.apply
+        def accept(change,ctx):
+            if change.component_id!=cid:
+                return actual_apply(change,ctx)
+            obj['bc_plan_hash']=new.hash; obj['bc_payload']=new.payload_json
+            obj['bc_realized_hash']=digest(object_facts(obj))
+        adapter.apply=accept
+    BuildingTransaction(adapter,diagnostics).execute(edited,previous,desired,changes,diagnostics.operation(blueprint.building_id))
+    return edited,desired
