@@ -188,7 +188,7 @@ class BC_OT_action(bpy.types.Operator):
                     blueprint=load_blueprint(bid); previous=load_plan(bid)
                     if blueprint is None or previous is None:
                         raise ValueError('Authoritative Blueprint or saved plan is missing')
-                    svc=runtime.service(context.scene)
+                    svc=runtime.service(work_scene)
                     if self.action=='REGENERATE':
                         blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
                         blueprint,plan,receipt=svc.generate(blueprint,previous)
@@ -250,7 +250,7 @@ class BC_OT_action(bpy.types.Operator):
                         synchronize(settings,blueprint)
                     elif self.action=='ASSIGN_ASSET':
                         from building_creator.blender.adapters.assets import registry
-                        obj=context.active_object
+                        obj=selected_component_object(context,bid,work_scene)
                         if obj is None or obj.get('bc_building_id')!=bid or obj.type!='MESH':
                             raise ValueError('Select a managed mesh component for asset assignment')
                         cid=obj['bc_component_id']; component=blueprint.to_dict()['components'][cid]
@@ -303,7 +303,7 @@ class BC_OT_action(bpy.types.Operator):
                         settings.last_message='Finalized with editable snapshot / 편집 가능한 스냅샷으로 마무리했습니다'
                     elif self.action=='SIMULATION':
                         from building_creator.application.commands.destruction import build_simulation
-                        obj=context.active_object
+                        obj=selected_component_object(context,bid,work_scene)
                         if not obj or obj.get('bc_building_id')!=bid:
                             raise ValueError('Select a managed mesh component')
                         edited=build_simulation(blueprint,previous,obj['bc_component_id'])

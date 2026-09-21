@@ -23,7 +23,7 @@ class BC_OT_generate(bpy.types.Operator):
     bl_idname='building_creator.generate'
     bl_label='Generate building / 건물 생성'
     bl_options={'REGISTER','UNDO','BLOCKING'}
-    new_building: BoolProperty(default=False)
+    new_building: BoolProperty(default=False,options={'SKIP_SAVE'})
 
     def execute(self,context):
         if _active:

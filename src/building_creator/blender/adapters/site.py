@@ -64,12 +64,14 @@ def capture_site_boundary(source_object, *, tolerance=1e-4):
             raise ValueError('Site curve must contain exactly one closed spline')
         spline=source_object.data.splines[0]
         if not spline.use_cyclic_u:
-            raise ValueError('Site curve must be closed')
+            raise ValueError('Site curve must be closed / 대지 경계 커브는 닫힌 커브여야 합니다 (Edit Mode > Toggle Cyclic)')
         if spline.type=='POLY':
             points=[matrix@point.co.xyz for point in spline.points]
         elif spline.type=='BEZIER':
             anchors=list(spline.bezier_points)
-            steps=max(2,source_object.data.resolution_u+1)
+            # Site authoring needs a stable footprint, not render-resolution tessellation.
+            # Bound Bezier sampling so a default circle does not become dozens of tiny facades.
+            steps=max(2,min(5,source_object.data.resolution_u+1))
             if len(anchors)*(steps-1)>4096:
                 raise ValueError('Site curve sampling exceeds the 4096-point limit')
             points=[]

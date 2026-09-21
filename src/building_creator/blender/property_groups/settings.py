@@ -42,7 +42,7 @@ class BCSettings(bpy.types.PropertyGroup):
     seed: IntProperty(default=1,min=0,max=2147483647)
     show_advanced: BoolProperty(default=False)
     site_setback: FloatProperty(default=0,min=0,max=100,subtype='DISTANCE')
-    site_orientation: FloatProperty(default=0,min=-180,max=180,subtype='ANGLE')
+    site_orientation: FloatProperty(default=0,min=-180,max=180)
     massing_taper: FloatProperty(default=0,min=0,max=.8)
     massing_offset: FloatProperty(default=0,min=-100,max=100,subtype='DISTANCE')
     podium: BoolProperty(default=False)
