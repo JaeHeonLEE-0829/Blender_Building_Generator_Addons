@@ -93,13 +93,37 @@ class AssetSiteFinishTests(unittest.TestCase):
         self.assertTrue(report['guidance'])
         self.assertEqual(before,load_blueprint(saved.building_id).hash)
 
+    def test_pointer_asset_registration_and_exact_target_assignment(self):
+        target=next(obj for obj in self.scene.objects if obj.get('bc_semantic')=='FIXTURE.AC')
+        bpy.ops.mesh.primitive_cube_add(size=.5)
+        source=bpy.context.object
+        self.scene.bc_settings.asset_source=source
+        self.assertEqual({'FINISHED'},bpy.ops.building_creator.register_asset('EXEC_DEFAULT',semantic='FIXTURE.AC'))
+        entries=registered_asset_items(self.scene.bc_settings,bpy.context)
+        choices=[entry[0] for entry in entries if entry[0]!='NONE']
+        self.assertTrue(choices)
+        self.scene.bc_settings.asset_choice=choices[-1]
+        self.scene.bc_settings.asset_target=target
+        self.activate(source)
+        self.assertEqual({'FINISHED'},bpy.ops.building_creator.action(action='ASSIGN_ASSET'))
+        saved=load_blueprint(self.blueprint.building_id)
+        self.assertEqual('EXACT',saved.to_dict()['asset_bindings'][target['bc_component_id']]['binding_mode'])
+
+    def test_reset_button_uses_profile_default(self):
+        self.scene.bc_settings.floors=17
+        self.assertEqual({'FINISHED'},bpy.ops.building_creator.action(action='RESET_PROPERTY',target_property='floors'))
+        self.assertEqual(5,self.scene.bc_settings.floors)
+
     def test_selected_mesh_boundary_commits_without_source_edits(self):
         source=self.boundary_mesh()
+        self.scene.bc_settings.site_source=source
         source.location.z=2
         bpy.context.view_layer.update()
         before=digest(object_facts(source))
         captured=capture_site_boundary(source)
         self.assertEqual(4,len(captured['polygon']))
+        managed=next(obj for obj in self.scene.objects if obj.get('bc_building_id'))
+        self.activate(managed)
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.action(action='CAPTURE_SITE'))
         saved=load_blueprint(self.blueprint.building_id)
         self.assertEqual(captured['polygon'],saved.to_dict()['parameters']['site.polygon'])

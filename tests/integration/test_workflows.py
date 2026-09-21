@@ -33,13 +33,19 @@ class WorkflowTests(unittest.TestCase):
 
     def test_preview_is_separate_and_canonical_text_untouched(self):
         bp,plan,_=self.service.generate(self.blueprint())
+        mesh=bpy.data.meshes.new('User reference mesh'); mesh.from_pydata([(-1,-1,0),(1,-1,0),(0,1,0)],[],[(0,1,2)])
+        user=bpy.data.objects.new('User reference mesh',mesh); self.scene.collection.objects.link(user)
         original=load_blueprint(bp.building_id).hash; count=len(self.scene.objects)
         preview,preview_plan,_=build_preview(bp,self.diag,source_scene=self.scene)
         self.assertNotEqual(bp.building_id,preview_plan.building_id)
         self.assertTrue(preview['bc_preview']); self.assertEqual(bp.building_id,preview['bc_preview_source_id'])
         self.assertEqual(self.scene.name,preview['bc_preview_source_scene']); self.assertEqual(count,len(self.scene.objects))
+        self.assertIn(user,preview.objects)
         self.assertEqual(original,load_blueprint(bp.building_id).hash)
-        clear_preview(); self.assertEqual(original,load_blueprint(bp.building_id).hash)
+        clear_preview()
+        self.assertIn(user,self.scene.objects); self.assertIn(user,bpy.data.objects[:])
+        self.assertEqual(original,load_blueprint(bp.building_id).hash)
+        bpy.data.objects.remove(user,do_unlink=True)
 
     def test_explicit_fracture_rigidbody_keeps_blueprint_editable(self):
         bp,plan,_=self.service.generate(self.blueprint())
