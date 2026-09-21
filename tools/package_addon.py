@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 def package(destination=None):
-    destination=Path(destination or ROOT/'dist/building_creator-0.7.0.zip')
+    destination=Path(destination or ROOT/'dist/building_creator-0.7.1.zip')
     destination.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(destination,'w',zipfile.ZIP_DEFLATED) as archive:
         for path in sorted((ROOT/'src/building_creator').rglob('*')):

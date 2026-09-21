@@ -32,6 +32,22 @@ class LifecycleTests(unittest.TestCase):
         with runtime.MutationGuard():
             return runtime.service().generate(blueprint)
 
+    def test_register_defers_initial_lifecycle_scan(self):
+        building_creator.unregister()
+        original=runtime.lifecycle
+        calls=[]
+        def forbidden(*args):
+            calls.append(args)
+            raise AssertionError('lifecycle scan ran synchronously during register')
+        runtime.lifecycle=forbidden
+        try:
+            building_creator.register()
+            self.assertEqual([],calls)
+            self.assertTrue(bpy.app.timers.is_registered(runtime._initial_lifecycle))
+        finally:
+            building_creator.unregister()
+            runtime.lifecycle=original
+
     def test_register_unregister_idempotent_and_operator(self):
         building_creator.register()
         self.assertTrue(hasattr(bpy.types.Scene,'bc_settings'))

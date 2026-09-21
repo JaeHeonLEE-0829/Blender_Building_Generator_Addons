@@ -96,6 +96,15 @@ class MutationGuard:
         _busy-=1
 
 
+def _initial_lifecycle():
+    """Run the first scene scan only after add-on registration leaves RestrictData."""
+    data=getattr(bpy,'data',None)
+    if data is None or not hasattr(data,'scenes'):
+        return .1
+    lifecycle()
+    return None
+
+
 def register():
     diagnostics()
     if before_load not in bpy.app.handlers.load_pre:
@@ -108,7 +117,8 @@ def register():
         bpy.app.handlers.depsgraph_update_post.append(depsgraph)
     if not bpy.app.timers.is_registered(inspect_pending):
         bpy.app.timers.register(inspect_pending,first_interval=1.,persistent=True)
-    lifecycle()
+    if not bpy.app.timers.is_registered(_initial_lifecycle):
+        bpy.app.timers.register(_initial_lifecycle,first_interval=0.,persistent=False)
 
 
 def unregister():
@@ -123,4 +133,6 @@ def unregister():
         bpy.app.handlers.depsgraph_update_post.remove(depsgraph)
     if bpy.app.timers.is_registered(inspect_pending):
         bpy.app.timers.unregister(inspect_pending)
+    if bpy.app.timers.is_registered(_initial_lifecycle):
+        bpy.app.timers.unregister(_initial_lifecycle)
     _pending.clear(); _diagnostics=None
