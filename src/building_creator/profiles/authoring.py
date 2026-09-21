@@ -69,6 +69,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     reference is discarded or implicitly downloaded/executed.
     """
     p=default_parameters(profile,seed=seed)
+    defaults=PROFILES[profile]
     base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.0.0','kind':'BUILDING_TYPE',
                   'priority':100,'enabled':True,'display_name':profile,'capabilities':defaults['capabilities'],
                   'parameters':p}
