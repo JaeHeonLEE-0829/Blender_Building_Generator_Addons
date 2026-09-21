@@ -1,5 +1,5 @@
 """Universal non-destructive building authoring for Blender 5.2 LTS."""
-bl_info={'name':'Building Creator','author':'Building Creator contributors','version':(0,7,2),
+bl_info={'name':'Building Creator','author':'Building Creator contributors','version':(0,7,3),
          'blender':(5,2,0),'location':'View3D > Sidebar > Building Creator',
          'description':'Universal Blueprint-based building authoring','category':'Add Mesh'}
 

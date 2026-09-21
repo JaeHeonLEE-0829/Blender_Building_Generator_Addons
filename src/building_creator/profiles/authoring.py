@@ -29,12 +29,10 @@ PROFILES = {
 }
 
 
-def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameters=None, profile_layers=(),
-                     rules=(), distributions=()):
-    """Create reference authoring input with optional schema-shaped rule/distribution documents.
+def default_parameters(profile='APARTMENT', *, seed=1):
+    """Return bounded built-in defaults without compiling geometry.
 
-    Profile references are resolved against these explicit documents; no missing
-    reference is discarded or implicitly downloaded/executed.
+    UI reset actions use the same authoritative defaults as new Blueprint creation.
     """
     if profile not in PROFILES:
         raise ValueError('Unknown built-in profile')
@@ -50,7 +48,27 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     p.update({'window.width':1.8,'window.height':1.5,'window.frame':.07,'window.mullions':1,
               'door.width':4 if profile=='FACTORY' else 1.8,'door.height':4.5 if profile=='FACTORY' else 2.2,
               'site.setback':0.,'site.orientation':0.,'massing.taper':0.,'massing.offset':0.,
-              'roof.parapet':.6,'mep.radius':.06,'mep.support_spacing':1.5,'fixture.type':'VENT' if profile=='FACTORY' else 'AC'})
+              'massing.podium':False,'massing.mechanical':False,'massing.penthouse':False,
+              'structure.columns_enabled':True,'structure.column_width':.12,'structure.column_inset':.2,
+              'facade.linked':True,'facade.default_cell':'WINDOW',
+              'entrance.facade':'front','entrance.bay':0,'entrance.canopy':False,
+              'canopy.width':3.,'canopy.depth':1.5,'canopy.height':2.6,
+              'roof.parapet':.6,'mep.radius':.06,'mep.support_spacing':1.5,
+              'fixture.type':'VENT' if profile=='FACTORY' else 'AC',
+              'material.mapping':'OBJECT','material.roughness':.65,'material.metallic':0.,
+              'aging.kind':'DIRT','vegetation.spacing':1.2,'vegetation.setback':1.2,
+              'lighting.window_glow':.25,'destruction.state':'SURFACE','destruction.severity':.5})
+    return p
+
+
+def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameters=None, profile_layers=(),
+                     rules=(), distributions=()):
+    """Create reference authoring input with optional schema-shaped rule/distribution documents.
+
+    Profile references are resolved against these explicit documents; no missing
+    reference is discarded or implicitly downloaded/executed.
+    """
+    p=default_parameters(profile,seed=seed)
     base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.0.0','kind':'BUILDING_TYPE',
                   'priority':100,'enabled':True,'display_name':profile,'capabilities':defaults['capabilities'],
                   'parameters':p}
@@ -60,7 +78,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     bid=building_id or new_id('bldg')
     now=datetime.now(timezone.utc).isoformat()
     doc={'$schema':'building-creator://schema/blueprint/1.0','schema_version':'1.0.0',
-         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.2','generator_api_version':1,
+         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.3','generator_api_version':1,
          'asset_schema_version':'1.0.0','plugin_sdk_version':'1.0.0'},
          'metadata':{'display_name':profile.title(),'created_at':now,'modified_at':now},
          'coordinate_system':{'unit':'METER','up_axis':'+Z','front_axis':'-Y','right_axis':'+X','handedness':'RIGHT_HANDED'},
@@ -167,7 +185,9 @@ def compile_blueprint(blueprint):
     polygon=[[x*math.cos(orientation)-y*math.sin(orientation),x*math.sin(orientation)+y*math.cos(orientation)] for x,y in polygon]
     footprint=add('site','FOOTPRINT','SITE.FOOTPRINT','SITE',params={'width_m':width,'depth_m':depth,'polygon':polygon})
     mass=add('massing','MASSING','BUILDING.MASSING','MASSING',footprint,params={
-        'floor_count':floors,'floor_height_m':fh,'taper':p.get('massing.taper',0),'offset_x':p.get('massing.offset',0)})
+        'floor_count':floors,'floor_height_m':fh,'taper':p.get('massing.taper',0),'offset_x':p.get('massing.offset',0),
+        'columns_enabled':p.get('structure.columns_enabled',True),'column_width_m':p.get('structure.column_width',.12),
+        'column_inset_m':p.get('structure.column_inset',.2)})
     from building_creator.profiles.details import add_massing_details
     doc['extensions']['org.buildingcreator.authoring']['massing_details']=add_massing_details(
         p,polygon,floors,fh,footprint,mass,add)
@@ -190,9 +210,12 @@ def compile_blueprint(blueprint):
             config=dict(config); config['bays']=region_bays
         facade=add('facade.'+name,'FACADE','FACADE.REGION.'+name.upper(),'FACADE',mass,origin,angle,
                    {'width_m':w,'height_m':floors*fh,'bay_count':region_bays})
+        entrance_facade=p.get('entrance.facade','front')
+        requested_bay=int(p.get('entrance.bay',0) or 0)
+        entrance_index=region_bays//2 if requested_bay<=0 else min(region_bays-1,max(0,requested_bay-1))
         for floor in range(floors):
             for bay in range(region_bays):
-                default_door=name=='front' and floor==0 and bay==region_bays//2
+                default_door=name==entrance_facade and floor==0 and bay==entrance_index
                 classification=resolve_cell(p,name,floor+1,bay+1,'DOOR_MAIN' if default_door else 'WINDOW',settings=config)
                 cells.append({'floor':floor+1,'bay':bay+1,'class':classification})
                 u=-w/2+(bay+.5)*w/region_bays

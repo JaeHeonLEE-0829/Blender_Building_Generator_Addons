@@ -23,13 +23,16 @@ class BC_OT_register_asset(bpy.types.Operator):
         return context.window_manager.invoke_props_dialog(self,width=600)
 
     def draw(self,context):
+        self.layout.prop(context.scene.bc_settings,'asset_source',text='Source / 원본')
+        self.layout.label(text='Pick/search a user mesh; active selection is only a fallback. / 사용자 메시를 선택·검색하세요. 활성 선택은 보조 수단입니다.',icon='INFO')
         for key in ('asset_type','semantic','anchors','ports','clearances','compatibility','lod','asset_id','version','thumbnail_profile'):
             self.layout.prop(self,key)
         self.layout.label(text='Source geometry is copied / 원본 형상은 복사됩니다')
 
     def execute(self,context):
         try:
-            asset=capture_asset(context.active_object,self.semantic,self.asset_type,
+            source=context.scene.bc_settings.asset_source or context.active_object
+            asset=capture_asset(source,self.semantic,self.asset_type,
                                 json.loads(self.anchors),json.loads(self.ports),json.loads(self.clearances),thumbnail=True,
                                 compatibility=json.loads(self.compatibility),lod=json.loads(self.lod) or None,
                                 asset_id=self.asset_id or None,version=self.version,thumbnail_profile=self.thumbnail_profile)

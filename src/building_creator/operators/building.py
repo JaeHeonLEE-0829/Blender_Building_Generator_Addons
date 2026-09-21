@@ -142,6 +142,7 @@ class BC_OT_action(bpy.types.Operator):
     bl_options={'REGISTER','UNDO'}
     action: StringProperty()
     target_stage: StringProperty()
+    target_property: StringProperty()
 
     def execute(self,context):
         bid=selected_id(context); work_scene=authoring_scene(context,bid)
@@ -150,6 +151,11 @@ class BC_OT_action(bpy.types.Operator):
             with runtime.MutationGuard():
                 if self.action=='RETURN_SOURCE':
                     context.window.scene=work_scene
+                    return {'FINISHED'}
+                if self.action=='RESET_PROPERTY':
+                    from building_creator.blender.property_groups.settings import reset_setting
+                    value=reset_setting(settings,self.target_property)
+                    settings.last_message='Reset / 초기화: '+self.target_property+' = '+str(value)
                     return {'FINISHED'}
                 if self.action=='CREATE':
                     blueprint=create_blueprint(settings.profile,seed=settings.seed)
@@ -250,7 +256,7 @@ class BC_OT_action(bpy.types.Operator):
                         synchronize(settings,blueprint)
                     elif self.action=='ASSIGN_ASSET':
                         from building_creator.blender.adapters.assets import registry
-                        obj=selected_component_object(context,bid,work_scene)
+                        obj=settings.asset_target or selected_component_object(context,bid,work_scene)
                         if obj is None or obj.get('bc_building_id')!=bid or obj.type!='MESH':
                             raise ValueError('Select a managed mesh component for asset assignment')
                         cid=obj['bc_component_id']; component=blueprint.to_dict()['components'][cid]
@@ -272,9 +278,10 @@ class BC_OT_action(bpy.types.Operator):
                             raise ValueError('Site capture requires AUTO authoring so the boundary can regenerate')
                         if any(node['stage_type']=='SITE' and node['state']=='LOCKED' for node in blueprint.to_dict()['stage_graph']['nodes'].values()):
                             raise ValueError('Unlock the Site stage before importing its boundary')
-                        if context.active_object and context.active_object.get('bc_building_id'):
-                            raise ValueError('Select an independent mesh or curve as the site source')
-                        captured=capture_site_boundary(context.active_object)
+                        source=settings.site_source or context.active_object
+                        if source and source.get('bc_building_id'):
+                            raise ValueError('Choose an independent mesh or curve as the site source')
+                        captured=capture_site_boundary(source)
                         def update_site(value):
                             value['parameters'].update({'site.polygon':captured['polygon'],'site.width':captured['width'],
                                                         'site.depth':captured['depth'],'site.orientation':0})
@@ -323,7 +330,7 @@ class BC_OT_action(bpy.types.Operator):
 
 class BC_OT_json(bpy.types.Operator):
     bl_idname='building_creator.edit_json'
-    bl_label='Advanced parameters / 고급 매개변수'
+    bl_label='Expert JSON / 전문가 JSON'
     bl_options={'REGISTER','UNDO'}
     payload: StringProperty()
     component_id: StringProperty()

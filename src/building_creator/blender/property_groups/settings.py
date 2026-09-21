@@ -1,9 +1,21 @@
 import bpy
-from bpy.props import StringProperty,IntProperty,FloatProperty,FloatVectorProperty,BoolProperty,EnumProperty
+from bpy.props import StringProperty,IntProperty,FloatProperty,FloatVectorProperty,BoolProperty,EnumProperty,PointerProperty
 from building_creator.profiles.authoring import STAGES
 from building_creator.ui.localization.strings import tr
 
 _asset_enum_strings={}
+
+
+def site_source_poll(self,obj):
+    return obj is not None and obj.type in {'MESH','CURVE'} and not obj.get('bc_building_id')
+
+
+def asset_source_poll(self,obj):
+    return obj is not None and obj.type=='MESH' and not obj.get('bc_building_id')
+
+
+def asset_target_poll(self,obj):
+    return obj is not None and obj.type=='MESH' and bool(obj.get('bc_building_id')) and bool(obj.get('bc_component_id'))
 
 
 def registered_asset_items(self,context):
@@ -40,35 +52,47 @@ class BCSettings(bpy.types.PropertyGroup):
     depth: FloatProperty(default=10,min=2,max=1000)
     bays: IntProperty(default=4,min=1,max=100)
     seed: IntProperty(default=1,min=0,max=2147483647)
-    show_advanced: BoolProperty(default=False)
-    site_setback: FloatProperty(default=0,min=0,max=100,subtype='DISTANCE')
+    show_advanced: BoolProperty(name='Detail settings / 디테일 설정',description='Show guided intermediate controls before expert JSON / 전문가 JSON 전 단계의 직관적 설정을 표시합니다',default=False)
+    site_source: PointerProperty(name='Boundary source / 경계 소스',description='Pick or search an independent Mesh or closed Poly/Bezier curve / 독립 메시 또는 닫힌 Poly/Bezier 커브를 선택하거나 이름으로 검색합니다',type=bpy.types.Object,poll=site_source_poll)
+    asset_source: PointerProperty(name='Asset source / 에셋 원본',description='Pick or search an independent mesh to register as an asset / 등록할 독립 메시를 선택하거나 이름으로 검색합니다',type=bpy.types.Object,poll=asset_source_poll)
+    asset_target: PointerProperty(name='Asset target / 에셋 적용 대상',description='Pick or search a managed mesh component that will receive the exact asset / 정확 지정 에셋을 적용할 관리 메시 구성요소를 선택합니다',type=bpy.types.Object,poll=asset_target_poll)
+    job_running: BoolProperty(default=False,options={'HIDDEN'})
+    job_progress: FloatProperty(default=0,min=0,max=1,options={'HIDDEN'})
+    job_status: StringProperty(default='',options={'HIDDEN'})
+    site_setback: FloatProperty(name='Setback / 대지 이격',description='Inset the generated footprint from the selected/site boundary / 선택·기본 경계에서 생성 평면을 안쪽으로 이격합니다',default=0,min=0,max=100,subtype='DISTANCE')
     site_orientation: FloatProperty(default=0,min=-180,max=180)
-    massing_taper: FloatProperty(default=0,min=0,max=.8)
-    massing_offset: FloatProperty(default=0,min=-100,max=100,subtype='DISTANCE')
-    podium: BoolProperty(default=False)
-    mechanical: BoolProperty(default=False)
-    penthouse: BoolProperty(default=False)
-    facade_linked: BoolProperty(default=True)
-    window_width: FloatProperty(default=1.8,min=.05,max=50,subtype='DISTANCE')
-    window_height: FloatProperty(default=1.5,min=.05,max=50,subtype='DISTANCE')
-    door_width: FloatProperty(default=1.8,min=.05,max=50,subtype='DISTANCE')
-    door_height: FloatProperty(default=2.2,min=.05,max=50,subtype='DISTANCE')
-    frame: FloatProperty(default=.07,min=.001,max=5,subtype='DISTANCE')
-    mullions: IntProperty(default=1,min=0,max=32)
-    roof_parapet: FloatProperty(default=.6,min=0,max=10,subtype='DISTANCE')
-    fixture_type: EnumProperty(items=[('AC','AC',''),('VENT','Vent / 환기',''),('METER','Meter / 계량기',''),('CCTV','CCTV',''),('ANTENNA','Antenna / 안테나','')],default='AC')
-    mep_radius: FloatProperty(default=.06,min=.005,max=2,subtype='DISTANCE')
-    mep_support_spacing: FloatProperty(default=1.5,min=.1,max=20,subtype='DISTANCE')
-    material_style: EnumProperty(items=[('NPR','NPR',''),('HYBRID','Hybrid / 혼합',''),('PBR','PBR','')],default='HYBRID')
-    material_mapping: EnumProperty(items=[('UV','UV',''),('OBJECT','Object',''),('GENERATED','Generated',''),('TRIPLANAR','Triplanar','')],default='OBJECT')
-    material_roughness: FloatProperty(default=.65,min=0,max=1)
-    material_metallic: FloatProperty(default=0,min=0,max=1)
-    aging_kind: EnumProperty(items=[('DIRT','Dirt / 먼지',''),('RUST','Rust / 녹',''),('LEAK','Leak / 누수',''),('STAIN','Stain / 얼룩',''),('PAINT_WEAR','Paint wear / 도장 마모',''),('CRACK','Crack / 표면 균열','')],default='DIRT')
-    vegetation_spacing: FloatProperty(default=1.2,min=.1,max=50,subtype='DISTANCE')
-    vegetation_setback: FloatProperty(default=1.2,min=0,max=100,subtype='DISTANCE')
-    window_glow: FloatProperty(default=.25,min=0,max=100)
-    destruction_state: EnumProperty(items=[('SURFACE','Surface / 표면',''),('CRACK','Crack / 균열',''),('SPALL','Spall / 박락',''),('BREACH','Breach / 파공',''),('COLLAPSE','Collapse / 붕괴','')],default='SURFACE')
-    destruction_severity: FloatProperty(default=.5,min=0,max=1)
+    massing_taper: FloatProperty(name='Taper / 상부 축소',description='Gradually shrink upper floors / 상부 층으로 갈수록 매스를 축소합니다',default=0,min=0,max=.8)
+    massing_offset: FloatProperty(name='Floor offset / 층별 오프셋',description='Shift each higher floor along building X / 위층마다 건물 X축으로 이동합니다',default=0,min=-100,max=100,subtype='DISTANCE')
+    podium: BoolProperty(name='Podium / 포디움',description='Add a lower podium mass / 저층 포디움 매스를 추가합니다',default=False)
+    mechanical: BoolProperty(name='Mechanical floor / 기계층',description='Add a rooftop mechanical mass / 옥상 기계층 매스를 추가합니다',default=False)
+    penthouse: BoolProperty(name='Penthouse / 옥탑',description='Add a rooftop penthouse mass / 옥탑 매스를 추가합니다',default=False)
+    columns_enabled: BoolProperty(name='Structural columns / 구조 기둥',description='Generate structural proxy columns in the main mass / 주 매스에 구조 프록시 기둥을 생성합니다',default=True)
+    column_width: FloatProperty(name='Column width / 기둥 폭',description='Width of structural proxy columns / 구조 프록시 기둥의 폭입니다',default=.12,min=.02,max=5,subtype='DISTANCE')
+    column_inset: FloatProperty(name='Column inset / 기둥 안쪽 이격',description='Inset columns from the footprint edge / 기둥을 평면 외곽에서 안쪽으로 배치합니다',default=.2,min=.01,max=10,subtype='DISTANCE')
+    facade_linked: BoolProperty(name='Link facades / 입면 설정 연결',description='Use common facade controls on all sides / 모든 방향 입면에 공통 설정을 사용합니다',default=True)
+    window_width: FloatProperty(name='Window width / 창 폭',description='Target automatic window width; final width is clamped to its bay / 자동 창의 목표 폭이며 베이 폭을 넘지 않도록 제한됩니다',default=1.8,min=.05,max=50,subtype='DISTANCE')
+    window_height: FloatProperty(name='Window height / 창 높이',description='Target automatic window height / 자동 창의 목표 높이입니다',default=1.5,min=.05,max=50,subtype='DISTANCE')
+    door_width: FloatProperty(name='Door width / 문 폭',description='Target main/service door width / 출입문의 목표 폭입니다',default=1.8,min=.05,max=50,subtype='DISTANCE')
+    door_height: FloatProperty(name='Door height / 문 높이',description='Target main/service door height / 출입문의 목표 높이입니다',default=2.2,min=.05,max=50,subtype='DISTANCE')
+    entrance_facade: EnumProperty(name='Main entrance side / 주 출입구 방향',description='Choose which rectangular facade receives the main entrance / 직사각 평면에서 주 출입구가 배치될 방향입니다',items=[('front','Front / 전면',''),('right','Right / 우측',''),('back','Back / 후면',''),('left','Left / 좌측','')],default='front')
+    entrance_bay: IntProperty(name='Entrance bay / 출입구 베이',description='0 uses the center bay; otherwise choose a 1-based bay index / 0은 중앙 베이 자동 선택, 그 외에는 1부터 시작하는 베이 번호입니다',default=0,min=0,max=100)
+    entrance_canopy: BoolProperty(name='Entrance canopy / 출입구 캐노피',description='Add a canopy above the main entrance / 주 출입구 위에 캐노피를 생성합니다',default=False)
+    frame: FloatProperty(name='Frame thickness / 프레임 두께',description='Window/door frame thickness; automatic generation keeps it within valid dimensions / 창·문 프레임 두께이며 자동 생성 시 유효 크기로 제한됩니다',default=.07,min=.001,max=5,subtype='DISTANCE')
+    mullions: IntProperty(name='Mullions / 창살 수',description='Number of vertical mullions in automatic windows / 자동 창의 세로 창살 개수입니다',default=1,min=0,max=32)
+    roof_parapet: FloatProperty(name='Parapet height / 파라펫 높이',description='Flat-roof parapet height / 평지붕 파라펫 높이입니다',default=.6,min=0,max=10,subtype='DISTANCE')
+    fixture_type: EnumProperty(name='Fixture type / 설비 종류',description='Automatic exterior/roof fixture family / 자동 외부·옥상 설비 종류입니다',items=[('AC','AC',''),('VENT','Vent / 환기',''),('METER','Meter / 계량기',''),('CCTV','CCTV',''),('ANTENNA','Antenna / 안테나','')],default='AC')
+    mep_radius: FloatProperty(name='Route radius / 배관·배선 반경',description='Radius/thickness of the generated MEP route / 생성되는 MEP 경로의 반경·두께입니다',default=.06,min=.005,max=2,subtype='DISTANCE')
+    mep_support_spacing: FloatProperty(name='Support spacing / 지지대 간격',description='Maximum spacing between route supports / 경로 지지대 사이의 최대 간격입니다',default=1.5,min=.1,max=20,subtype='DISTANCE')
+    material_style: EnumProperty(name='Material style / 재질 방식',description='Choose NPR, Hybrid or PBR shading behavior / NPR·혼합·PBR 재질 방식을 선택합니다',items=[('NPR','NPR',''),('HYBRID','Hybrid / 혼합',''),('PBR','PBR','')],default='HYBRID')
+    material_mapping: EnumProperty(name='Mapping / 매핑',description='Coordinate source for procedural material mapping / 절차적 재질 매핑에 사용할 좌표 방식입니다',items=[('UV','UV',''),('OBJECT','Object / 오브젝트',''),('GENERATED','Generated / 생성 좌표',''),('TRIPLANAR','Triplanar / 트라이플래너','')],default='OBJECT')
+    material_roughness: FloatProperty(name='Roughness / 거칠기',description='Base material roughness / 기본 재질 거칠기입니다',default=.65,min=0,max=1)
+    material_metallic: FloatProperty(name='Metallic / 금속성',description='Base material metallic value / 기본 재질 금속성입니다',default=0,min=0,max=1)
+    aging_kind: EnumProperty(name='Aging type / 노후 유형',description='Surface-only aging mask; structural destruction is separate / 표면 노후 마스크이며 구조 파괴와는 별개입니다',items=[('DIRT','Dirt / 먼지',''),('RUST','Rust / 녹',''),('LEAK','Leak / 누수',''),('STAIN','Stain / 얼룩',''),('PAINT_WEAR','Paint wear / 도장 마모',''),('CRACK','Crack / 표면 균열','')],default='DIRT')
+    vegetation_spacing: FloatProperty(name='Plant spacing / 식재 간격',description='Minimum approximate spacing between generated vegetation placements / 생성 식생 사이의 최소 근사 간격입니다',default=1.2,min=.1,max=50,subtype='DISTANCE')
+    vegetation_setback: FloatProperty(name='Plant setback / 식재 이격',description='Keep vegetation away from the site boundary / 식생을 대지 경계에서 이격합니다',default=1.2,min=0,max=100,subtype='DISTANCE')
+    window_glow: FloatProperty(name='Window glow / 창문 발광',description='Emission strength used by window/interior proxies / 창문·내부 프록시 발광 강도입니다',default=.25,min=0,max=100)
+    destruction_state: EnumProperty(name='Damage state / 손상 상태',description='Non-destructive authored damage state; simulation build remains explicit / 비파괴 손상 상태이며 시뮬레이션 구축은 별도 실행입니다',items=[('SURFACE','Surface / 표면',''),('CRACK','Crack / 균열',''),('SPALL','Spall / 박락',''),('BREACH','Breach / 파공',''),('COLLAPSE','Collapse / 붕괴','')],default='SURFACE')
+    destruction_severity: FloatProperty(name='Damage severity / 손상 강도',description='Intensity of the authored damage pattern / 작성된 손상 패턴의 강도입니다',default=.5,min=0,max=1)
     slope: FloatProperty(default=0,min=0,max=75)
     balcony: BoolProperty(default=True)
     vegetation: IntProperty(default=4,min=0,max=25000)
@@ -93,8 +117,10 @@ PARAMETERS={'floors':'building.floor_count','floor_height':'building.floor_heigh
             'energy':'lighting.energy','color':'material.color','damage':'destruction.enabled','mode':'authoring.mode',
             'site_setback':'site.setback','site_orientation':'site.orientation',
             'massing_taper':'massing.taper','massing_offset':'massing.offset','podium':'massing.podium',
+            'columns_enabled':'structure.columns_enabled','column_width':'structure.column_width','column_inset':'structure.column_inset',
             'mechanical':'massing.mechanical','penthouse':'massing.penthouse','facade_linked':'facade.linked',
             'window_width':'window.width','window_height':'window.height','door_width':'door.width','door_height':'door.height',
+            'entrance_facade':'entrance.facade','entrance_bay':'entrance.bay','entrance_canopy':'entrance.canopy',
             'frame':'window.frame','mullions':'window.mullions','roof_parapet':'roof.parapet','fixture_type':'fixture.type',
             'mep_radius':'mep.radius','mep_support_spacing':'mep.support_spacing','material_style':'material.style',
             'material_mapping':'material.mapping','material_roughness':'material.roughness','material_metallic':'material.metallic',
@@ -121,3 +147,18 @@ def synchronize(settings,blueprint):
     for prop,key in PARAMETERS.items():
         if key in p:
             setattr(settings,prop,p[key])
+
+
+def reset_setting(settings,prop):
+    if prop not in PARAMETERS:
+        raise ValueError('Unknown resettable parameter: '+prop)
+    from building_creator.profiles.authoring import default_parameters
+    defaults=default_parameters(settings.profile,seed=1)
+    key=PARAMETERS[prop]
+    if key not in defaults:
+        raise ValueError('No built-in default for '+key)
+    value=defaults[key]
+    if isinstance(value,list):
+        value=tuple(value)
+    setattr(settings,prop,value)
+    return value

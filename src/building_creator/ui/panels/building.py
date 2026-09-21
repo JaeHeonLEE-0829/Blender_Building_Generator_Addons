@@ -5,6 +5,14 @@ from building_creator.ui.localization.strings import tr,search
 from building_creator.blender.runtime import diagnostics
 
 
+def _prop_with_reset(layout,settings,field,text=None):
+    row=layout.row(align=True)
+    row.prop(settings,field,text=text if text is not None else '')
+    reset=row.operator('building_creator.action',text='',icon='LOOP_BACK')
+    reset.action='RESET_PROPERTY'; reset.target_property=field
+    return row
+
+
 class BC_PT_building(bpy.types.Panel):
     bl_label='Building Creator / 빌딩 크리에이터'
     bl_idname='BC_PT_building'
@@ -28,6 +36,10 @@ class BC_PT_building(bpy.types.Panel):
         if settings.pack_id:
             row.operator('building_creator.action',text='Unload / 해제').action='UNLOAD_PACK'
             packs.label(text=settings.pack_id)
+        asset_box=layout.box()
+        asset_box.label(text='Asset source / 에셋 원본')
+        asset_box.prop(settings,'asset_source',text='Source / 원본')
+        asset_box.operator('building_creator.register_asset',text='Register chosen source / 선택 원본 에셋 등록',icon='ASSET_MANAGER')
         if not settings.building_id and not (context.active_object and context.active_object.get('bc_building_id')):
             layout.label(text=tr('none',language)); return
         layout.prop(settings,'stage',text=tr('stage',language))
@@ -52,23 +64,31 @@ class BC_PT_building(bpy.types.Panel):
         layout.prop(settings,'search',text=tr('search',language),icon='VIEWZOOM')
         stage=settings.stage
         fields={'SETUP':['seed','mode'],'SITE':['width','depth'],'MASSING':['floors','floor_height'],
-                'FACADE':['bays'],'EXTERIOR':['balcony'],'ROOF':['slope'],'MATERIALS':['color'],
-                'AGING':['aging'],'VEGETATION':['vegetation'],'LIGHTING':['energy'],'DESTRUCTION':['damage']}.get(stage,[])
+                'FACADE':['bays','facade_linked'],'DOORS':['door_width','door_height','entrance_facade','entrance_bay','entrance_canopy'],
+                'OPENINGS':['window_width','window_height','mullions'],'EXTERIOR':['balcony'],'ROOF':['slope'],
+                'MATERIALS':['color'],'AGING':['aging'],'VEGETATION':['vegetation'],'LIGHTING':['energy'],'DESTRUCTION':['damage']}.get(stage,[])
         labels={'floor_height':'height'}
         if settings.search:
             matches=search(settings.search)
             fields=[f for f in ['seed','floors','floor_height','width','depth','bays','slope','balcony','color','aging','vegetation','energy','damage']
                     if labels.get(f,f) in matches]
         for field in fields:
-            layout.prop(settings,field,text=tr(labels.get(field,field),language))
+            label_key=labels.get(field,field)
+            text=tr(label_key,language) if label_key in ('seed','floors','height','width','depth','bays','slope','balcony','color','aging','vegetation','energy','damage') else None
+            _prop_with_reset(layout,settings,field,text=text)
         if stage=='SITE':
-            layout.operator('building_creator.action',text='Use selected boundary / 선택 경계선 사용',icon='CURVE_PATH').action='CAPTURE_SITE'
+            layout.prop(settings,'site_source',text='Boundary source / 경계 소스')
+            layout.label(text=('Pick/search a Mesh or closed Poly/Bezier curve.' if language=='EN' else
+                               '메시 또는 닫힌 Poly/Bezier 커브를 선택하거나 이름으로 검색하세요.'),icon='INFO')
+            layout.operator('building_creator.action',text='Use chosen boundary / 지정 경계선 사용',icon='CURVE_PATH').action='CAPTURE_SITE'
         advanced=layout.box()
-        advanced.prop(settings,'show_advanced',text=tr('advanced',language),icon='DISCLOSURE_TRI_DOWN' if settings.show_advanced else 'DISCLOSURE_TRI_RIGHT')
+        advanced.prop(settings,'show_advanced',text=tr('detail_settings',language),icon='DISCLOSURE_TRI_DOWN' if settings.show_advanced else 'DISCLOSURE_TRI_RIGHT')
+        advanced.label(text=('Guided controls; Expert JSON is optional.' if language=='EN' else '직관적 조절 단계이며 전문가 JSON은 선택 사항입니다.'),icon='INFO')
         if settings.show_advanced:
             advanced_fields={
+                'SETUP':['floors','floor_height','width','depth','bays','window_width','window_height','columns_enabled','column_width','entrance_facade','entrance_bay'],
                 'SITE':['site_setback','site_orientation'],
-                'MASSING':['massing_taper','massing_offset','podium','mechanical','penthouse'],
+                'MASSING':['massing_taper','massing_offset','podium','mechanical','penthouse','columns_enabled','column_width','column_inset'],
                 'FACADE':['facade_linked','window_width','window_height','door_width','door_height','frame','mullions'],
                 'DOORS':['door_width','door_height','frame'],
                 'OPENINGS':['window_width','window_height','frame','mullions'],
@@ -82,13 +102,28 @@ class BC_PT_building(bpy.types.Panel):
                 'DESTRUCTION':['destruction_state','destruction_severity'],
             }.get(stage,[])
             for field in advanced_fields:
-                advanced.prop(settings,field)
-            advanced.operator('building_creator.edit_json',text='Expert JSON / 전문가 JSON',icon='TEXT').target='PARAMETERS'
-        row=layout.row()
-        row.operator('building_creator.action',text=tr('preview',language)).action='PREVIEW'
-        apply=row.operator('building_creator.generate',text=tr('regenerate',language),icon='FILE_REFRESH')
+                _prop_with_reset(advanced,settings,field)
+            if stage in ('SETUP','FACADE','OPENINGS'):
+                spacing=settings.width/max(1,settings.bays)
+                advanced.label(text=(f'Approx. front bay spacing: {spacing:.2f} m' if language=='EN' else
+                                     f'전면 베이 근사 간격: {spacing:.2f} m'))
+                advanced.label(text=(f'Approx. facade cells: {settings.floors*settings.bays*4}' if language=='EN' else
+                                     f'입면 셀 근사 수: {settings.floors*settings.bays*4}'))
+            advanced.operator('building_creator.edit_json',text=tr('expert_json',language),icon='TEXT').target='PARAMETERS'
+        preview_box=layout.box()
+        preview_box.label(text=('Change-count preview: calculates CREATE/UPDATE/DELETE only; scene is untouched.' if language=='EN' else
+                                '변경량 미리보기: 생성/수정/삭제 개수만 계산하며 장면은 바꾸지 않습니다.'),icon='INFO')
+        preview_box.operator('building_creator.action',text=tr('preview',language),icon='INFO').action='PREVIEW'
+        preview_box.label(text=('Preview scene: builds temporary geometry while showing your existing user objects.' if language=='EN' else
+                                '미리보기 장면: 임시 형상을 만들고 기존 사용자 오브젝트도 함께 보여줍니다.'),icon='SCENE_DATA')
+        preview_box.operator('building_creator.action',text=tr('preview_scene',language),icon='SCENE_DATA').action='SANDBOX'
+        apply=layout.operator('building_creator.generate',text=tr('regenerate',language),icon='FILE_REFRESH')
         apply.new_building=False
-        layout.operator('building_creator.action',text='Preview scene / 미리보기 장면').action='SANDBOX'
+        if settings.job_running:
+            progress=layout.box()
+            progress.label(text=settings.job_status or ('Working...' if language=='EN' else '작업 중...'),icon='TIME')
+            progress.progress(factor=settings.job_progress,text=f'{settings.job_progress*100:.0f}%')
+            progress.operator('building_creator.cancel_job',text='Cancel / 취소',icon='CANCEL')
         from building_creator.ui.help.content import stage_help
         from building_creator.blender.adapters.execution import load_blueprint
         blueprint=load_blueprint(selected_id(context))
@@ -157,9 +192,11 @@ class BC_PT_building(bpy.types.Panel):
             box.operator('building_creator.action',text='Snap to semantic anchor / 의미 앵커에 스냅',icon='SNAP_ON').action='SNAP'
         for key in ('accept','detach','restore'):
             box.operator('building_creator.action',text=tr(key,language)).action=key.upper()
-        box.operator('building_creator.register_asset',text=tr('assets',language))
-        box.prop(settings,'asset_choice',text='Registered asset / 등록 에셋')
-        box.operator('building_creator.action',text='Assign exact asset / 에셋 정확 지정').action='ASSIGN_ASSET'
+        asset_assign=layout.box()
+        asset_assign.label(text='Exact asset assignment / 에셋 정확 지정')
+        asset_assign.prop(settings,'asset_target',text='Target / 적용 대상')
+        asset_assign.prop(settings,'asset_choice',text='Registered asset / 등록 에셋')
+        asset_assign.operator('building_creator.action',text='Assign chosen asset / 지정 에셋 적용').action='ASSIGN_ASSET'
 
 
 class BC_PT_diagnostics(bpy.types.Panel):
