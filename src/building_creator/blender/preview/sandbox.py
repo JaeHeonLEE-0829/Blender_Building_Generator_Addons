@@ -15,8 +15,10 @@ def clear_preview():
     main_thread()
     for scene in list(bpy.data.scenes):
         if scene.get('bc_preview'):
+            preview_id=scene.get('bc_preview_building_id')
             for obj in list(scene.objects):
-                bpy.data.objects.remove(obj,do_unlink=True)
+                if preview_id and obj.get('bc_building_id')==preview_id:
+                    bpy.data.objects.remove(obj,do_unlink=True)
             bpy.data.scenes.remove(scene)
 
 
@@ -26,6 +28,14 @@ def build_preview(blueprint,diagnostics,assets=None,source_scene=None):
     scene=bpy.data.scenes.new('Building Creator Preview'); scene['bc_preview']=True
     scene['bc_preview_source_id']=blueprint.building_id
     scene['bc_preview_source_scene']=source_scene.name
+    # Link unmanaged user objects into the temporary scene so context/reference geometry stays visible.
+    # They are shared read-only references here; clear_preview only removes preview-generated objects.
+    for obj in source_scene.objects:
+        if not obj.get('bc_building_id'):
+            try:
+                scene.collection.objects.link(obj)
+            except RuntimeError:
+                pass
     try:
         from building_creator.profiles.authoring import compile_blueprint
         document=compile_blueprint(blueprint).to_dict(); document['building_id']=new_id('bldg')
@@ -33,6 +43,7 @@ def build_preview(blueprint,diagnostics,assets=None,source_scene=None):
         document['parameters']['authoring.mode']='EXACT'
         # A separate building identity also isolates rollback Text lookups.
         preview=BuildingBlueprint(document)
+        scene['bc_preview_building_id']=preview.building_id
         from building_creator.blender.adapters.assets import source_snapshots
         snapshots=source_snapshots(assets) if assets is not None else {}
         _,plan,receipt=BuildingService(PreviewAdapter(scene),diagnostics,assets=assets,asset_realizations=snapshots).generate(preview)

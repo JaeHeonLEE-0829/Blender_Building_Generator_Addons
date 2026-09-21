@@ -11,14 +11,14 @@ def register():
     from building_creator.blender.property_groups.settings import BCSettings
     from building_creator.operators.building import BC_OT_action,BC_OT_json,BC_OT_bundle,BC_OT_inspect,BC_OT_export
     from building_creator.operators.assets import BC_OT_register_asset
-    from building_creator.operators.jobs import BC_OT_generate
+    from building_creator.operators.jobs import BC_OT_generate,BC_OT_job_status,BC_OT_cancel_job
     from building_creator.ui.panels.building import BC_PT_building,BC_PT_diagnostics
     from building_creator.blender import runtime
     from building_creator.ui.gizmos import overlays
     if _registered:
         return
     classes=(BCSettings,BC_OT_action,BC_OT_json,BC_OT_bundle,BC_OT_inspect,BC_OT_export,
-             BC_OT_register_asset,BC_OT_generate,BC_PT_building,BC_PT_diagnostics)
+             BC_OT_register_asset,BC_OT_generate,BC_OT_job_status,BC_OT_cancel_job,BC_PT_building,BC_PT_diagnostics)
     try:
         for cls in classes:
             bpy.utils.register_class(cls); _registered.append(cls)

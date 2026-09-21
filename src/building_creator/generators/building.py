@@ -87,14 +87,22 @@ def _outside_route(start,end,obstacles,clearance):
     return route(start,end,obstacles,clearance=clearance)
 
 
-def _port_escape(point,host,port,regions,clearance):
+def _port_escape(point,host,port,regions,clearance,components=None):
     """An explicit port authorizes only a short connection aperture in its host."""
     containing=[(cid,bounds) for cid,bounds in regions if all(bounds[0][i]-clearance<point[i]<bounds[1][i]+clearance for i in range(3))]
     if not containing:
         return list(point),[]
-    allowed={host['component_id'],host.get('host_id')}
+    allowed=set()
+    current=host
+    while current:
+        cid=current.get('component_id')
+        if cid:
+            allowed.add(cid)
+        parent=current.get('host_id')
+        current=(components or {}).get(parent) if parent else None
     if any(cid not in allowed for cid,_ in containing):
-        raise ValueError('MEP port intersects unrelated generated geometry')
+        unrelated=[cid for cid,_ in containing if cid not in allowed]
+        raise ValueError('MEP port intersects unrelated generated geometry: '+','.join(unrelated[:4]))
     transform={**host['transform'],'position':[0,0,0]}
     direction=transform_point(port['direction'],transform)
     length=math.sqrt(sum(v*v for v in direction))
@@ -420,12 +428,15 @@ class BuildingGenerator:
             if detail:
                 width=max(v[0] for v in base_polygon)-min(v[0] for v in base_polygon)
                 depth=max(v[1] for v in base_polygon)-min(v[1] for v in base_polygon)
-            supports=setback(original_polygon,min(.2,width/10,depth/10))
-            column_width=min(.12,width/20,depth/20)
-            for x,y in supports:
-                column=box((column_width,column_width,total),(x,y,total/2),'structure')
-                column['vertices']=[massing_point(v,height,floors,mass_taper,mass_offset) for v in column['vertices']]
-                parts.append(column)
+            supports=[]
+            if p.get('columns_enabled',True):
+                inset=min(p.get('column_inset_m',.2),width/10,depth/10)
+                supports=setback(original_polygon,inset)
+                column_width=min(p.get('column_width_m',.12),width/20,depth/20)
+                for x,y in supports:
+                    column=box((column_width,column_width,total),(x,y,total/2),'structure')
+                    column['vertices']=[massing_point(v,height,floors,mass_taper,mass_offset) for v in column['vertices']]
+                    parts.append(column)
             if detail and p.get('enclosed',True):
                 wall_thickness=min(.18,width/20,depth/20)
                 for a,b in zip(base_polygon,base_polygon[1:]+base_polygon[:1]):
@@ -623,10 +634,10 @@ class BuildingGenerator:
             clearance=p.get('radius_m',.06)
             route_start,route_end=list(start),list(end); apertures=[]
             if 'source_port' in endpoints:
-                route_start,evidence_start=_port_escape(start,*endpoints['source_port'],collision_regions,clearance)
+                route_start,evidence_start=_port_escape(start,*endpoints['source_port'],collision_regions,clearance,components)
                 apertures.extend(evidence_start)
             if 'target_port' in endpoints:
-                route_end,evidence_end=_port_escape(end,*endpoints['target_port'],collision_regions,clearance)
+                route_end,evidence_end=_port_escape(end,*endpoints['target_port'],collision_regions,clearance,components)
                 apertures.extend(evidence_end)
             if p.get('branches') or p.get('junctions'):
                 from building_creator.generators.mep.network import solve_network,graph_from_polylines
@@ -642,7 +653,7 @@ class BuildingGenerator:
                         if port.get('compatible_route_types') and p.get('route_type','PIPE') not in port['compatible_route_types']:
                             raise ValueError('Incompatible branch target port')
                         terminal=transform_point(port['transform']['position'],host['transform'])
-                        branch['end'],branch_apertures=_port_escape(terminal,host,port,collision_regions,clearance)
+                        branch['end'],branch_apertures=_port_escape(terminal,host,port,collision_regions,clearance,components)
                         apertures.extend(branch_apertures)
                         branch_stubs[branch['id']]=terminal; branch_ports[branch['id']]=port_id
                 network=solve_network(route_start,route_end,junctions=p.get('junctions',[]),branches=branches,
