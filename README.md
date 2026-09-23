@@ -2,15 +2,15 @@
 
 Universal, non-destructive building/background authoring add-on for Blender.
 
-The project architecture is frozen at v0.7 — Implementation Architecture Freeze.
+`src/building_creator/` contains the add-on; `schemas/` defines persisted data
+contracts; `tests/` contains unit, integration, Golden and stress coverage;
+`tools/` contains development utilities.
 
-Repository layout:
-- src/building_creator/ — add-on source packages
-- docs/ — planning and architecture documentation
-- schemas/ — versioned JSON Schemas
-- tests/ — unit, integration, golden, and stress tests
-- tools/ — repository/development utilities
+[Product scope](docs/planning/v0.7_product_scope.md) ·
+[Architecture](ARCHITECTURE.md) ·
+[Verification](docs/development/verification.md)
 
-See docs/architecture/repository_structure.md for module boundaries and dependency rules.
-
-This structure commit intentionally contains no functional implementation, harness, concrete schemas, fixtures, or Codex implementation instructions.
+For coding agents, the root [AGENTS.md](AGENTS.md) is the only automatic repository
+guidance. Give the model the actual task; no one-shot protocol or skill bundle is
+required. Existing sessions may retain old instructions: pull the change and start
+a new session. Global/user-installed instructions are outside this repository.

@@ -1,39 +1,22 @@
 #!/usr/bin/env python3
-"""Lightweight repository/harness and architecture-boundary verifier.
-
-Uses only the Python standard library so it can run before the project harness
-installs any third-party development dependencies.
-"""
+"""Verify source layout and architecture boundaries, without agent-process gates."""
 
 from __future__ import annotations
 
 import argparse
 import ast
 from pathlib import Path
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "building_creator"
 
 REQUIRED_PATHS = [
-    ROOT / "AGENTS.md",
-    ROOT / "ARCHITECTURE.md",
-    ROOT / "docs" / "harness" / "README.md",
-    ROOT / "docs" / "architecture" / "diagnostics_observability.md",
-    ROOT / "docs" / "codex" / "README.md",
-    ROOT / "docs" / "codex" / "CODEX_INSTRUCTIONS.md",
-    ROOT / "docs" / "codex" / "ONE_SHOT_PROTOCOL.md",
-    ROOT / "docs" / "codex" / "REVIEW_CHECKLIST.md",
-    ROOT / "docs" / "codex" / "GIT_AND_HANDOFF.md",
-    ROOT / "docs" / "codex" / "IMPLEMENTATION_PROMPT.md",
-    ROOT / "docs" / "exec-plans" / "TEMPLATE.md",
-    ROOT / "docs" / "development" / "verification.md",
-    ROOT / ".codex" / "agents" / "README.md",
-    ROOT / ".codex" / "skills" / "README.md",
-    SRC / "core" / "AGENTS.md",
-    SRC / "generators" / "AGENTS.md",
-    SRC / "blender" / "AGENTS.md",
-    ROOT / "tests" / "AGENTS.md",
+    SRC / "__init__.py",
+    SRC / "core",
+    SRC / "generators",
+    SRC / "blender",
+    ROOT / "schemas" / "catalog.json",
+    ROOT / "tests" / "unit",
 ]
 
 FORBIDDEN_IMPORT_PREFIXES = {
@@ -65,18 +48,7 @@ def imported_names(path: Path) -> list[str]:
 def check_required(errors: list[str]) -> None:
     for path in REQUIRED_PATHS:
         if not path.exists():
-            errors.append(f"missing required harness path: {path.relative_to(ROOT)}")
-
-
-def check_instruction_links(errors: list[str]) -> None:
-    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8", errors="replace")
-    for required_reference in (
-        "docs/codex/CODEX_INSTRUCTIONS.md",
-        "docs/codex/ONE_SHOT_PROTOCOL.md",
-        "docs/architecture/diagnostics_observability.md",
-    ):
-        if required_reference not in agents:
-            errors.append(f"AGENTS.md does not reference {required_reference}")
+            errors.append(f"missing required source path: {path.relative_to(ROOT)}")
 
 
 def check_import_boundaries(errors: list[str]) -> None:
@@ -100,13 +72,12 @@ def check_strict_markers(errors: list[str]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify Building Creator repository architecture/harness.")
+    parser = argparse.ArgumentParser(description="Verify Building Creator source architecture.")
     parser.add_argument("--strict", action="store_true", help="also fail on common incomplete-work markers")
     args = parser.parse_args()
 
     errors: list[str] = []
     check_required(errors)
-    check_instruction_links(errors)
     check_import_boundaries(errors)
     if args.strict:
         check_strict_markers(errors)
