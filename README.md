@@ -12,5 +12,3 @@ Repository layout:
 - tools/ — repository/development utilities
 
 See docs/architecture/repository_structure.md for module boundaries and dependency rules.
-
-This structure commit intentionally contains no functional implementation, harness, concrete schemas, fixtures, or Codex implementation instructions.

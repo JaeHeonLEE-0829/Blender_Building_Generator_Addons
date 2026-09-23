@@ -1,13 +1,21 @@
-# Agent Harness
+# Harness reduction record
 
-The v0.7 harness is intentionally layered:
-1. root `AGENTS.md` — short repository map and behavior rules
-2. `ARCHITECTURE.md` — frozen implementation invariants
-3. `docs/architecture/diagnostics_observability.md` — v0.7-D2 runtime diagnostic/observability freeze
-4. `docs/` — detailed source-of-truth knowledge, including `docs/codex/` operating instructions
-5. `docs/exec-plans/` — persistent plans/progress for long tasks
-6. verification scripts, schema contracts, diagnostic contracts, and test policy
-7. `.codex/` + directory-local `AGENTS.md` — targeted agent/subagent/skill guidance
+Baseline: `e25092acda0f7a0b97f825b373ca0c5151788991`.
+The sole agent entrypoint is the 413-byte root `AGENTS.md` (formerly 4,573).
+All five previous `AGENTS.md` files totalled 6,468 bytes; only the root remains.
+Root reduction: 90.97%; all agent entrypoints: 93.61% (UTF-8 bytes, not tokens).
 
-Keep root instructions compact; put durable technical knowledge in versioned docs and executable checks.
-For substantial Codex work read `docs/codex/CODEX_INSTRUCTIONS.md`; for Astra one-shot work also follow `docs/codex/ONE_SHOT_PROTOCOL.md`.
+Deleted, not commented out or relocated: `.codex/` guidance, `docs/codex/`
+one-shot/bootstrap/review/handoff prompts, local agent rules, and the execution
+plan template. Existing execution records and product specifications remain.
+No replacement compaction skill, model routing, or mandatory planning loop.
+
+The verifier no longer requires retired process documents. Its import-boundary
+and strict-marker logic is unchanged; eight regression tests cover the change.
+The `Verify` workflow runs repository, schema, fixture, unit, and compile checks.
+Runtime code, schemas, golden fixtures, and existing product tests are unchanged.
+
+These are input-size and regression checks, NOT Astra/Sol performance evidence.
+No controlled model A/B run, billed-token measurement, latency measurement, or
+success-rate comparison was available. No model-specific performance claim is
+made; the remaining map contains repository facts and executable check commands.
