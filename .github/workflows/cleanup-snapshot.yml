@@ -1,0 +1,20 @@
+name: Cleanup snapshot
+on:
+  push:
+    branches: [cleanup/schema-fixture-20260923]
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git archive --format=tar HEAD > /tmp/repository.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanup-source
+          path: /tmp/repository.tar
+          retention-days: 1
