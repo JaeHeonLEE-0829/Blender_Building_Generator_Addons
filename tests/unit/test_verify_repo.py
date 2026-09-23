@@ -54,6 +54,14 @@ class VerifyRepoTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("missing required source path", output)
 
+    def test_missing_source_directory_still_fails(self):
+        (verify.SRC / "core").rmdir()
+        self.assertEqual(self.run_check()[0], 1)
+
+    def test_unrelated_import_prefix_is_allowed(self):
+        self.write("core/model.py", "import bpy_helpers\n")
+        self.assertEqual(self.run_check("--strict")[0], 0)
+
     def test_forbidden_imports_still_fail_in_both_layers(self):
         for area, prefixes in verify.FORBIDDEN_IMPORT_PREFIXES.items():
             for prefix in prefixes:
@@ -63,8 +71,14 @@ class VerifyRepoTests(unittest.TestCase):
                     (verify.SRC / area / "bad.py").unlink()
 
     def test_forbidden_from_import_still_fails(self):
-        self.write("generators/bad.py", "from bpy.types import Object\n")
-        self.assertIn("forbidden import", self.run_check()[1])
+        for area, prefixes in verify.FORBIDDEN_IMPORT_PREFIXES.items():
+            for prefix in prefixes:
+                with self.subTest(area=area, prefix=prefix):
+                    self.write(f"{area}/bad.py", f"from {prefix} import example\n")
+                    status, output = self.run_check()
+                    self.assertEqual(status, 1)
+                    self.assertIn("forbidden import", output)
+                    (verify.SRC / area / "bad.py").unlink()
 
     def test_syntax_error_still_fails(self):
         self.write("core/bad.py", "def broken(:\n")
@@ -77,11 +91,13 @@ class VerifyRepoTests(unittest.TestCase):
         self.assertEqual(self.run_check()[0], 0)
 
     def test_strict_markers_remain_opt_in(self):
-        self.write("core/model.py", "# TODO: example\n")
-        self.assertEqual(self.run_check()[0], 0)
-        status, output = self.run_check("--strict")
-        self.assertEqual(status, 1)
-        self.assertIn("incomplete-work marker", output)
+        for marker in verify.STRICT_MARKERS:
+            with self.subTest(marker=marker):
+                self.write("blender/adapter.py", f"# {marker}\n")
+                self.assertEqual(self.run_check()[0], 0)
+                status, output = self.run_check("--strict")
+                self.assertEqual(status, 1)
+                self.assertIn("incomplete-work marker", output)
 
 
 if __name__ == "__main__":

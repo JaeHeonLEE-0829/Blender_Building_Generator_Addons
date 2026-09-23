@@ -1,14 +1,12 @@
 # Building Creator
 
-Complete the user's requested scope autonomously; resolve routine choices yourself.
-Read relevant code, tests and docs as needed, not a mandatory document chain.
+Source: `src/building_creator/`. Tests: `tests/`.
+Blueprint is authoritative; Core/Generators are Blender-independent.
+Contracts: `ARCHITECTURE.md`, `docs/architecture/`, `schemas/`, `tests/golden/`.
 
-Blueprint is authoritative. Core/generators stay independent of bpy; scene writes
-use the transaction/Blender adapter. Preserve user edits, stable IDs and persisted
-compatibility. Architecture reference: `ARCHITECTURE.md`.
-
-Verify changed behavior with appropriate tests; broaden or repeat only for a
-concrete concern. Commands: `docs/development/verification.md`. Report actual
-results and untested limits briefly in Korean. Preserve unrelated work; no force push.
-
-No required plans, progress files, comment checkpoints, skill loading or subagents.
+Checks from the repository root:
+```sh
+python tools/verify_repo.py --strict
+python -m unittest discover -s tests/unit -p "test_*.py"
+```
+Additional checks: `docs/development/verification.md`.
