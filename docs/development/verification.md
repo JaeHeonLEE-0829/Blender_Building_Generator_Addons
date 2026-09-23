@@ -1,35 +1,18 @@
-# Verification Policy
+# Verification commands
 
-Canonical lightweight repository check:
+From the repository root; choose checks relevant to the change.
 
-`python tools/verify_repo.py`
+```sh
+python tools/verify_repo.py
+python tools/verify_repo.py --strict
+python tools/verify_schemas.py
+python tools/verify_fixtures.py --require-jsonschema
+python -m unittest discover -s tests/unit -p "test_*.py"
+python -m compileall -q src tools
+python tools/package_addon.py
+```
 
-Strict incomplete-work audit:
-
-`python tools/verify_repo.py --strict`
-
-JSON Schema contract check:
-
-`python tools/verify_schemas.py`
-
-Golden Fixture semantic/hash check:
-
-`python tools/verify_fixtures.py`
-
-Require full Draft 2020-12 instance validation when `jsonschema` is installed:
-
-`python tools/verify_fixtures.py --require-jsonschema`
-
-Unit regression tests for fixture semantics:
-
-`python -m unittest tests.unit.test_golden_fixtures`
-
-Verification is a gate, not a substitute for task-specific tests.
-Before a substantial completion report, run relevant unit/integration/golden tests in addition to these structural checks.
-
-
-v0.7-D2 diagnostic contract check is part of the unit suite:
-
-`python -m unittest tests.unit.test_diagnostic_contracts`
-
-When diagnostics implementation begins, task-specific verification must also cover silent-failure detection, transaction journal closure/recovery, context propagation, and observer non-interference. Runtime diagnostic files are not repository artifacts and must not be required for ordinary source-tree verification.
+`jsonschema` is a development-only dependency. Blender checks live in
+`tests/integration/`; use an available supported Blender executable. Unit/static
+checks alone do not demonstrate Blender runtime behavior. Strict mode also scans
+source for incomplete-work markers; it does not enforce agent paperwork.

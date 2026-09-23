@@ -1,12 +1,10 @@
 # Documentation
 
-- planning/ — approved planning baselines and versioned design documents
-- architecture/ — implementation architecture, contracts, and module-boundary documents
-- codex/ — implementation-agent operating instructions
-- development/ — testing, verification, and definition-of-done policy
+- [Product scope](planning/v0.7_product_scope.md)
+- [Architecture](../ARCHITECTURE.md) and [module boundaries](architecture/repository_structure.md)
+- [D2 diagnostics](architecture/diagnostics_observability.md)
+- [Verification commands](development/verification.md)
+- `development/`: subsystem references
+- `exec-plans/`: historical implementation evidence and known debt
 
-Current architecture baseline: **v0.7 with the approved v0.7-D2 Diagnostics & Observability freeze**.
-
-Key D2 documents:
-- `planning/v0.7-D2_diagnostics_observability.md`
-- `architecture/diagnostics_observability.md`
+Agent guidance lives in the root `AGENTS.md`; these references are read as needed.
