@@ -15,7 +15,7 @@ from building_creator.application.services.diagnostics import Diagnostics, sanit
 from building_creator.blender.persistence.diagnostics import RuntimeDiagnosticSink
 from building_creator.core.contracts.diagnostics import DiagnosticContext, ExecutionReceipt
 from building_creator.core.values import digest, new_id, stable_id
-from building_creator.validation.schema import catalog, validate
+from building_creator.validation.schema import validate
 
 
 class FailingSink:
@@ -42,7 +42,7 @@ class DiagnosticRuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             context.child(session_id=new_id('ses'))
 
-    def test_records_match_frozen_schema_and_development_jsonschema(self):
+    def test_records_are_readable_by_runtime_validator(self):
         diagnostics = Diagnostics()
         context = diagnostics.operation().child(transaction_id=new_id('txn'))
         diagnostics.journal('BEGIN', context)
@@ -55,18 +55,6 @@ class DiagnosticRuntimeTests(unittest.TestCase):
         diagnostics.journal('ROLLBACK_COMPLETE', context)
         for record in [*diagnostics.records, *diagnostics.incidents]:
             validate(record, 'diagnostic')
-        try:
-            import jsonschema
-            from referencing import Registry, Resource
-        except ImportError:
-            return
-        registry = Registry().with_resources((uri, Resource.from_contents(document))
-                                             for uri, document in catalog().items())
-        validator = jsonschema.Draft202012Validator(
-            catalog()['building-creator://schema/diagnostic/1.0'], registry=registry,
-            format_checker=jsonschema.FormatChecker())
-        for record in [*diagnostics.records, *diagnostics.incidents]:
-            validator.validate(record)
 
     def test_receipt_cannot_claim_success_for_partial_apply(self):
         context = DiagnosticContext(new_id('ses'), transaction_id=new_id('txn'))

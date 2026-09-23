@@ -6,7 +6,6 @@ This repository layout implements the approved v0.7 Implementation Architecture 
 
 - src/building_creator/ — runtime add-on source
 - docs/ — planning and architecture documents
-- schemas/ — versioned JSON Schemas
 - tests/ — test suites and fixtures
 - tools/ — development-only utilities
 
@@ -42,10 +41,9 @@ diagnostics changing canonical Blueprint/plan/random state
 
 ## Repository-level directories
 
-schemas: Concrete schema files are deferred to the schema phase.
+src/building_creator/resources/schemas: Runtime reader formats; no duplicate root catalog.
 tests/unit: Pure core and generator tests.
 tests/integration: Blender adapter, transaction, save/load, and undo/redo tests.
-tests/golden: Apartment, House, and Factory deterministic reference fixtures.
 tests/stress: High-rise, MEP, vegetation, and destruction stress scenarios.
 tools: Development-only utilities; runtime packages must not import from tools.
 
@@ -63,4 +61,4 @@ The frozen v0.7-D2 observability design is in docs/architecture/diagnostics_obse
 
 ## Current scope
 
-This step establishes boundaries only. Harnesses, JSON schemas, fixtures, Codex instructions, and functional code are intentionally deferred.
+The implementation is in src/building_creator. Schema/Golden development gates and frozen fixture documents have been removed; these layer notes do not prescribe an agent workflow.

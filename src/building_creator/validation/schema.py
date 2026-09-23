@@ -1,6 +1,6 @@
 """Offline validator for the closed JSON Schema vocabulary in the shipped catalog.
 
-No network retrieval or code evaluation. Development tests cross-check jsonschema.
+Used by runtime file readers; no network retrieval or code evaluation.
 """
 from datetime import datetime
 from functools import lru_cache

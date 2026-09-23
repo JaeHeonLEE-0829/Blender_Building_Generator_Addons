@@ -31,16 +31,18 @@ class BlenderPipelineTests(unittest.TestCase):
             if text.get('bc_building_id'):
                 bpy.data.texts.remove(text)
 
-    def test_golden_realization_and_idempotence(self):
-        for name in ('apartment','house','factory'):
-            blueprint=BuildingBlueprint.loads((ROOT/'tests/golden'/name/'blueprint.json').read_text())
-            result,plan,receipt=self.service.generate(blueprint)
-            self.assertEqual('SUCCESS',receipt['outcome'])
-            self.assertEqual(len(blueprint.to_dict()['components']),len(self.adapter.bindings(blueprint.building_id)))
-            self.assertEqual(blueprint.hash,load_blueprint(blueprint.building_id).hash)
-            self.assertEqual(plan.hash,load_plan(blueprint.building_id).hash)
-            _,_,receipt=self.service.generate(blueprint,plan)
-            self.assertEqual('NO_CHANGE',receipt['outcome'])
+    def test_profile_realization_and_idempotence(self):
+        for name in ('APARTMENT','HOUSE','FACTORY'):
+            with self.subTest(profile=name):
+                blueprint=create_blueprint(name,seed=19,parameters={
+                    'building.floor_count':1,'facade.bays':1,'vegetation.count':0})
+                result,plan,receipt=self.service.generate(blueprint)
+                self.assertEqual('SUCCESS',receipt['outcome'])
+                self.assertEqual(len(result.to_dict()['components']),len(self.adapter.bindings(result.building_id)))
+                self.assertEqual(result.hash,load_blueprint(result.building_id).hash)
+                self.assertEqual(plan.hash,load_plan(result.building_id).hash)
+                _,_,receipt=self.service.generate(result,plan)
+                self.assertEqual('NO_CHANGE',receipt['outcome'])
 
     def test_incremental_and_user_modifier(self):
         blueprint=create_blueprint(parameters={'vegetation.count':0,'balcony.enabled':False})

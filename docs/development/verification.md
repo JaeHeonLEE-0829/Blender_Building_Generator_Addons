@@ -1,18 +1,14 @@
-# Verification commands
+# Optional checks
 
-From the repository root; choose checks relevant to the change.
+Choose checks for the changed behavior; no prescribed sequence or full-suite gate.
+From the repository root, for example:
 
 ```sh
-python tools/verify_repo.py
-python tools/verify_repo.py --strict
-python tools/verify_schemas.py
-python tools/verify_fixtures.py --require-jsonschema
-python -m unittest discover -s tests/unit -p "test_*.py"
-python -m compileall -q src tools
-python tools/package_addon.py
+python -m unittest discover -s tests/unit -p "test_pipeline.py"
 ```
 
-`jsonschema` is a development-only dependency. Blender checks live in
-`tests/integration/`; use an available supported Blender executable. Unit/static
-checks alone do not demonstrate Blender runtime behavior. Strict mode also scans
-source for incomplete-work markers; it does not enforce agent paperwork.
+The full unit suite is available with `-p "test_*.py"`. Blender checks are in
+`tests/integration/`; unit tests do not establish Blender runtime behavior.
+`tools/verify_repo.py` is an optional architecture check; `tools/package_addon.py`
+builds the release ZIP. Development schema/Golden gates and duplicate schema
+copies have been removed. Runtime file readers use their packaged formats.

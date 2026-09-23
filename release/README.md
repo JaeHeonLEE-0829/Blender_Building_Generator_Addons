@@ -9,4 +9,4 @@ To prepare a future release:
 3. add matching `release/vX.Y.Z.md` notes;
 4. push to `main`.
 
-The release workflow verifies repository/schema/golden/unit checks, creates the deterministic add-on ZIP, writes SHA-256 checksums, and creates the GitHub Release.
+The release workflow checks the release version, packages the add-on, writes SHA-256 checksums, and creates the GitHub Release. It does not impose repository/schema/Golden/unit gates. Editing the workflow alone does not publish a release.

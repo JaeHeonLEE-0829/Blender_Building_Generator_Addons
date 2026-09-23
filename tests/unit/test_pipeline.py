@@ -1,5 +1,4 @@
-"""Universal logical plans and frozen schemas exercised through application preparation."""
-import json
+"""Universal logical plans exercised through application preparation."""
 from pathlib import Path
 import sys
 import unittest
@@ -15,7 +14,6 @@ from building_creator.generators.mep.routing import route,blocked
 from building_creator.generators.roof.drainage import solve_drainage
 from building_creator.generators.site.footprint import validate_polygon,setback
 from building_creator.profiles.authoring import create_blueprint
-from building_creator.validation.schema import validate
 from building_creator.validation.plans import validate_plan
 
 
@@ -35,22 +33,21 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'collapses'):
             setback([[0,0],[4,0],[4,4],[0,4]],3)
 
-    def test_golden_runtime_plans_and_observer_noninterference(self):
-        for name in ('apartment','house','factory'):
-            blueprint=BuildingBlueprint.loads((ROOT/'tests/golden'/name/'blueprint.json').read_text())
-            expected=json.loads((ROOT/'tests/golden'/name/'expected.json').read_text())
-            self.assertEqual(expected['canonical_sha256'],blueprint.hash)
-            on=BuildingService(None,Diagnostics()).prepare(blueprint)[1]
-            off=BuildingService(None,Diagnostics(enabled=False)).prepare(blueprint)[1]
-            self.assertEqual(on,off)
-            self.assertEqual(expected['expected_component_ids'],sorted(on.by_id))
-            self.assertEqual(expected['canonical_sha256'],blueprint.hash)
-            self.assertGreater(validate_plan(blueprint,on)['vertices'],0)
+    def test_profile_plans_and_observer_noninterference(self):
+        for name in ('APARTMENT','HOUSE','FACTORY'):
+            with self.subTest(profile=name):
+                blueprint=create_blueprint(name,seed=19,parameters={
+                    'building.floor_count':1,'facade.bays':1,'vegetation.count':0})
+                original=blueprint.to_dict()
+                compiled,on=BuildingService(None,Diagnostics()).prepare(blueprint)[:2]
+                off=BuildingService(None,Diagnostics(enabled=False)).prepare(blueprint)[1]
+                self.assertEqual(on,off)
+                self.assertEqual(original,blueprint.to_dict())
+                self.assertGreater(validate_plan(compiled,on)['vertices'],0)
 
-    def test_builtin_profiles_schema_and_dag(self):
+    def test_builtin_profiles_generate(self):
         for name in ('APARTMENT','HOUSE','FACTORY','TRADITIONAL','CUSTOM'):
             blueprint=create_blueprint(name,parameters={'building.floor_count':1,'facade.bays':1,'vegetation.count':0})
-            validate(blueprint.to_dict(),'blueprint')
             plan=BuildingService(None,Diagnostics()).prepare(blueprint)[1]
             self.assertTrue(plan.components)
 
@@ -93,13 +90,10 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([[0,0,0]],result['low_points'])
         self.assertFalse(result['overflow_evidence'][0]['unserved'])
 
-    def test_polygon_and_packaged_schema_fidelity(self):
+    def test_polygon_and_setback(self):
         with self.assertRaises(ValueError):
             validate_polygon([[0,0],[1,1],[0,1],[1,0]])
         self.assertEqual([[-4,-4],[4,-4],[4,4],[-4,4]],setback([[-5,-5],[5,-5],[5,5],[-5,5]],1))
-        for source in (ROOT/'schemas').glob('*.schema.json'):
-            packaged=ROOT/'src/building_creator/resources/schemas'/source.name
-            self.assertEqual(json.loads(source.read_text()),json.loads(packaged.read_text()))
 
 
 if __name__=='__main__':

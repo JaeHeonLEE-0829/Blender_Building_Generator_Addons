@@ -2,7 +2,7 @@
 
 Runtime implementation is pure standard-library code in `core.profile`,
 `core.rules`, and `core.distribution`. Application boundaries validate persisted
-documents against the frozen schemas before calling these functions. Core also
+documents using the packaged runtime formats before calling these functions. Core also
 checks semantic invariants and bounded evaluation constraints. Failures raise
 `ValueError` (`RuleError` / `DistributionError` subclasses) for Application to
 convert into contextual diagnostics. None of these functions mutates its input.
@@ -21,7 +21,7 @@ layer before User. Within a layer increasing priority wins; profile ID breaks
 ties deterministically. Stack priority overrides the document priority. Disabled
 profiles do not contribute. Explicit Blueprint parameters then component
 overrides then property overrides win over profile defaults. This is a runtime
-resolution policy; no persisted schema or Golden document is rewritten.
+resolution policy; resolution does not mutate its input documents.
 
 Capabilities compose by union. Stage configuration composes by stage type, with
 later explicit fields replacing earlier fields; `enabled: false` suppresses a

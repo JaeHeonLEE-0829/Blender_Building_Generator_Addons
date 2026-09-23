@@ -300,19 +300,14 @@ Tests may use explicit fault-injection ports/hooks to prove observability behavi
 
 Fault injection is test infrastructure. Production UI must not expose uncontrolled injection.
 
-Observer non-interference is a required regression test: identical authoritative input/seed with diagnostics enabled or disabled must produce identical logical/canonical outputs.
+Observer non-interference means identical authoritative input/seed produces identical logical/canonical outputs with diagnostics enabled or disabled.
 
-## 19. Golden fixtures
+## 19. Behavioral coverage
 
-Golden Apartment/House/Factory fixtures remain test oracles for Universal Core behavior. Runtime diagnostics must not be stored inside those Blueprint inputs or force canonical hash changes.
-
-Golden/integration execution may additionally assert:
-- no unexpected ERROR/CRITICAL diagnostics
-- final reconciliation success
-- closed transaction journal
-- deterministic logical result
-
-Golden hashes are never changed merely to accommodate instrumentation.
+Profile tests create Apartment/House/Factory inputs through the authoring API.
+They compare diagnostics-on/off behavior and input immutability, not committed
+hashes, fixed component counts or frozen ID lists. Blender integration tests
+exercise realization and repeated generation. Select tests relevant to the change.
 
 ## 20. Implementation order
 

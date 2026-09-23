@@ -15,7 +15,6 @@ REQUIRED_PATHS = [
     SRC / "core",
     SRC / "generators",
     SRC / "blender",
-    ROOT / "schemas" / "catalog.json",
     ROOT / "tests" / "unit",
 ]
 
