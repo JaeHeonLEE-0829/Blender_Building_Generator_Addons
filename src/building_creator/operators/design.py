@@ -100,4 +100,6 @@ class BC_OT_refresh_surface_images(bpy.types.Operator):
         return {'FINISHED'}
 
 
-CLASSES=(BC_OT_design_preset,BC_OT_design_load,BC_OT_refresh_surface_images)
+from building_creator.blender.architecture_ui import BC_OT_kit_face,BC_OT_kit_window
+
+CLASSES=(BC_OT_design_preset,BC_OT_design_load,BC_OT_refresh_surface_images,BC_OT_kit_face,BC_OT_kit_window)

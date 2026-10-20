@@ -2,6 +2,8 @@ import bpy
 from bpy.props import StringProperty,IntProperty,FloatProperty,FloatVectorProperty,BoolProperty,EnumProperty,PointerProperty
 from building_creator.profiles.authoring import STAGES
 from building_creator.ui.localization.strings import tr
+from building_creator.blender.architecture_ui import footprint_items,FACE_ITEMS
+from building_creator.profiles.architecture import STYLES
 
 _asset_enum_strings={}
 
@@ -54,6 +56,25 @@ class BCSettings(bpy.types.PropertyGroup):
                           update=profile_update)
     new_profile: EnumProperty(items=[('APARTMENT','아파트',''),('HOUSE','주택',''),('FACTORY','공장',''),
                                     ('TRADITIONAL','전통',''),('CUSTOM','사용자','')])
+    architectural_style: EnumProperty(name='건축 양식 / Architecture',
+        items=[('LEGACY','기존 설계 유지 / Legacy','기존 파일의 외형을 유지합니다')]+[
+            (k,v['label'],v['scope']) for k,v in STYLES.items()],default='LEGACY',
+        description='용도와 별개인 조립 규칙입니다. 미리보기 또는 변경 적용으로 확인하세요')
+    archetype: EnumProperty(name='평면 / Footprint',items=footprint_items,default=0)
+    kit_detail: EnumProperty(name='형태 확인 / Detail',
+        items=[('DETAILED','상세 건물','벽·창호·차양·난간을 조립합니다'),
+               ('BLOCKOUT','가벼운 블록아웃','평면·높이·후퇴만 확인합니다. 적용은 명시적으로 실행됩니다')])
+    kit_ground_height: FloatProperty(name='1층 높이 (m)',default=3.4,min=2.6,max=7)
+    kit_bay_width: FloatProperty(name='반복 간격 (m)',default=3.2,min=1.5,max=6)
+    kit_window_module: EnumProperty(name='창호 모듈',
+        items=[('STYLE','양식 기본',''),('SLIDING','미닫이 창',''),('LATTICE','격자 창',''),('DEEP','깊은 프리캐스트 창','')],
+        default='STYLE')
+    wing_width: FloatProperty(name='날개 폭 (m)',default=4.5,min=2,max=50)
+    bar_depth: FloatProperty(name='앞쪽 가로동 깊이 (m)',default=4.5,min=2,max=50)
+    wing_drop: IntProperty(name='한쪽 날개 낮추기 (층)',description='L은 왼쪽, U는 오른쪽 날개를 낮춥니다',default=0,min=0,max=39)
+    setback_floors: IntProperty(name='후퇴하는 상층 수',default=0,min=0,max=39)
+    upper_setback: FloatProperty(name='상층 후퇴 거리 (m)',default=1,min=.8,max=8)
+    kit_rooftop: BoolProperty(name='출입문이 있는 옥탑',default=True)
     building_preset: EnumProperty(items=preset_items)
     building_id: StringProperty()
     pack_directory: StringProperty(name='Data pack directory / 데이터 팩 폴더',subtype='DIR_PATH')
@@ -90,7 +111,7 @@ class BCSettings(bpy.types.PropertyGroup):
     door_height: FloatProperty(name='Door height / 문 높이',description='Target main/service door height / 출입문의 목표 높이입니다',default=2.2,min=.05,max=50,subtype='DISTANCE')
     door_design: EnumProperty(items=[('SIMPLE','기존 단순형 / Simple',''),('PROFILE','유형별 상세 출입문 / Detailed profile door','')],
                              default='SIMPLE')
-    entrance_facade: EnumProperty(name='Main entrance side / 주 출입구 방향',description='Choose which rectangular facade receives the main entrance / 직사각 평면에서 주 출입구가 배치될 방향입니다',items=[('front','Front / 전면',''),('right','Right / 우측',''),('back','Back / 후면',''),('left','Left / 좌측','')],default='front')
+    entrance_facade: EnumProperty(name='주 출입구 면 / Entrance face',description='안정적인 면 ID를 선택합니다. 뷰포트에서 벽·창을 선택해 지정할 수도 있습니다',items=FACE_ITEMS,default='front')
     entrance_bay: IntProperty(name='Entrance bay / 출입구 베이',description='0 uses the center bay; otherwise choose a 1-based bay index / 0은 중앙 베이 자동 선택, 그 외에는 1부터 시작하는 베이 번호입니다',default=0,min=0,max=100)
     entrance_canopy: BoolProperty(name='Entrance canopy / 출입구 캐노피',description='Add a canopy above the main entrance / 주 출입구 위에 캐노피를 생성합니다',default=False)
     frame: FloatProperty(name='Frame thickness / 프레임 두께',description='Window/door frame thickness; automatic generation keeps it within valid dimensions / 창·문 프레임 두께이며 자동 생성 시 유효 크기로 제한됩니다',default=.07,min=.001,max=5,subtype='DISTANCE')
@@ -195,6 +216,12 @@ PARAMETERS={'floors':'building.floor_count','floor_height':'building.floor_heigh
             'material_mapping':'material.mapping','material_roughness':'material.roughness','material_metallic':'material.metallic',
             'aging_kind':'aging.kind','vegetation_spacing':'vegetation.spacing','vegetation_setback':'vegetation.setback',
             'window_glow':'lighting.window_glow','destruction_state':'destruction.state','destruction_severity':'destruction.severity'}
+PARAMETERS.update({'architectural_style':'building.style','archetype':'building.archetype',
+    'kit_detail':'architecture.detail','kit_ground_height':'architecture.ground_height',
+    'kit_bay_width':'architecture.bay_width','kit_window_module':'architecture.window_module',
+    'wing_width':'architecture.wing_width','bar_depth':'architecture.bar_depth',
+    'wing_drop':'architecture.wing_drop','setback_floors':'architecture.setback_floors',
+    'upper_setback':'architecture.setback','kit_rooftop':'architecture.rooftop'})
 PARAMETERS.update({'roof_design':'roof.design','roof_access':'roof.access','roof_tank':'roof.tank',
     'door_design':'door.design','vegetation_density':'vegetation.density','vegetation_wind':'vegetation.wind',
     'vegetation_planters':'vegetation.planters',
@@ -236,6 +263,8 @@ def parameter_values(settings,baseline=None):
             return [proxy(v) for v in value]
         return struct.unpack('f',struct.pack('f',value))[0] if type(value) is float else value
     for key,original in (baseline or {}).items():
+        if key=='building.style' and original not in STYLES and values[key]=='LEGACY':
+            values[key]=original
         if key in values and values[key]==proxy(original):
             values[key]=original
         elif key in ('massing.podium','massing.mechanical','massing.penthouse') and isinstance(original,dict):
@@ -261,6 +290,8 @@ def synchronize(settings,blueprint):
     for prop,key in PARAMETERS.items():
         if key in p:
             value=p[key]
+            if prop=='architectural_style' and value not in STYLES:
+                value='LEGACY'
             if prop in ('podium','mechanical','penthouse'):
                 value=bool(value)
             setattr(settings,prop,value)

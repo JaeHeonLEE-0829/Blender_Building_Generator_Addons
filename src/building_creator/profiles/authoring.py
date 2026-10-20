@@ -90,7 +90,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     bid=building_id or new_id('bldg')
     now=datetime.now(timezone.utc).isoformat()
     doc={'$schema':'building-creator://schema/blueprint/1.0','schema_version':'1.0.0',
-         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.4','generator_api_version':1,
+         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.5','generator_api_version':1,
          'asset_schema_version':'1.0.0','plugin_sdk_version':'1.0.0'},
          'metadata':{'display_name':profile.title(),'created_at':now,'modified_at':now},
          'coordinate_system':{'unit':'METER','up_axis':'+Z','front_axis':'-Y','right_axis':'+X','handedness':'RIGHT_HANDED'},
@@ -135,6 +135,8 @@ def compile_blueprint(blueprint):
             raise ValueError('Profile references unresolved rules or distributions')
     for key,override in doc['overrides'].items():
         p[key]=override['value']
+    from building_creator.profiles.architecture import resolve_style
+    architecture_style=resolve_style(doc)
     bid=doc['building_id']; profile=p['building.type']; seed=p['building.seed']
     width,depth,floors,fh,bays=p['site.width'],p['site.depth'],p['building.floor_count'],p['building.floor_height'],p['facade.bays']
     if not 1<=floors<=200 or not 1<=bays<=100 or min(width,depth,fh)<=0:
@@ -150,7 +152,8 @@ def compile_blueprint(blueprint):
     def protected(cid,stage):
         c=old.get(cid)
         return c and (c['state']['generation']=='DETACHED' or c['state']['override']!='NONE' or
-                      c['state']['lock']=='LOCKED' or stage_by_type[stage]['state']=='LOCKED')
+                      c['state']['lock']=='LOCKED' or stage_by_type[stage]['state']=='LOCKED' or
+                      (architecture_style and doc['asset_bindings'].get(cid,{}).get('binding_mode')=='EXACT'))
     def add(slot,typ,semantic,stage,host=None,pos=(0,0,0),angle=0,params=None):
         cid=stable_id('cmp',bid,slot)
         mapped=(massing_point(pos,fh,floors,p.get('massing.taper',0),p.get('massing.offset',0))
@@ -166,6 +169,14 @@ def compile_blueprint(blueprint):
             c['extensions']['org.buildingcreator.authoring']['nominal_position']=list(pos)
         c['anchors']=[{'anchor_id':stable_id('anc',cid,'origin'),'role':semantic,
                        'transform':Transform(space='LOCAL').to_dict()}]
+        if architecture_style and typ=='OPENING':
+            for label,direction in (('left',-1),('right',1)):
+                c['anchors'].append({'anchor_id':stable_id('anc',cid,label),'role':'KIT.EDGE.'+label.upper(),
+                    'transform':Transform((direction*c['parameters']['width_m']/2,0,0),space='LOCAL').to_dict()})
+            if 'DOOR' in semantic:
+                c['clearances']=[{'clearance_id':stable_id('clr',cid,'access'),'purpose':'ACCESS','shape':'BOX',
+                    'transform':Transform((0,-1,0),space='LOCAL').to_dict(),
+                    'dimensions':[c['parameters']['width_m']+.2,2,c['parameters']['height_m']]}]
         configured_generator=stage_configuration.get(stage,{}).get('generator_id')
         if configured_generator:
             c['generator']['id']=configured_generator
@@ -187,6 +198,11 @@ def compile_blueprint(blueprint):
             c=previous
         components[cid]=c
         return cid
+    if architecture_style:
+        from building_creator.profiles.kit_assembly import assemble,validate_edits
+        assemble(doc,architecture_style,add)
+        validate_edits(doc,components,old)
+        return _finalize(doc,components,old,stage_by_type,disabled)
     source_polygon=p['site.polygon'] if 'site.polygon' in p else archetype(p.get('building.archetype','RECTANGLE'),width,depth)
     polygon=setback(source_polygon,p.get('site.setback',0))
     estimate=len(polygon)*floors*bays*(2 if p.get('balcony.enabled') else 1)+100
@@ -421,6 +437,10 @@ def compile_blueprint(blueprint):
                     'severity':p.get('destruction.severity',.5),
                     'facade_rect':[damage_u-damage_width/2,damage_v-damage_height/2,
                                    damage_u+damage_width/2,damage_v+damage_height/2]})
+    return _finalize(doc,components,old,stage_by_type,disabled)
+
+
+def _finalize(doc,components,old,stage_by_type,disabled):
     locked_stages={s for s,node in stage_by_type.items() if node['state']=='LOCKED'}
     stage_of=lambda c:c.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('stage')
     components={cid:c for cid,c in components.items() if stage_of(c) not in locked_stages}

@@ -19,7 +19,7 @@ def package(destination=None):
     destination.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(destination,'w',zipfile.ZIP_DEFLATED) as archive:
         for path in sorted((ROOT/'src/building_creator').rglob('*')):
-            if path.is_file() and path.suffix in ('.py','.json') and '__pycache__' not in path.parts:
+            if path.is_file() and path.suffix in ('.py','.json','.png') and '__pycache__' not in path.parts:
                 info=zipfile.ZipInfo(path.relative_to(ROOT/'src').as_posix(),date_time=(2026,9,21,0,0,0))
                 info.compress_type=zipfile.ZIP_DEFLATED
                 archive.writestr(info,path.read_bytes())

@@ -16,6 +16,9 @@ class BuildingBlueprint:
             not versions.get('addon_version','0.7.0').startswith('0.7.') or
             any(c.get('generator') and c['generator'].get('api_version',1)!=1
                 for c in document.get('components',{}).values()))
+        architecture=document.get('extensions',{}).get('org.buildingcreator.architecture')
+        if architecture and architecture.get('version')!=1:
+            self.read_only=True
         if not self.read_only:
             self.check_references()
 

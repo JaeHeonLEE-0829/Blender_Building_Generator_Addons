@@ -1,5 +1,5 @@
 """Universal non-destructive building authoring for Blender 5.2 LTS."""
-bl_info={'name':'Building Creator','author':'Building Creator contributors','version':(0,7,4),
+bl_info={'name':'Building Creator','author':'Building Creator contributors','version':(0,7,5),
          'blender':(5,2,0),'location':'View3D > Sidebar > Building Creator',
          'description':'Universal Blueprint-based building authoring','category':'Add Mesh'}
 
@@ -43,6 +43,8 @@ def register():
 
 def unregister():
     import bpy
+    from building_creator.blender.architecture_ui import clear_icons
+    clear_icons()
     from building_creator.operators.jobs import cancel_all
     from building_creator.ui.panels.tasks import cancel_history_reads
     cancel_all()

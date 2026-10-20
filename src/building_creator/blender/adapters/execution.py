@@ -172,12 +172,11 @@ class BlenderExecutionAdapter:
     def bindings_steps(self,bid,time_budget=.012):
         result=[]; clock=time.monotonic()
         objects=[o for o in self.objects(bid) if 'bc_component_id' in o]
-        if self.scene.get('bc_city_design_id'):
-            # An unused library Scene is not evaluated by the visible viewport
-            # after reopening. Its matrix_world can still be identity although
-            # its saved local transform is correct. Evaluate before observing.
-            main_thread(); self.scene.view_layers[0].update()
-            yield 0,len(objects)
+        # Any inactive Scene (including a design library or comparison scene)
+        # can retain stale matrix_world values after reopening. Evaluate saved
+        # transforms before observing; never rewrite the realization fingerprint.
+        main_thread(); self.scene.view_layers[0].update()
+        yield 0,len(objects)
         for index,o in enumerate(objects):
             result.append({'component_id':o['bc_component_id'],'plan_hash':o.get('bc_plan_hash'),
                  'realized_hash':o.get('bc_realized_hash'),'actual_hash':digest(object_facts(o)),
@@ -348,7 +347,7 @@ class BlenderExecutionAdapter:
                 attribute=data.attributes.new('bc_trim_row','FLOAT','FACE')
             attribute.data.foreach_set('value',geometry['surface_trim_rows'])
             data['bc_surface_contract']=2
-        if geometry['kind']=='MESH' and c['component_type']=='VEGETATION':
+        if geometry['kind']=='MESH' and (c['component_type']=='VEGETATION' or c['parameters'].get('kit_kind')):
             # Object-scoped ID maps keep shared source geometry identity-free.
             if 'bc_component_id_map' in data:
                 del data['bc_component_id_map']

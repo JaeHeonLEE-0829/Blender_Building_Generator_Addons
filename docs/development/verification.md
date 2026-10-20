@@ -28,3 +28,10 @@ For editable, shared-design city placement, see [city layout](city-layout.md).
 `test_city.py` checks transactions and persistence, `city_gui.py` runs real UI
 events in an isolated Blender, and `city_performance.py` measures repeated and
 mixed-design placement separately.
+
+For opt-in architectural kits, footprint icons, tiered L/U envelopes and module overrides,
+see [architecture kits](architecture-kits.md). `architecture_gallery.py` writes a 3×3
+render matrix and a saved test blend; `architecture_reopen.py` verifies it in a fresh
+Blender and exercises undo/redo. `architecture_sharing.py` measures update scopes.
+`test_architecture_ui.py` and `test_architecture_city.py` exercise the native operators
+and existing city edit flow. Always run these in a separate Blender process.

@@ -23,6 +23,17 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
             c['state']['override']='OVERRIDDEN'
             position,rotation,scale=obj.matrix_world.decompose()
             c['transform'].update(position=list(position),rotation_quaternion=list(rotation),scale=list(scale))
+            if c['parameters'].get('kit_kind')=='OPENING':
+                from mathutils import Matrix,Vector,Quaternion
+                host=doc['components'][c['host_id']]['transform']
+                matrix=Matrix.LocRotScale(Vector(host['position']),Quaternion(host['rotation_quaternion']),Vector(host['scale']))
+                local=matrix.inverted() @ obj.matrix_world
+                location,turn,size=local.decompose()
+                if abs(location.y)>.02 or abs(abs(turn.w)-1)>1e-5 or any(abs(v-1)>1e-5 for v in size):
+                    raise ValueError('Kit openings move along the wall only; use module dimensions to resize.')
+                width,height=c['parameters']['width_m'],c['parameters']['height_m']
+                c['parameters']['facade_rect']=[location.x-width/2,location.z-height/2,
+                                               location.x+width/2,location.z+height/2]
             geometry=previous.by_id[cid].payload['geometry']
             if obj.type=='MESH':
                 geometry.update(vertices=[list(v.co) for v in obj.data.vertices],faces=[list(p.vertices) for p in obj.data.polygons],

@@ -401,6 +401,9 @@ class BuildingGenerator:
         for cid in suppressed:
             doc['components'][cid]['parameters']['population_suppressed']=True
         components = doc['components']
+        if doc.get('extensions',{}).get('org.buildingcreator.architecture'):
+            from building_creator.profiles.kit_assembly import validate_openings
+            validate_openings(components)
         stages=doc['stage_graph']['nodes']
         stage_order=DependencyGraph({key:s['depends_on'] for key,s in stages.items()}).order
         ranks={stages[key]['stage_type']:i for i,key in enumerate(stage_order)}
@@ -472,6 +475,9 @@ class BuildingGenerator:
         if override:
             return copy.deepcopy(override['geometry'])
         p, typ = c['parameters'], c['component_type']
+        if p.get('kit_kind'):
+            from building_creator.generators.facade.kit_modules import geometry
+            return geometry(c,doc)
         if p.get('roof_detail_kind'):
             from building_creator.generators.roof.details import geometry as roof_detail_geometry
             return roof_detail_geometry(p)

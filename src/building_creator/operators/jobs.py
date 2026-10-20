@@ -54,7 +54,7 @@ class BC_OT_cancel_job(bpy.types.Operator):
 
 
 def _prepare(profile,seed,bid,blueprint,previous,assets,snapshots,diagnostics,task,cache,values,preview_mode,bindings,
-             target_profile='',preset=None):
+             target_profile='',preset=None,kit_component='',kit_module=''):
     """Only copied values enter the worker; no Blender objects or operator references."""
     if task.cancelled.is_set():
         raise Cancelled('Operation cancelled')
@@ -77,6 +77,9 @@ def _prepare(profile,seed,bid,blueprint,previous,assets,snapshots,diagnostics,ta
         elif preset is not None:
             from building_creator.application.commands.designs import apply_preset
             blueprint=apply_preset(blueprint,preset)
+        if kit_component:
+            from building_creator.profiles.architecture import replace_window
+            blueprint=replace_window(blueprint,kit_component,kit_module)
     pure=BuildingService(None,diagnostics,assets=assets,asset_realizations=snapshots,cache=cache)
     result=pure.prepare(blueprint,previous,progress=task.report,cancelled=task.cancelled.is_set)
     if preview_mode=='SANDBOX':
@@ -97,6 +100,8 @@ class BC_OT_generate(bpy.types.Operator):
     expected_hash: StringProperty(options={'SKIP_SAVE'})
     target_building: StringProperty(options={'SKIP_SAVE'})
     create_profile: StringProperty(options={'SKIP_SAVE'})
+    kit_component: StringProperty(options={'SKIP_SAVE','HIDDEN'})
+    kit_module: StringProperty(options={'SKIP_SAVE','HIDDEN'})
 
     def execute(self,context):
         if generation_running():
@@ -197,7 +202,7 @@ class BC_OT_generate(bpy.types.Operator):
         self._pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-plan')
         self._future=self._pool.submit(_prepare,self._profile,self._seed,self._bid,blueprint,previous,
                                        assets,snapshots,self._diag,task,runtime.plan_cache,values,self.preview_mode,bindings,
-                                       self.target_profile,self._preset)
+                                       self.target_profile,self._preset,self.kit_component,self.kit_module)
         while not self._future.done():
             self._check_cancel()
             yield

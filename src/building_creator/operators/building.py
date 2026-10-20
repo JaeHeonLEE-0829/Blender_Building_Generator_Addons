@@ -407,7 +407,7 @@ class BC_OT_bundle(bpy.types.Operator):
             bid=selected_id(context); plan=load_plan(bid) if bid else None
             runtime.diagnostics().export(self.filepath,manifests={'plan':plan.manifest() if plan else {}},
                                          environment={'blender_version':bpy.app.version_string},
-                                         blender_version=bpy.app.version_string,addon_version='0.7.3')
+                                         blender_version=bpy.app.version_string,addon_version='0.7.5')
             self.report({'INFO'},'Diagnostic ZIP exported; attach the ZIP directly / 진단 ZIP을 내보냈습니다. 메모장으로 열지 말고 ZIP 그대로 첨부하세요')
         except (OSError,ValueError) as exc:
             self.report({'ERROR'},str(exc)); return {'CANCELLED'}

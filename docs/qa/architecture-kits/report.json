@@ -1,0 +1,114 @@
+{
+  "passed": true,
+  "blender": "5.2.2 LTS",
+  "measurements": [
+    {
+      "case": "SEOUL_LOWRISE RECTANGLE",
+      "components": 132,
+      "vertices": 9516,
+      "generate_s": 5.477183299997705
+    },
+    {
+      "case": "SEOUL_LOWRISE L",
+      "components": 148,
+      "vertices": 8248,
+      "generate_s": 4.311827800003812
+    },
+    {
+      "case": "SEOUL_LOWRISE U",
+      "components": 185,
+      "vertices": 10148,
+      "generate_s": 5.79218640000181
+    },
+    {
+      "case": "TOKYO_SHOWA RECTANGLE",
+      "components": 122,
+      "vertices": 5500,
+      "generate_s": 4.094065099998261
+    },
+    {
+      "case": "TOKYO_SHOWA L",
+      "components": 141,
+      "vertices": 5488,
+      "generate_s": 3.7208371000015177
+    },
+    {
+      "case": "TOKYO_SHOWA U",
+      "components": 178,
+      "vertices": 6916,
+      "generate_s": 4.275005900002725
+    },
+    {
+      "case": "CIVIC_BRUTALIST RECTANGLE",
+      "components": 195,
+      "vertices": 6872,
+      "generate_s": 7.683170500000415
+    },
+    {
+      "case": "CIVIC_BRUTALIST L",
+      "components": 241,
+      "vertices": 7352,
+      "generate_s": 9.436383000000205
+    },
+    {
+      "case": "CIVIC_BRUTALIST U",
+      "components": 305,
+      "vertices": 8968,
+      "generate_s": 15.010489000000234
+    },
+    {
+      "case": "update_material",
+      "components": 188,
+      "changed": 188,
+      "prepare_s": 1.1575316000016755,
+      "transaction_s": 9.582418800004234
+    },
+    {
+      "case": "update_window_module",
+      "components": 188,
+      "changed": 64,
+      "prepare_s": 1.2509771999975783,
+      "transaction_s": 5.437480000000505
+    },
+    {
+      "case": "update_floor_count",
+      "components": 228,
+      "changed": 91,
+      "prepare_s": 1.5137632999976631,
+      "transaction_s": 6.437178899999708
+    }
+  ],
+  "checks": [
+    "nine_realized_and_reconciled",
+    "preset_roundtrip",
+    "settings_roundtrip",
+    "mesh_validate",
+    "actual_modal_operator_apply",
+    "visual_face_selection",
+    "cancel_restores_existing_building",
+    "silent_partial_failure_reconciled_and_rolled_back",
+    "moved_window_opening_and_override_preserved",
+    "setback_lower_wing_realized"
+  ],
+  "benchmark_building_id": "bldg_899048ba-741c-472a-b48f-9248a25c3d79",
+  "renders": [
+    "nine-grey.png",
+    "nine-color.png",
+    "street-grey.png",
+    "street-color.png",
+    "u-corner-grey.png",
+    "setback-grey.png"
+  ],
+  "saved_hashes": {
+    "bldg_13b4a910-7fe0-44d2-b41e-9a58ed870ca9": "0e66131f4bf0212ce215c8fdd80dac82ebb9f06255cb2e28eb64862505827d63",
+    "bldg_5023bec1-2d10-4e17-9f07-e57c6b8d79b8": "24f8f9b5d3894b3cd6578dca4d22432303589de628d5fa3598d8a9c68d5d1229",
+    "bldg_b1985e7f-5950-49a1-88da-451e29f2f166": "076f805117b9fddd6d4d3b80e59b22ec45ec8c0ca57baa45674e3d57b99735b9",
+    "bldg_322bb156-2600-4b7a-80b3-331896792e0a": "6dd2070c1ea9a7b7800f1ddbafd8d2976995330ca177f4e4a29b4047a0828570",
+    "bldg_2e56408e-9ced-4bcf-b4a2-20067b3e5ff0": "4faa2070a296afb2665471a9319a5bb1fe38c4e86eca80a5765a70ff1d9ff0f6",
+    "bldg_6b74a790-9916-4d66-9c89-1d49d2d35a81": "13401a087a25ed3a83148bd983e187bfabf1aa0d4684fe4acbd9fa221d4e9abd",
+    "bldg_678ad50d-4faa-47c8-8816-612de6c6f0af": "caf1c2c2ccd31f2dd19cb0d784aab82357fea59c217962f0846152d4ff5886ea",
+    "bldg_60bfcbf5-edb3-4196-8bb0-989c7a3a5ed8": "c9cb738433ca9d4be1a17e6d6be576cfd3701e648367463bbc5443d61d9cd272",
+    "bldg_c44bb45b-9c82-481f-832a-8517652ce8c4": "4271cefb53ec757ecc662968853da455cf6ef8c8b7f6c9a21f00df3a7c2111b7",
+    "bldg_899048ba-741c-472a-b48f-9248a25c3d79": "ece7c7b0bf4259575c9be87ac113a2e495936cc3f31cde81757c2fbcfd283226"
+  }
+}

@@ -66,8 +66,23 @@ class BC_PT_building(bpy.types.Panel):
             layout.operator('building_creator.design_load',text='선택 건물 설정 불러오기' if ko else 'Load selected building settings',icon='IMPORT')
             return
         doc=blueprint.to_dict()
+        omitted=doc.get('extensions',{}).get('org.buildingcreator.architecture',{}).get('omitted',[])
+        if omitted:
+            box=layout.box()
+            box.label(text=f'공간 부족으로 생략한 부품: {len(omitted)} / Clearance omissions',icon='INFO')
+            reasons={'MODULE_CLEARANCE':'창호 최소 치수 부족',
+                     'OPPOSING_BALCONY_CLEARANCE':'마주 보는 발코니 간격 부족',
+                     'ROOFTOP_CLEARANCE':'옥탑을 놓을 지붕 공간 부족'}
+            for item in omitted[:3]:
+                box.label(text=f'{item["face"]} · {item["floor"]}층 · {reasons.get(item["reason"],item["reason"])}')
         layout.label(text=('편집 중: ' if ko else 'Editing: ')+doc['metadata']['display_name'],icon='OUTLINER_OB_MESH')
-        layout.prop(settings,'profile',text='이 건물 형식' if ko else 'This building type')
+        layout.prop(settings,'profile',text='1 · 건물 용도' if ko else '1 · Building use')
+        layout.prop(settings,'architectural_style',text='2 · 건축 양식' if ko else '2 · Architecture')
+        if settings.architectural_style!='LEGACY':
+            from building_creator.profiles.architecture import STYLES
+            layout.label(text=STYLES[settings.architectural_style]['scope'])
+            if settings.profile not in ('APARTMENT','HOUSE','CUSTOM'):
+                layout.label(text='이 양식은 주거·상가 복합 용도만 지원합니다.',icon='ERROR')
         box=layout.box()
         row=box.row(align=True)
         row.prop(settings,'building_preset',text='')
@@ -92,7 +107,9 @@ class BC_PT_building(bpy.types.Panel):
         if locked:
             layout.label(text=(f'잠긴 단계 {locked}개 · 전문가 메뉴에서 확인' if ko else f'{locked} locked stages · see Expert tools'),icon='LOCKED')
         tab=settings.design_tab
-        if not settings.search and tab in ('ROOF','LANDSCAPE','OPENINGS','SURFACE'):
+        from building_creator.blender.architecture_ui import draw_kit
+        kit_handled=draw_kit(layout,settings,tab,ko) if not settings.search else False
+        if not settings.search and not kit_handled and tab in ('ROOF','LANDSCAPE','OPENINGS','SURFACE'):
             row=layout.row(align=True)
             choices=(('SURFACE_BRICK','벽돌','Brick'),('SURFACE_PLASTER','미장','Plaster'),
                      ('SURFACE_CONCRETE','콘크리트','Concrete'),('SURFACE_WOOD','목재','Wood')) if tab=='SURFACE' else (
@@ -101,7 +118,8 @@ class BC_PT_building(bpy.types.Panel):
                 ('ENTRANCE','유형별 상세 출입구','Detailed entrance'),)
             for preset,korean,english in choices:
                 row.operator('building_creator.design_preset',text=korean if ko else english).preset=preset
-        groups=(('Search results','검색 결과',tuple(search_fields(settings.search))),) if settings.search else GROUPS[tab]
+        groups=(('Search results','검색 결과',tuple(search_fields(settings.search))),) if settings.search else (
+            () if kit_handled else GROUPS[tab])
         for english,korean,fields in groups:
             if not settings.search and tab=='SURFACE':
                 if english=='Image channels' and (settings.surface_version<2 or settings.wall_texture not in ('IMAGE','TRIM')):

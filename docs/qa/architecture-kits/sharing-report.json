@@ -1,0 +1,37 @@
+{
+  "passed": true,
+  "measurements": [
+    {
+      "case": "detailed_generate",
+      "seconds": 7.040177499999118,
+      "objects": 188,
+      "mesh_datablocks": 50
+    },
+    {
+      "case": "material",
+      "prepare_s": 1.4588787000029697,
+      "transaction_s": 7.133649299998069,
+      "changed": 188,
+      "components": 188
+    },
+    {
+      "case": "window_module",
+      "prepare_s": 1.4891452000010759,
+      "transaction_s": 4.855985199996212,
+      "changed": 64,
+      "components": 188
+    },
+    {
+      "case": "floor_count",
+      "prepare_s": 2.358355299998948,
+      "transaction_s": 6.7071939000015846,
+      "changed": 91,
+      "components": 228
+    },
+    {
+      "case": "blockout_generate",
+      "seconds": 1.6756538000045111,
+      "components": 55
+    }
+  ]
+}
