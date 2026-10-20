@@ -23,22 +23,29 @@ def brush_material(material,colors,grass=False):
     links.new(uv.outputs['UV'],split.inputs[0])
     x,y=split.outputs['X'],split.outputs['Y']
     noise=node('ShaderNodeTexNoise','Dry brush edge breakup')
-    noise.inputs['Scale'].default_value=38
+    noise.inputs['Scale'].default_value=58
     noise.inputs['Detail'].default_value=2
     links.new(uv.outputs['UV'],noise.inputs['Vector'])
-    rough=math_node('MULTIPLY',noise.outputs['Fac'],.24)
+    rough=math_node('MULTIPLY',noise.outputs['Fac'],.055)
     masks=[]
-    stamps=([(.24,.32,.052,.35,-.2),(.42,.45,.06,.48,-.06),(.6,.43,.055,.44,.12),(.77,.3,.05,.32,.24)]
-            if grass else [(.32,.28,.14,.22,-.65),(.58,.22,.16,.21,.65),
-                           (.23,.53,.15,.22,-.75),(.53,.51,.16,.24,.6),
-                           (.77,.48,.12,.22,.65),(.4,.77,.14,.2,-.45),(.65,.75,.12,.2,.3)])
+    stamps=([(.2,.27,.032,.29,-.23),(.35,.39,.04,.41,-.14),
+             (.5,.5,.037,.49,.02),(.64,.35,.035,.37,.16),(.78,.24,.03,.26,.3)]
+            if grass else [(.29,.23,.083,.18,-.82),(.62,.23,.075,.19,.8),
+                           (.22,.46,.07,.18,-1.02),(.66,.48,.085,.19,.95),
+                           (.31,.7,.07,.18,-.66),(.6,.75,.065,.18,.48),
+                           (.46,.86,.06,.13,-.06)])
     for cx,cy,rx,ry,angle in stamps:
         dx,dy=math_node('SUBTRACT',x,cx),math_node('SUBTRACT',y,cy)
         xx=math_node('ADD',math_node('MULTIPLY',dx,math.cos(angle)),math_node('MULTIPLY',dy,math.sin(angle)))
         yy=math_node('SUBTRACT',math_node('MULTIPLY',dy,math.cos(angle)),math_node('MULTIPLY',dx,math.sin(angle)))
         xx,yy=math_node('DIVIDE',xx,rx),math_node('DIVIDE',yy,ry)
-        shape=math_node('ADD',math_node('MULTIPLY',xx,xx),math_node('MULTIPLY',yy,yy))
-        masks.append(math_node('LESS_THAN',math_node('ADD',shape,rough),1,label='Pointed brush leaf'))
+        # A tapered lance, not an ellipse: pointed tips, asymmetry and fine teeth.
+        bend=math_node('MULTIPLY',math_node('MULTIPLY',yy,yy),.13 if not grass else .2)
+        across=math_node('ABSOLUTE',math_node('ADD',xx,bend))
+        along=math_node('ABSOLUTE',yy)
+        shape=math_node('ADD',across,math_node('POWER',along,1.35 if not grass else 1.05))
+        teeth=math_node('MULTIPLY',math_node('SINE',math_node('MULTIPLY',yy,29)),.045 if not grass else .008)
+        masks.append(math_node('LESS_THAN',math_node('ADD',math_node('ADD',shape,rough),teeth),1,label='Tapered serrated leaf'))
     mask=masks[0]
     for stamp in masks[1:]:
         mask=math_node('MAXIMUM',mask,stamp)
@@ -69,4 +76,4 @@ def brush_material(material,colors,grass=False):
         if 'DITHERED' in choices:
             material.surface_render_method='DITHERED'
     material.use_backface_culling=False
-    material['bc_brush_card_version']=1
+    material['bc_brush_card_version']=2

@@ -121,9 +121,16 @@ class UrbanDesignIntegrationTests(unittest.TestCase):
             self.scene.bc_settings.language=language
             for tab,groups in GROUPS.items():
                 self.scene.bc_settings.design_tab=tab
+                if tab=='SURFACE':
+                    ordinary=Layout()
+                    BC_PT_building.draw(SimpleNamespace(layout=ordinary),bpy.context)
+                    self.assertNotIn('texture_color_image',ordinary.fields)
+                    self.scene.bc_settings.wall_texture='TRIM'
+                    self.scene.bc_settings.material_style='NPR'
                 layout=Layout()
                 BC_PT_building.draw(SimpleNamespace(layout=layout),bpy.context)
                 self.assertTrue({field for _,_,fields in groups for field in fields}<=set(layout.fields))
+                synchronize(self.scene.bc_settings,self.bp)
         self.assertEqual(before,load_blueprint(self.bp.building_id).hash)
 
     def test_leaf_shading_edit_is_detected_and_explicit_accept_preserves_it(self):

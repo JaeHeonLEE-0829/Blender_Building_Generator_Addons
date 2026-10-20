@@ -3,6 +3,14 @@ import bpy
 from bpy.props import EnumProperty
 
 PRESETS={
+    'SURFACE_BRICK':{'surface_version':2,'wall_texture':'BRICK','texture_width':.6,'texture_height':.24,
+                     'texture_grout':.012,'texture_contrast':.75,'texture_relief':.008,'texture_variation':.28},
+    'SURFACE_PLASTER':{'surface_version':2,'wall_texture':'PLASTER','texture_width':1.,'texture_height':1.,
+                       'texture_contrast':.55,'texture_relief':.003,'texture_variation':.25},
+    'SURFACE_CONCRETE':{'surface_version':2,'wall_texture':'CONCRETE','texture_width':1.5,'texture_height':1.5,
+                        'texture_contrast':.7,'texture_relief':.004,'texture_variation':.32},
+    'SURFACE_WOOD':{'surface_version':2,'wall_texture':'WOOD','texture_width':.35,'texture_height':2.,
+                    'texture_contrast':.8,'texture_relief':.006,'texture_variation':.3},
     'ENTRANCE':{'door_design':'PROFILE','entrance_canopy':True},
     'PAINTERLY':{'vegetation_style':'PAINTERLY','vegetation_layout':'STREET','vegetation':8,
                  'vegetation_scale':1.,'vegetation_variation':.24,'vegetation_palette':'CITY','vegetation_planters':True,
@@ -58,4 +66,35 @@ class BC_OT_design_load(bpy.types.Operator):
         return {'FINISHED'}
 
 
-CLASSES=(BC_OT_design_preset,BC_OT_design_load)
+class BC_OT_refresh_surface_images(bpy.types.Operator):
+    bl_idname='building_creator.refresh_surface_images'
+    bl_label='Read changed texture files / 변경된 이미지 파일 읽기'
+    bl_description='Stage a new image revision, then Apply / 새 이미지 버전을 준비합니다. 변경 적용을 눌러 반영하세요'
+
+    def execute(self,context):
+        import hashlib
+        from pathlib import Path
+        from building_creator.operators.jobs import generation_running
+        from building_creator.operators.building import authoring_scene,selected_id
+        if generation_running():
+            return {'CANCELLED'}
+        settings=authoring_scene(context,selected_id(context)).bc_settings
+        digest=hashlib.sha256()
+        try:
+            for channel in ('color','roughness','normal','height'):
+                path=getattr(settings,'texture_'+channel+'_image')
+                if not path:
+                    continue
+                source=Path(bpy.path.abspath(path))
+                digest.update(str(source).encode('utf-8'))
+                with source.open('rb') as stream:
+                    for chunk in iter(lambda:stream.read(1024*1024),b''):
+                        digest.update(chunk)
+        except OSError as exc:
+            self.report({'ERROR'},str(exc))
+            return {'CANCELLED'}
+        settings.texture_revision=digest.hexdigest()
+        return {'FINISHED'}
+
+
+CLASSES=(BC_OT_design_preset,BC_OT_design_load,BC_OT_refresh_surface_images)

@@ -19,3 +19,7 @@ For actual GUI timing, cancellation and preview measurements, see
 For entrances, painterly planting, whole presets and profile switching, see
 [design transitions](design-transitions.md). The dedicated GUI harness checks
 the save/cancel dialog with Blender's real event loop.
+
+For the versioned surface system, image channels, trim sharing and revised foliage,
+see [surfaces](surfaces.md), `test_surfaces.py` in both test suites, and the isolated
+`tests/integration/surface_gallery.py` rendering harness.

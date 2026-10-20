@@ -454,6 +454,11 @@ class BuildingGenerator:
                 geometry['appearance']['aging.strength']=0
             if component.get('extensions',{}).get('org.buildingcreator.simulation',{}).get('hidden'):
                 geometry['visible']=False
+            from building_creator.generators.surfaces import validate_surface,trim_rows
+            validate_surface(geometry['appearance'])
+            rows=trim_rows(geometry,geometry['appearance'])
+            if rows is not None:
+                geometry['surface_trim_rows']=rows
             planned.append(PlannedComponent.create(component,geometry))
             if component['component_type'] in ('MASSING','FACADE','OPENING','EXTERIOR_STRUCTURE','RAILING','ROOF','FIXTURE'):
                 collision_regions.extend(mesh_collision_regions(component,geometry))

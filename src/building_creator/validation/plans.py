@@ -23,6 +23,10 @@ def validate_plan(blueprint,plan):
             if 'smooth_faces' in g and (len(g['smooth_faces'])!=len(faces) or
                                        any(type(v) is not bool for v in g['smooth_faces'])):
                 raise ValueError('Invalid face shading data')
+            if 'surface_trim_rows' in g and (len(g['surface_trim_rows'])!=len(faces) or
+                    any(type(v) is not int or v<0 or v>=g.get('appearance',{}).get('material.trim_rows',6)
+                        for v in g['surface_trim_rows'])):
+                raise ValueError('Invalid trim strip assignments')
             for key,size in (('corner_uvs',2),('corner_normals',3)):
                 if key in g:
                     values=g[key]

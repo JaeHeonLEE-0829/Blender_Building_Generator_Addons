@@ -144,10 +144,32 @@ class BCSettings(bpy.types.PropertyGroup):
     roof_color: FloatVectorProperty(size=4,subtype='COLOR',default=(.25,.2,.18,1),min=0,max=1)
     wall_roughness: FloatProperty(default=.65,min=0,max=1)
     glass_roughness: FloatProperty(default=.15,min=0,max=1)
+    surface_version: IntProperty(name='재질 시스템 / Surface system',default=2,min=1,max=2)
     wall_texture: EnumProperty(items=[('SMOOTH','기본 도장 / Smooth',''),('PLASTER','미장 / Plaster',''),
-                                     ('BRICK','벽돌 / Brick','')],default='SMOOTH')
+        ('BRICK','벽돌 / Brick',''),('CONCRETE','콘크리트 / Concrete',''),('STONE','석재 / Stone',''),
+        ('WOOD','목재 / Wood',''),('TILE','타일 / Tile',''),('IMAGE','이미지 / Image textures',''),
+        ('TRIM','공유 트림시트 / Shared trim sheet','')],default='SMOOTH')
     texture_scale: FloatProperty(default=6,min=.1,max=100)
     texture_strength: FloatProperty(default=.25,min=0,max=1)
+    texture_width: FloatProperty(default=.6,min=.03,max=20,subtype='DISTANCE')
+    texture_height: FloatProperty(default=.24,min=.03,max=20,subtype='DISTANCE')
+    texture_grout: FloatProperty(default=.012,min=0,max=.2,subtype='DISTANCE')
+    texture_contrast: FloatProperty(default=.65,min=0,max=1)
+    texture_relief: FloatProperty(default=.008,min=0,max=.1,subtype='DISTANCE')
+    texture_variation: FloatProperty(default=.22,min=0,max=1)
+    texture_rotation: FloatProperty(default=0,min=-180,max=180)
+    texture_normal_strength: FloatProperty(default=1,min=0,max=2)
+    texture_color_image: StringProperty(subtype='FILE_PATH')
+    texture_roughness_image: StringProperty(subtype='FILE_PATH')
+    texture_normal_image: StringProperty(subtype='FILE_PATH')
+    texture_height_image: StringProperty(subtype='FILE_PATH')
+    texture_revision: StringProperty()
+    trim_rows: IntProperty(default=6,min=1,max=16)
+    trim_padding: FloatProperty(default=.004,min=0,max=.1)
+    toon_steps: IntProperty(default=3,min=2,max=8)
+    toon_shadow: FloatProperty(default=.48,min=.05,max=1)
+    toon_lighting: EnumProperty(items=[('ART','고정 아트 조명 / Art lighting','Eevee + Cycles'),
+                                      ('SCENE','장면 조명 / Scene lighting','Eevee only')],default='ART')
     help_detail: EnumProperty(items=[('BRIEF','Brief / 간략',''),('DETAILED','Detailed / 자세히','')])
     search: StringProperty()
     bookmarks: StringProperty(default='[]')
@@ -182,6 +204,11 @@ PARAMETERS.update({'roof_design':'roof.design','roof_access':'roof.access','roof
     'glass_color':'material.glass_color','frame_color':'material.frame_color','roof_color':'material.roof_color',
     'wall_roughness':'material.wall_roughness','glass_roughness':'material.glass_roughness',
     'wall_texture':'material.wall_texture','texture_scale':'material.texture_scale','texture_strength':'material.texture_strength'})
+PARAMETERS.update({field:'material.'+field for field in (
+    'surface_version','texture_width','texture_height','texture_grout','texture_contrast',
+    'texture_relief','texture_variation','texture_rotation','texture_normal_strength',
+    'texture_color_image','texture_roughness_image','texture_normal_image','texture_height_image','texture_revision',
+    'trim_rows','trim_padding','toon_steps','toon_shadow','toon_lighting')})
 
 from building_creator.ui.controls import CONTROLS
 for _field,_words in CONTROLS.items():
@@ -190,6 +217,8 @@ for _field,_words in CONTROLS.items():
 
 
 def _fallback(settings,prop,parameters):
+    if prop=='surface_version':
+        return 1
     if prop in ('wall_roughness','glass_roughness') and 'material.roughness' in parameters:
         return parameters['material.roughness']
     if prop=='roof_screens':

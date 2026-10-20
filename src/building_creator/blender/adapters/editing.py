@@ -40,6 +40,11 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
                     geometry.pop('corner_normals',None)
                 if obj.data.get('bc_smoothing_contract')==1:
                     geometry['smooth_faces']=[p.use_smooth for p in obj.data.polygons]
+                if obj.data.get('bc_surface_contract')==2 and obj.data.attributes.get('bc_trim_row'):
+                    values=[item.value for item in obj.data.attributes['bc_trim_row'].data]
+                    if any(value!=int(value) for value in values):
+                        raise ValueError('Trim strip indices must be whole numbers')
+                    geometry['surface_trim_rows']=[int(value) for value in values]
             elif obj.type=='LIGHT':
                 geometry.update(energy=obj.data.energy,color=list(obj.data.color))
             c.setdefault('extensions',{})['org.buildingcreator.override']={'geometry':geometry}

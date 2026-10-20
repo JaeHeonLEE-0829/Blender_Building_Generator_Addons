@@ -62,7 +62,7 @@ def geometry(kind='TREE',variant=0,quality='STANDARD',density=1.,wind=0.,planter
         mesh['corner_uvs'].append([[0,0],[1,0],[1,1],[0,1]])
         mesh['corner_normals'].append([normal]*4)
         mesh['smooth_faces'].append(True)
-    count=max(12,int((30 if quality=='LOW' else 62)*density))
+    count=max(12,int((38 if quality=='LOW' else 86)*density))
     for x,y,z,rx,ry,rz in clusters:
         for j in range(count):
             # Low discrepancy sphere distribution, then small deterministic breakup.
@@ -70,15 +70,21 @@ def geometry(kind='TREE',variant=0,quality='STANDARD',density=1.,wind=0.,planter
             phi=j*2.3999632297+rng.uniform(-.18,.18)
             radial=math.sqrt(1-nz*nz)
             n=[radial*math.cos(phi),radial*math.sin(phi),nz]
-            r=.45 if j%7==0 else .86
+            # Uneven lobes and sparse tips interrupt the old smooth ellipsoid edge.
+            r=rng.uniform(.48,.75) if j%6==0 else rng.uniform(.76,1.02)
+            r*=.91+.09*math.sin(phi*3.0+z)
             center=[x+n[0]*rx*r,y+n[1]*ry*r,z+n[2]*rz*r]
             # Mix outward-facing and upright cards to avoid a flattened billboard.
             normal=unit([n[0],n[1],n[2]*.55+.35])
             facing=unit([n[0],n[1],n[2]*.6+.08])
             u=unit(cross((0,0,1) if abs(facing[2])<.95 else (0,1,0),facing))
             v=cross(facing,u)
-            size=rng.uniform(.38,.58)
-            card(center,u,v,normal,(size*1.12,size),'leaf_card')
+            size=rng.uniform(.29,.47)
+            # Rotate leaf sprigs within each card to avoid aligned brush stamps.
+            spin=rng.uniform(-.8,.8)
+            a=[u[k]*math.cos(spin)+v[k]*math.sin(spin) for k in range(3)]
+            b=[v[k]*math.cos(spin)-u[k]*math.sin(spin) for k in range(3)]
+            card(center,a,b,normal,(size*rng.uniform(.8,1.15),size),'leaf_card')
     tufts=(max(4,int((10 if quality=='LOW' else 24)*density)) if kind=='GRASS' else 5)
     for i in range(tufts):
         x,y=rng.uniform(-.52,.52),rng.uniform(-.52,.52)
@@ -87,8 +93,9 @@ def geometry(kind='TREE',variant=0,quality='STANDARD',density=1.,wind=0.,planter
             angle=j*math.pi/3+rng.random()*.3
             card([x,y,base+height/2],[math.cos(angle),math.sin(angle),0],[0,0,1],
                  unit([math.cos(angle)*.2,math.sin(angle)*.2,1]),(.3,height),'grass_card')
-    mesh['evidence']={'painterly_foliage_version':1,'plant_kind':kind,'variant':variant,
+    mesh['evidence']={'painterly_foliage_version':2,'plant_kind':kind,'variant':variant,
                       'quality':quality,'leaf_cards':len(clusters)*count,'normal_source':'ELLIPSOID',
-                      'camera_facing':False,'source_mesh_family':f'painterly.{kind}.{variant}.{quality}'}
+                      'silhouette':'SERRATED_LANCE_SPRIGS',
+                      'camera_facing':False,'source_mesh_family':f'painterly.v2.{kind}.{variant}.{quality}'}
     mesh['foliage_wind']=wind
     return mesh

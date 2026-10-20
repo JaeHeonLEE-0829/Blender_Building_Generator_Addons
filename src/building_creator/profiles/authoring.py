@@ -65,6 +65,10 @@ def default_parameters(profile='APARTMENT', *, seed=1):
               'vegetation.quality':'STANDARD'})
     if profile=='APARTMENT':
         p['material.roof_color']=[.23,.29,.31,1]
+    p.update({'material.surface_version':2,'material.wall_texture':'PLASTER',
+              'material.texture_width':.6,'material.texture_height':.24,
+              'material.texture_grout':.012,'material.texture_contrast':.65,
+              'material.texture_relief':.008,'material.texture_variation':.22})
     return p
 
 
@@ -77,7 +81,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     """
     p=default_parameters(profile,seed=seed)
     defaults=PROFILES[profile]
-    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.2.0','kind':'BUILDING_TYPE',
+    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.3.0','kind':'BUILDING_TYPE',
                   'priority':100,'enabled':True,'display_name':profile,'capabilities':defaults['capabilities'],
                   'parameters':p}
     layers=[base_profile,*profile_layers]

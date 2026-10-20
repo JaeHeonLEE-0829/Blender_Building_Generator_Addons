@@ -79,15 +79,24 @@ class BC_PT_building(bpy.types.Panel):
         if locked:
             layout.label(text=(f'잠긴 단계 {locked}개 · 전문가 메뉴에서 확인' if ko else f'{locked} locked stages · see Expert tools'),icon='LOCKED')
         tab=settings.design_tab
-        if not settings.search and tab in ('ROOF','LANDSCAPE','OPENINGS'):
+        if not settings.search and tab in ('ROOF','LANDSCAPE','OPENINGS','SURFACE'):
             row=layout.row(align=True)
-            choices=(('ROOF_RESIDENTIAL','주거형 평옥상','Residential'),('ROOF_SERVICE','설비형 평옥상','Service')) if tab=='ROOF' else (
+            choices=(('SURFACE_BRICK','벽돌','Brick'),('SURFACE_PLASTER','미장','Plaster'),
+                     ('SURFACE_CONCRETE','콘크리트','Concrete'),('SURFACE_WOOD','목재','Wood')) if tab=='SURFACE' else (
+                ('ROOF_RESIDENTIAL','주거형 평옥상','Residential'),('ROOF_SERVICE','설비형 평옥상','Service')) if tab=='ROOF' else (
                 ('PAINTERLY','회화형 조경','Painterly'),('STREET','도시 가로변','Urban street')) if tab=='LANDSCAPE' else (
                 ('ENTRANCE','유형별 상세 출입구','Detailed entrance'),)
             for preset,korean,english in choices:
                 row.operator('building_creator.design_preset',text=korean if ko else english).preset=preset
         groups=(('Search results','검색 결과',tuple(search_fields(settings.search))),) if settings.search else GROUPS[tab]
         for english,korean,fields in groups:
+            if not settings.search and tab=='SURFACE':
+                if english=='Image channels' and (settings.surface_version<2 or settings.wall_texture not in ('IMAGE','TRIM')):
+                    continue
+                if english=='Toon shading' and (settings.surface_version<2 or settings.material_style!='NPR'):
+                    continue
+                if english=='Wall finish' and settings.surface_version==1:
+                    fields=('surface_version','wall_texture','texture_scale','texture_strength')
             box=layout.box()
             box.label(text=korean if ko else english)
             grid=box.column(align=True); grid.use_property_split=True; grid.use_property_decorate=False
@@ -97,6 +106,26 @@ class BC_PT_building(bpy.types.Panel):
                     row.enabled=settings.slope==0 and settings.roof_design!='MINIMAL'
                 if field in ('texture_scale','texture_strength'):
                     row.enabled=settings.wall_texture!='SMOOTH'
+                if field in ('texture_width','texture_height','texture_relief','texture_rotation'):
+                    row.enabled=settings.wall_texture!='SMOOTH'
+                if field=='texture_grout':
+                    row.enabled=settings.wall_texture in ('BRICK','STONE','TILE')
+                if field in ('texture_contrast','texture_variation','color'):
+                    row.enabled=settings.wall_texture not in ('IMAGE','TRIM')
+                if field=='texture_contrast' and settings.wall_texture=='SMOOTH':
+                    row.enabled=False
+                if field=='texture_relief' and settings.wall_texture in ('IMAGE','TRIM'):
+                    row.enabled=bool(settings.texture_height_image)
+                if field=='texture_normal_strength':
+                    row.enabled=bool(settings.texture_normal_image)
+                if field=='wall_roughness' and settings.wall_texture in ('IMAGE','TRIM'):
+                    row.enabled=not bool(settings.texture_roughness_image)
+                if field=='roof_color':
+                    row.enabled=settings.wall_texture!='TRIM'
+                if field=='material_mapping':
+                    row.enabled=settings.wall_texture not in ('IMAGE','TRIM')
+                if field in ('trim_rows','trim_padding'):
+                    row.enabled=settings.wall_texture=='TRIM'
                 if field in ('vegetation_scale','vegetation_variation','vegetation_palette','vegetation_quality'):
                     row.enabled=settings.vegetation_style in ('URBAN','PAINTERLY')
                 if field in ('vegetation_density','vegetation_wind','vegetation_planters'):
@@ -125,6 +154,19 @@ class BC_PT_building(bpy.types.Panel):
                 for line in textwrap.wrap('절차 무늬는 Blender용입니다. 엔진용 텍스처는 별도 베이크가 필요합니다.' if ko else
                                           'Procedural finishes render in Blender. Bake textures for engine export.',32 if ko else 46):
                     layout.label(text=line)
+            if tab=='SURFACE':
+                if settings.surface_version==1:
+                    layout.label(text='기존 재질 · 위 프리셋으로 새 시스템을 적용하세요.' if ko else
+                                 'Legacy material · choose a preset to upgrade.',icon='INFO')
+                if settings.wall_texture in ('IMAGE','TRIM'):
+                    layout.operator('building_creator.refresh_surface_images',icon='FILE_REFRESH')
+                    layout.label(text='이미지 원래 색상 · BC Surface UV 사용' if ko else 'Original image colors · BC Surface UV')
+                if settings.wall_texture=='TRIM':
+                    layout.label(text='아래부터: 벽 / 프레임 / 지붕 / 문 / 금속 / 포장' if ko else
+                                 'Bottom up: wall / frame / roof / door / metal / paving')
+                if settings.material_style=='NPR' and settings.toon_lighting=='SCENE':
+                    layout.label(text='장면 조명 툰 셰이딩은 Eevee 전용입니다.' if ko else
+                                 'Scene-light toon shading requires Eevee.',icon='INFO')
             if tab=='FINISH':
                 layout.operator('building_creator.inspect',text='메시·성능 확인' if ko else 'Review mesh budgets').kind='PERFORMANCE'
                 layout.operator('building_creator.action',text='편집 상태 저장' if ko else 'Save editable snapshot').action='SNAPSHOT'

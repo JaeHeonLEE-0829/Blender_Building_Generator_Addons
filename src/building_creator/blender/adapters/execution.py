@@ -32,7 +32,7 @@ def material_facts(material):
     if material is None:
         return None
     result={'color':list(material.diffuse_color),'nodes':[],'links':[]}
-    if material.get('bc_brush_card_version')==1:
+    if material.get('bc_brush_card_version') in (1,2):
         result['card_settings']={key:getattr(material,key) for key in
             ('surface_render_method','use_backface_culling') if hasattr(material,key)}
     if material.use_nodes and material.node_tree:
@@ -50,6 +50,15 @@ def material_facts(material):
             if hasattr(node,'color_ramp'):
                 extra['ramp']={'interpolation':node.color_ramp.interpolation,
                     'elements':[[e.position,list(e.color)] for e in node.color_ramp.elements]}
+            if material.get('bc_surface_version')==2 and node.type=='TEX_IMAGE' and node.image:
+                from array import array
+                import hashlib
+                im=node.image
+                pixels=array('f',[0.])*len(im.pixels)
+                im.pixels.foreach_get(pixels)
+                extra['image']={'path':im.filepath,'size':list(im.size),'source':im.source,
+                    'colorspace':im.colorspace_settings.name,
+                    'pixels':hashlib.sha256(pixels.tobytes()).hexdigest()}
             result['nodes'].append([node.bl_idname,rna_values(node),inputs,extra])
         result['links']=[[nodes.index(l.from_node),l.from_socket.identifier,nodes.index(l.to_node),l.to_socket.identifier]
                          for l in material.node_tree.links]
@@ -96,6 +105,10 @@ def object_facts(obj):
                     material_indices=[p.material_index for p in obj.data.polygons],
                     materials=[material_facts(m) for m in obj.data.materials])
         data['uv_layers']=[[list(item.uv) for item in layer.data] for layer in obj.data.uv_layers]
+        if obj.data.get('bc_surface_contract')==2:
+            attribute=obj.data.attributes.get('bc_trim_row')
+            data['surface_attributes']={'trim_rows':[v.value for v in attribute.data] if attribute else [],
+                                        'uv_names':[layer.name for layer in obj.data.uv_layers]}
         data['vertex_weights']=[[(g.group,g.weight) for g in v.groups] for v in obj.data.vertices]
         if obj.data.get('bc_smoothing_contract')==1:
             data['smooth_faces']=[p.use_smooth for p in obj.data.polygons]
@@ -314,6 +327,14 @@ class BlenderExecutionAdapter:
             for item in attribute.data:
                 item.value=index
             data['bc_component_id_map']=canonical_json({str(index):c['component_id']})
+        if geometry['kind']=='MESH' and geometry.get('appearance',{}).get('material.surface_version')==2:
+            data['bc_surface_contract']=2
+        if geometry['kind']=='MESH' and 'surface_trim_rows' in geometry:
+            attribute=data.attributes.get('bc_trim_row')
+            if attribute is None:
+                attribute=data.attributes.new('bc_trim_row','FLOAT','FACE')
+            attribute.data.foreach_set('value',geometry['surface_trim_rows'])
+            data['bc_surface_contract']=2
         if geometry['kind']=='MESH' and c['component_type']=='VEGETATION':
             # Object-scoped ID maps keep shared source geometry identity-free.
             if 'bc_component_id_map' in data:
@@ -372,11 +393,20 @@ class BlenderExecutionAdapter:
             [list(obj.location),list(obj.rotation_quaternion),list(obj.scale)])
 
     def material(self,role,appearance):
+        from building_creator.generators.surfaces import validate_surface,TRIM_ROLES
+        validate_surface(appearance)
+        surface_v2=appearance.get('material.surface_version',1)==2
+        if (surface_v2 and appearance.get('material.wall_texture')=='TRIM' and
+                role in TRIM_ROLES and not appearance.get('material.override_all')):
+            role='trim'
         mode=appearance.get('material.mode',appearance.get('material.style','HYBRID'))
         mapping=appearance.get('material.mapping','OBJECT')
         if mode not in ('NPR','HYBRID','PBR') or mapping not in ('UV','OBJECT','GENERATED','TRIPLANAR'):
             raise ValueError('Unsupported material mode or mapping')
-        key=digest([role,appearance])
+        if (surface_v2 and mode=='NPR' and appearance.get('material.toon_lighting')=='SCENE'
+                and 'EEVEE' not in self.scene.render.engine):
+            raise ValueError('Scene toon lighting requires Eevee; select Art lighting for Cycles / 장면 툰 조명은 Eevee 전용입니다')
+        key=digest([role,appearance,2]) if surface_v2 or role in ('leaf_card','grass_card') else digest([role,appearance])
         found=next((m for m in bpy.data.materials if m.get('bc_material_key')==key),None)
         if found and found.get('bc_material_fingerprint')==digest(material_facts(found)):
             return found
@@ -428,7 +458,7 @@ class BlenderExecutionAdapter:
         aging_kind=appearance.get('aging.kind','DIRT').upper()
         if aging_kind not in ('DIRT','RUST','LEAK','STAIN','PAINT_WEAR','CRACK'):
             raise ValueError('Unsupported surface aging mask')
-        if (strength or mode=='NPR') and role in ('wall','metal','roof','slab'):
+        if (strength or (mode=='NPR' and not surface_v2)) and role in ('wall','metal','roof','slab'):
             noise=tree.nodes.new('ShaderNodeTexNoise'); noise.inputs['Scale'].default_value=8
             coordinates=tree.nodes.new('ShaderNodeTexCoord')
             # Volumetric object coordinates avoid projection seams on procedural surfaces.
@@ -455,7 +485,7 @@ class BlenderExecutionAdapter:
             ramp.color_ramp.elements[1].color=color
             if aging_kind=='CRACK':
                 ramp.color_ramp.elements[1].position=.015+.035*strength
-            if mode=='NPR':
+            if mode=='NPR' and not surface_v2:
                 ramp.color_ramp.interpolation='CONSTANT'
                 ramp.color_ramp.elements[1].position=.55
             tree.links.new(mask,ramp.inputs[0]); tree.links.new(ramp.outputs[0],shader.inputs['Base Color'])
@@ -464,9 +494,15 @@ class BlenderExecutionAdapter:
                 bump.inputs['Distance'].default_value=.025
                 tree.links.new(mask,bump.inputs['Height'])
                 tree.links.new(bump.outputs['Normal'],shader.inputs['Normal'])
-        if role=='wall' and appearance.get('material.wall_texture','SMOOTH')!='SMOOTH':
+        if surface_v2 and role in ('wall','trim') and not appearance.get('material.override_all'):
+            from building_creator.blender.adapters.surface import layered_surface
+            layered_surface(material,shader,appearance,color)
+        elif not surface_v2 and role=='wall' and appearance.get('material.wall_texture','SMOOTH')!='SMOOTH':
             from building_creator.blender.adapters.surface import wall_texture
             wall_texture(tree,shader,appearance,color)
+        if surface_v2 and role not in ('glass','interior','paper','frosted'):
+            from building_creator.blender.adapters.surface import stylized_output
+            stylized_output(material,shader,appearance)
         material['bc_material_fingerprint']=digest(material_facts(material))
         return material
 
