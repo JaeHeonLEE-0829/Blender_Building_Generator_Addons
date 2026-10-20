@@ -32,6 +32,9 @@ def material_facts(material):
     if material is None:
         return None
     result={'color':list(material.diffuse_color),'nodes':[],'links':[]}
+    if material.get('bc_brush_card_version')==1:
+        result['card_settings']={key:getattr(material,key) for key in
+            ('surface_render_method','use_backface_culling') if hasattr(material,key)}
     if material.use_nodes and material.node_tree:
         nodes=list(material.node_tree.nodes)
         for node in nodes:
@@ -74,6 +77,19 @@ def object_facts(obj):
                 'nodes':[(n.bl_idname,rna_values(n)) for n in group.nodes],
                 'links':[(list(group.nodes).index(l.from_node),l.from_socket.identifier,list(group.nodes).index(l.to_node),l.to_socket.identifier)
                          for l in group.links]})
+            if group.get('bc_node_inputs_contract')==1:
+                defaults=[]
+                for node in group.nodes:
+                    values=[]
+                    for socket in node.inputs:
+                        if hasattr(socket,'default_value'):
+                            value=socket.default_value
+                            if value is None or isinstance(value,(str,int,float,bool)):
+                                values.append(value)
+                            elif not isinstance(value,bpy.types.ID):
+                                values.append(list(value))
+                    defaults.append(values)
+                data['gn'][-1]['node_defaults']=defaults
     if obj.type=='MESH':
         data.update(vertices=[list(v.co) for v in obj.data.vertices],
                     faces=[list(p.vertices) for p in obj.data.polygons],
@@ -83,6 +99,8 @@ def object_facts(obj):
         data['vertex_weights']=[[(g.group,g.weight) for g in v.groups] for v in obj.data.vertices]
         if obj.data.get('bc_smoothing_contract')==1:
             data['smooth_faces']=[p.use_smooth for p in obj.data.polygons]
+        if obj.data.get('bc_corner_normals_contract')==1:
+            data['corner_normals']=[list(n.vector) for n in obj.data.corner_normals]
         if obj.data.shape_keys:
             data['shape_keys']=[{'value':key.value,'coordinates':[list(p.co) for p in key.data]}
                                 for key in obj.data.shape_keys.key_blocks]
@@ -147,24 +165,59 @@ class BlenderExecutionAdapter:
         return result
 
     def snapshot(self,bid):
+        return self._drain(self.snapshot_steps(bid))
+
+    @staticmethod
+    def _drain(steps):
+        while True:
+            try:
+                next(steps)
+            except StopIteration as done:
+                return done.value
+
+    @staticmethod
+    def _signature_item(obj):
+        # Transaction-local fingerprints, never persistent plan/Blueprint hashes.
+        # Hash one object's facts at a time instead of normalizing the whole scene twice.
+        return (obj.get('bc_component_id'),digest(object_facts(obj)),obj.get('bc_plan_hash'),
+                bool(obj.get('bc_detached')))
+
+    def snapshot_steps(self,bid,time_budget=.012):
         main_thread()
         snapshot={'building_id':bid,'objects':[], 'texts':{},'rigid_world':self.scene.rigidbody_world is not None,
                   'collections':set(c.name for c in bpy.data.collections)}
-        for obj in self.objects(bid):
-            if obj.library or (obj.data and obj.data.library):
-                raise ValueError('Linked data is read-only; create a local derivative explicitly')
-            backup=obj.copy()
-            snapshot['objects'].append((obj.name,backup,[c.name for c in obj.users_collection]))
-        for text in bpy.data.texts:
-            if text.get('bc_building_id')==bid:
-                snapshot['texts'][text['bc_role']]=text.as_string()
-        snapshot['signature']=self.snapshot_signature(bid)
         self._snapshot=snapshot
-        return snapshot
+        items=[]; objects=self.objects(bid); clock=time.monotonic()
+        try:
+            for index,obj in enumerate(objects):
+                if obj.library or (obj.data and obj.data.library):
+                    raise ValueError('Linked data is read-only; create a local derivative explicitly')
+                backup=obj.copy()
+                snapshot['objects'].append((obj.name,backup,[c.name for c in obj.users_collection]))
+                items.append(self._signature_item(obj))
+                if time.monotonic()-clock>=time_budget:
+                    yield index+1,len(objects)
+                    clock=time.monotonic()
+            for text in bpy.data.texts:
+                if text.get('bc_building_id')==bid:
+                    snapshot['texts'][text['bc_role']]=text.as_string()
+            snapshot['signature']=digest({'objects':sorted(items),'texts':snapshot['texts']})
+            return snapshot
+        except BaseException:
+            self._release_snapshot()
+            raise
 
     def snapshot_signature(self,bid):
-        return digest({'objects':sorted([(o.get('bc_component_id'),object_facts(o),o.get('bc_plan_hash'),
-                                        bool(o.get('bc_detached'))) for o in self.objects(bid)],key=lambda v:(v[0],digest(v))),
+        return self._drain(self.snapshot_signature_steps(bid))
+
+    def snapshot_signature_steps(self,bid,time_budget=.012):
+        main_thread(); items=[]; objects=self.objects(bid); clock=time.monotonic()
+        for index,obj in enumerate(objects):
+            items.append(self._signature_item(obj))
+            if time.monotonic()-clock>=time_budget:
+                yield index+1,len(objects)
+                clock=time.monotonic()
+        return digest({'objects':sorted(items),
                        'texts':{t['bc_role']:t.as_string() for t in bpy.data.texts if t.get('bc_building_id')==bid}})
 
     def signature(self,snapshot):
@@ -219,6 +272,17 @@ class BlenderExecutionAdapter:
         if geometry['kind']=='LIGHT':
             data=bpy.data.lights.new(c['semantic'],'POINT')
             data.energy=geometry['energy']; data.color=geometry['color']; data.shadow_soft_size=geometry['radius']
+        elif (obj and obj.type=='MESH' and change.before and
+              {k:v for k,v in change.before.payload['geometry'].items() if k!='appearance'}==
+              {k:v for k,v in geometry.items() if k!='appearance'}):
+            # Material-only edits retain topology, UVs and mesh attributes. Copy
+            # before changing slots: the rollback snapshot may share the old mesh.
+            data=obj.data.copy()
+            data.materials.clear()
+            for name in geometry['materials']:
+                data.materials.append(self.material(name,geometry.get('appearance',{})))
+            for face,material in zip(data.polygons,geometry['face_materials']):
+                face.material_index=material
         else:
             data=bpy.data.meshes.new(c['semantic'])
             data.from_pydata(geometry['vertices'],[],geometry['faces']); data.update()
@@ -237,22 +301,30 @@ class BlenderExecutionAdapter:
                 for loop_index in face.loop_indices:
                     point=data.vertices[data.loops[loop_index].vertex_index].co
                     uv.data[loop_index].uv=(point[u],point[v])
+            if 'corner_uvs' in geometry:
+                for face,values in zip(data.polygons,geometry['corner_uvs']):
+                    for loop_index,value in zip(face.loop_indices,values):
+                        uv.data[loop_index].uv=value
+            if 'corner_normals' in geometry:
+                data.normals_split_custom_set([v for face in geometry['corner_normals'] for v in face])
+                data['bc_corner_normals_contract']=1
             attribute=data.attributes.new('bc_component_index','INT','FACE')
             # Each mesh owns its collision-free lookup table; zero denotes its component.
             index=0
             for item in attribute.data:
                 item.value=index
             data['bc_component_id_map']=canonical_json({str(index):c['component_id']})
-            if c['component_type']=='VEGETATION':
-                # Object-scoped ID maps keep shared source geometry identity-free.
+        if geometry['kind']=='MESH' and c['component_type']=='VEGETATION':
+            # Object-scoped ID maps keep shared source geometry identity-free.
+            if 'bc_component_id_map' in data:
                 del data['bc_component_id_map']
-                data['bc_identity_scope']='OBJECT'
-                key=digest(geometry)
-                shared=self._instance_meshes.get(key)
-                if shared is not None:
-                    bpy.data.meshes.remove(data); data=shared
-                else:
-                    self._instance_meshes[key]=data
+            data['bc_identity_scope']='OBJECT'
+            key=digest(geometry)
+            shared=self._instance_meshes.get(key)
+            if shared is not None:
+                bpy.data.meshes.remove(data); data=shared
+            else:
+                self._instance_meshes[key]=data
         data['bc_owned']=True
         if obj is None:
             obj=bpy.data.objects.new(c['semantic'],data)
@@ -280,6 +352,20 @@ class BlenderExecutionAdapter:
         if geometry['kind']=='MESH' and not obj['bc_detached']:
             from building_creator.blender.geometry_nodes.contracts import ensure_modifier
             ensure_modifier(obj,c['component_id'],values={'component_index':0,'semantic_index':0})
+            # Owned modifiers stay live. Switching designs disables their effect
+            # instead of removing them, so rollback can restore their exact state.
+            bevel=next((m for m in obj.modifiers if m.persistent_uid==obj.get('bc_edge_bevel_uid')),None)
+            width=geometry.get('edge_bevel_m',0.)
+            if width and bevel is None:
+                bevel=obj.modifiers.new('BC Entrance edges / 출입문 모서리','BEVEL')
+                obj['bc_edge_bevel_uid']=bevel.persistent_uid
+            if bevel is not None:
+                bevel.width=width
+                bevel.segments=2
+            owners=json.loads(obj.get('bc_gn_modifiers','{}'))
+            if 'foliage_wind' in geometry or c['component_id']+':wind' in owners:
+                from building_creator.blender.geometry_nodes.foliage import ensure_wind
+                ensure_wind(obj,c['component_id'],geometry.get('foliage_wind',0.))
         facts=object_facts(obj)
         obj['bc_realized_hash']=digest(facts)
         self._touched[(bid,c['component_id'])]=(facts,
@@ -300,7 +386,8 @@ class BlenderExecutionAdapter:
                  'interior':[.5,.33,.15,1],'door':[.2,.15,.1,1],
                  'planter':[.23,.27,.29,1],'planter_rim':[.39,.43,.42,1],'soil':[.09,.065,.035,1],
                  'paver':[.49,.51,.47,1],'equipment':[.55,.62,.61,1],'tank':[.66,.69,.61,1],
-                 'accent':[.55,.26,.09,1],'structure':[.25,.28,.3,1]}
+                 'accent':[.55,.26,.09,1],'structure':[.25,.28,.3,1],
+                 'paper':[.72,.67,.51,1],'frosted':[.68,.78,.8,1]}
         foliage_palettes={'CITY':([.075,.21,.16,1],[.16,.36,.22,1],[.34,.52,.24,1]),
                           'GARDEN':([.075,.18,.055,1],[.18,.34,.08,1],[.4,.53,.13,1]),
                           'AUTUMN':([.29,.11,.035,1],[.64,.24,.055,1],[.88,.5,.12,1])}
@@ -313,6 +400,13 @@ class BlenderExecutionAdapter:
             color=appearance.get('material.color',color)
         material=bpy.data.materials.new('BC '+role); material['bc_material_key']=key
         material.diffuse_color=color; material.use_nodes=True
+        if role in ('leaf_card','grass_card'):
+            from building_creator.blender.adapters.foliage import brush_material
+            colors=foliage_palettes[appearance.get('material.foliage_palette','GARDEN')]
+            brush_material(material,colors,grass=role=='grass_card')
+            material.diffuse_color=colors[1]
+            material['bc_material_fingerprint']=digest(material_facts(material))
+            return material
         tree=material.node_tree; shader=next(n for n in tree.nodes if n.type=='BSDF_PRINCIPLED')
         shader.inputs['Base Color'].default_value=color
         shader.inputs['Roughness'].default_value=appearance.get('material.'+role+'_roughness',
@@ -399,22 +493,39 @@ class BlenderExecutionAdapter:
             yield index+1,len(values)
 
     def commit(self,context):
+        self._drain(self.commit_steps(context))
+
+    def commit_steps(self,context,time_budget=.012):
         main_thread()
+        clock=time.monotonic()
         for obj in self.pending_delete:
             bpy.data.objects.remove(obj,do_unlink=True)
+            if time.monotonic()-clock>=time_budget:
+                yield
+                clock=time.monotonic()
         self.pending_delete=[]
-        self._release_snapshot()
+        yield from self._release_snapshot_steps(time_budget)
         self.mutating=False
 
     def restore(self,snapshot,context):
+        self._drain(self.restore_steps(snapshot,context))
+
+    def restore_steps(self,snapshot,context,time_budget=.012):
         main_thread(); bid=snapshot['building_id']; self.pending_delete=[]
+        clock=time.monotonic()
         saved={backup.get('bc_component_id') for _,backup,_ in snapshot['objects']}
+        existing={}
         for obj in self.objects(bid):
             if obj.get('bc_component_id') not in saved:
                 bpy.data.objects.remove(obj,do_unlink=True)
+            else:
+                existing.setdefault(obj.get('bc_component_id'),[]).append(obj)
+            if time.monotonic()-clock>=time_budget:
+                yield
+                clock=time.monotonic()
         for original_name,backup,collections in snapshot['objects']:
-            candidates=[o for o in self.objects(bid) if o.get('bc_component_id')==backup.get('bc_component_id')]
-            obj=next((o for o in candidates if o.name==original_name),None)
+            candidates=existing.get(backup.get('bc_component_id'),[])
+            obj=candidates[0] if len(candidates)==1 else next((o for o in candidates if o.name==original_name),None)
             if obj:
                 obj.data=backup.data
                 obj.location=backup.location; obj.rotation_mode=backup.rotation_mode
@@ -456,27 +567,43 @@ class BlenderExecutionAdapter:
                     (collection or self.scene.collection).objects.link(obj)
                 if not obj.users_collection:
                     self.scene.collection.objects.link(obj)
+            if time.monotonic()-clock>=time_budget:
+                yield
+                clock=time.monotonic()
         for text in list(bpy.data.texts):
             if text.get('bc_building_id')==bid:
                 bpy.data.texts.remove(text)
         for role,value in snapshot['texts'].items():
             text=bpy.data.texts.new('BC '+role); text['bc_building_id']=bid; text['bc_role']=role; text.from_string(value)
+            yield
         self.scene.view_layers[0].update()
+        yield
         if not snapshot['rigid_world'] and self.scene.rigidbody_world:
             with bpy.context.temp_override(scene=self.scene):
                 bpy.ops.rigidbody.world_remove()
             for collection in list(bpy.data.collections):
                 if collection.name not in snapshot['collections'] and len(collection.objects)==0:
                     bpy.data.collections.remove(collection)
-        self._release_snapshot(); self.mutating=False
+        yield from self._release_snapshot_steps(time_budget)
+        self.mutating=False
 
     def _release_snapshot(self):
+        self._drain(self._release_snapshot_steps())
+
+    def _release_snapshot_steps(self,time_budget=.012):
         self._instance_meshes.clear()
         self._touched.clear()
+        clock=time.monotonic()
         if self._snapshot:
             for _,backup,_ in self._snapshot['objects']:
                 bpy.data.objects.remove(backup,do_unlink=True)
+                if time.monotonic()-clock>=time_budget:
+                    yield
+                    clock=time.monotonic()
             self._snapshot=None
         for data in list(bpy.data.meshes)+list(bpy.data.lights):
             if data.get('bc_owned') and data.users==0:
                 (bpy.data.meshes if isinstance(data,bpy.types.Mesh) else bpy.data.lights).remove(data)
+            if time.monotonic()-clock>=time_budget:
+                yield
+                clock=time.monotonic()

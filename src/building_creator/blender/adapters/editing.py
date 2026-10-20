@@ -27,6 +27,17 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
             if obj.type=='MESH':
                 geometry.update(vertices=[list(v.co) for v in obj.data.vertices],faces=[list(p.vertices) for p in obj.data.polygons],
                                 face_materials=[p.material_index for p in obj.data.polygons])
+                if obj.data.uv_layers.active:
+                    layer=obj.data.uv_layers.active
+                    geometry['corner_uvs']=[[list(layer.data[i].uv) for i in face.loop_indices]
+                                            for face in obj.data.polygons]
+                else:
+                    geometry.pop('corner_uvs',None)
+                if obj.data.has_custom_normals:
+                    geometry['corner_normals']=[[list(obj.data.corner_normals[i].vector) for i in face.loop_indices]
+                                                for face in obj.data.polygons]
+                else:
+                    geometry.pop('corner_normals',None)
                 if obj.data.get('bc_smoothing_contract')==1:
                     geometry['smooth_faces']=[p.use_smooth for p in obj.data.polygons]
             elif obj.type=='LIGHT':

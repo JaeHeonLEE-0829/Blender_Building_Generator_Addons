@@ -36,8 +36,10 @@ class BC_PT_building(bpy.types.Panel):
         ko=settings.language=='KO'
         row=layout.row(align=True)
         row.prop(settings,'language',text='')
-        row.prop(settings,'profile',text='')
-        layout.operator('building_creator.generate',text='새 건물 생성' if ko else 'Create new building',icon='ADD').new_building=True
+        row.prop(settings,'new_profile',text='')
+        create=row.operator('building_creator.generate',text='새 건물' if ko else 'New',icon='ADD')
+        create.new_building=True
+        create.create_profile=settings.new_profile
         blueprint=load_blueprint(bid) if bid else None
         if blueprint is None:
             layout.label(text='유형별 기본 건물을 먼저 생성하세요.' if ko else 'Create a building from a profile first.')
@@ -52,6 +54,14 @@ class BC_PT_building(bpy.types.Panel):
             return
         doc=blueprint.to_dict()
         layout.label(text=('편집 중: ' if ko else 'Editing: ')+doc['metadata']['display_name'],icon='OUTLINER_OB_MESH')
+        layout.prop(settings,'profile',text='이 건물 형식' if ko else 'This building type')
+        box=layout.box()
+        row=box.row(align=True)
+        row.prop(settings,'building_preset',text='')
+        transition=row.operator('building_creator.design_transition',text='적용' if ko else 'Apply',icon='FILE_REFRESH')
+        transition.target_profile=''; transition.preset_path=''
+        transition.building_id=''; transition.expected_hash=''
+        box.operator('building_creator.save_building_preset',text='건물 전체 프리셋 저장' if ko else 'Save whole-building preset',icon='PRESET')
         layout.prop(settings,'design_tab',text='편집 대상' if ko else 'Edit')
         row=layout.row(align=True)
         row.prop(settings,'search',text='',icon='VIEWZOOM')
@@ -60,7 +70,7 @@ class BC_PT_building(bpy.types.Panel):
                  if key not in doc['parameters'] or value!=doc['parameters'][key]}
         layout.label(text=(f'적용 전 변경: {len(changes)}개' if ko else f'{len(changes)} pending changes'))
         row=layout.row(align=True)
-        row.operator('building_creator.action',text='미리보기' if ko else 'Preview').action='SANDBOX'
+        row.operator('building_creator.generate',text='미리보기' if ko else 'Preview').preview_mode='SANDBOX'
         row.operator('building_creator.generate',text='변경 적용' if ko else 'Apply changes',icon='FILE_REFRESH').new_building=False
         row.operator('building_creator.design_load',text='',icon='LOOP_BACK')
         if settings.mode!='AUTO':
@@ -69,10 +79,11 @@ class BC_PT_building(bpy.types.Panel):
         if locked:
             layout.label(text=(f'잠긴 단계 {locked}개 · 전문가 메뉴에서 확인' if ko else f'{locked} locked stages · see Expert tools'),icon='LOCKED')
         tab=settings.design_tab
-        if not settings.search and tab in ('ROOF','LANDSCAPE'):
+        if not settings.search and tab in ('ROOF','LANDSCAPE','OPENINGS'):
             row=layout.row(align=True)
             choices=(('ROOF_RESIDENTIAL','주거형 평옥상','Residential'),('ROOF_SERVICE','설비형 평옥상','Service')) if tab=='ROOF' else (
-                ('STREET','도시 가로변','Urban street'),('GARDEN','작은 정원','Small garden'))
+                ('PAINTERLY','회화형 조경','Painterly'),('STREET','도시 가로변','Urban street')) if tab=='LANDSCAPE' else (
+                ('ENTRANCE','유형별 상세 출입구','Detailed entrance'),)
             for preset,korean,english in choices:
                 row.operator('building_creator.design_preset',text=korean if ko else english).preset=preset
         groups=(('Search results','검색 결과',tuple(search_fields(settings.search))),) if settings.search else GROUPS[tab]
@@ -87,7 +98,9 @@ class BC_PT_building(bpy.types.Panel):
                 if field in ('texture_scale','texture_strength'):
                     row.enabled=settings.wall_texture!='SMOOTH'
                 if field in ('vegetation_scale','vegetation_variation','vegetation_palette','vegetation_quality'):
-                    row.enabled=settings.vegetation_style=='URBAN'
+                    row.enabled=settings.vegetation_style in ('URBAN','PAINTERLY')
+                if field in ('vegetation_density','vegetation_wind','vegetation_planters'):
+                    row.enabled=settings.vegetation_style=='PAINTERLY'
                 row.prop(settings,field,text=label(field,settings.language))
             if settings.show_control_help and fields:
                 message=hint(fields[0],settings.language)
@@ -222,10 +235,10 @@ class BC_PT_workflow(bpy.types.Panel):
         preview_box=layout.box()
         preview_box.label(text=('Change-count preview: calculates CREATE/UPDATE/DELETE only; scene is untouched.' if language=='EN' else
                                 '변경량 미리보기: 생성/수정/삭제 개수만 계산하며 장면은 바꾸지 않습니다.'),icon='INFO')
-        preview_box.operator('building_creator.action',text=tr('preview',language),icon='INFO').action='PREVIEW'
+        preview_box.operator('building_creator.generate',text=tr('preview',language),icon='INFO').preview_mode='PLAN'
         preview_box.label(text=('Preview scene: builds temporary geometry while showing your existing user objects.' if language=='EN' else
                                 '미리보기 장면: 임시 형상을 만들고 기존 사용자 오브젝트도 함께 보여줍니다.'),icon='SCENE_DATA')
-        preview_box.operator('building_creator.action',text=tr('preview_scene',language),icon='SCENE_DATA').action='SANDBOX'
+        preview_box.operator('building_creator.generate',text=tr('preview_scene',language),icon='SCENE_DATA').preview_mode='SANDBOX'
         apply=layout.operator('building_creator.generate',text=tr('regenerate',language),icon='FILE_REFRESH')
         apply.new_building=False
         from building_creator.ui.help.content import stage_help

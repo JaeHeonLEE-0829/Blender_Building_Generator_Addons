@@ -149,6 +149,11 @@ class BC_OT_action(bpy.types.Operator):
         if generation_running():
             self.report({'WARNING'},'Wait for the active job or cancel it / 진행 중인 작업을 완료하거나 취소하세요')
             return {'CANCELLED'}
+        if self.action in ('PREVIEW','SANDBOX'):
+            result=bpy.ops.building_creator.generate(preview_mode='PLAN' if self.action=='PREVIEW' else 'SANDBOX')
+            # The child owns its modal handler. Keeping this dispatch-only
+            # operator RUNNING_MODAL leaks its Blender operator allocation.
+            return {'FINISHED'} if result=={'RUNNING_MODAL'} else result
         bid=selected_id(context); work_scene=authoring_scene(context,bid)
         settings=work_scene.bc_settings; diag=runtime.diagnostics()
         try:
@@ -218,18 +223,6 @@ class BC_OT_action(bpy.types.Operator):
                             document['parameters'].update(profile.get('parameters',{}))
                         blueprint,_,_=svc.generate(blueprint.edited(apply_profile),previous)
                         synchronize(settings,blueprint)
-                    elif self.action=='PREVIEW':
-                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
-                        _,plan,changes=svc.prepare(candidate,previous)
-                        counts={kind:sum(c.kind==kind for c in changes.changes) for kind in ('CREATE','UPDATE','DELETE')}
-                        settings.last_message=canonical_json(counts)
-                        self.report({'INFO'},settings.last_message)
-                    elif self.action=='SANDBOX':
-                        from building_creator.blender.preview.sandbox import build_preview
-                        from building_creator.blender.adapters.assets import registry
-                        candidate=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
-                        scene,_,_=build_preview(candidate,diag,registry(),source_scene=work_scene)
-                        context.window.scene=scene
                     elif self.action=='HEALTH':
                         issues=svc.health(blueprint,previous)
                         settings.last_message=f'{len(issues)} issue(s)'

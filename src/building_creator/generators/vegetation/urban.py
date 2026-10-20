@@ -97,7 +97,7 @@ def geometry(kind='TREE',variant=0,quality='STANDARD'):
 
 def validate_style(parameters):
     style=parameters.get('vegetation.style','CLASSIC')
-    if style not in ('CLASSIC','URBAN'):
+    if style not in ('CLASSIC','URBAN','PAINTERLY'):
         raise ValueError('Unknown vegetation style')
     for key,low,high,default in (('vegetation.scale',.25,3,1),('vegetation.variation',0,.35,.18)):
         value=parameters.get(key,default)

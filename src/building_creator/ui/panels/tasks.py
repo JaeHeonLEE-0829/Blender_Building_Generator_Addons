@@ -13,7 +13,9 @@ STAGES={
     'SNAPSHOT':('복구 지점 준비','Snapshot'),'APPLY':('형상·재질 적용','Apply geometry and materials'),
     'EVALUATE':('Blender 형상 갱신','Evaluate'),'RECONCILE':('생성 결과 검증','Verify result'),
     'PERSIST':('건물 데이터 저장','Save building data'),'COMMIT':('생성 확정','Commit'),
-    'ROLLBACK':('변경 복구 중','Restoring changes')}
+    'ROLLBACK':('변경 복구 중','Restoring changes'),
+    'PREVIEW_SETUP':('미리보기 장면 준비','Prepare preview'),
+    'PREVIEW_CLEANUP':('미리보기 정리','Clean up preview')}
 STATES={'RUNNING':'진행 중','CANCELLING':'취소 요청됨','SUCCESS':'완료',
         'CANCELLED':'취소 완료','FAILED':'실패','ROLLED_BACK':'실패 · 복구 완료'}
 _archive_jobs=set()

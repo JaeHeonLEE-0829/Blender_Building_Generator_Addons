@@ -63,7 +63,7 @@ class UrbanDesignTests(unittest.TestCase):
 
     def test_new_apartment_has_varied_plants_and_stable_prefix(self):
         bp,plan,_=self.build({'vegetation.count':8})
-        self.assertEqual('1.1.0',bp.to_dict()['profile_stack'][0]['version'])
+        self.assertEqual('1.2.0',bp.to_dict()['profile_stack'][0]['version'])
         plants=[c.payload for c in plan.components if c.payload['component']['component_type']=='VEGETATION']
         self.assertEqual({'TREE','SHRUB','GRASS'},{p['component']['parameters']['plant_kind'] for p in plants})
         changed=compile_blueprint(bp.edited(lambda d:d['parameters'].update({'vegetation.count':10})))

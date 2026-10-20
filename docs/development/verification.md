@@ -12,3 +12,10 @@ The full unit suite is available with `-p "test_*.py"`. Blender checks are in
 `tools/verify_repo.py` is an optional architecture check; `tools/package_addon.py`
 builds the release ZIP. Development schema/Golden gates and duplicate schema
 copies have been removed. Runtime file readers use their packaged formats.
+
+For actual GUI timing, cancellation and preview measurements, see
+[responsive jobs](responsive_jobs.md) and `tests/integration/responsiveness_gui.py`.
+
+For entrances, painterly planting, whole presets and profile switching, see
+[design transitions](design-transitions.md). The dedicated GUI harness checks
+the save/cancel dialog with Blender's real event loop.

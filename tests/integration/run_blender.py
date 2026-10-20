@@ -81,6 +81,36 @@ class BlenderPipelineTests(unittest.TestCase):
         incident=next(item for item in self.diagnostics.incidents if consequence['diagnostic_id'] in item['diagnostic_ids'])
         self.assertNotEqual(consequence['diagnostic_id'],incident['root_diagnostic_id'])
 
+    def test_material_edit_preserves_mesh_data_and_rolls_back_materials(self):
+        blueprint=create_blueprint('HOUSE',parameters={
+            'building.floor_count':1,'facade.bays':1,'vegetation.count':0})
+        blueprint,plan,_=self.service.generate(blueprint)
+        obj=next(o for o in self.adapter.objects(blueprint.building_id) if o.get('bc_semantic','').startswith('FACADE.REGION.'))
+        obj.data['user_annotation']='Retain mesh metadata on appearance edits'
+        before=object_facts(obj); original_pointer=obj.as_pointer()
+        edited=blueprint.edited(lambda d:d['parameters'].update({'material.color':[.2,.3,.4,1]}))
+        updated,new_plan,_=self.service.generate(edited,plan)
+        self.assertEqual(original_pointer,obj.as_pointer())
+        self.assertEqual('Retain mesh metadata on appearance edits',obj.data.get('user_annotation'))
+        after=object_facts(obj)
+        self.assertNotEqual(before['materials'],after['materials'])
+        self.assertEqual({k:v for k,v in before.items() if k!='materials'},
+                         {k:v for k,v in after.items() if k!='materials'})
+        for mesh_obj in self.adapter.objects(blueprint.building_id):
+            if mesh_obj.type=='MESH':
+                self.assertEqual(new_plan.by_id[mesh_obj['bc_component_id']].payload['geometry']['face_materials'],
+                                 [p.material_index for p in mesh_obj.data.polygons])
+        self.assertEqual([],self.service.health(updated,new_plan))
+        signature=self.adapter.snapshot_signature(blueprint.building_id)
+        apply=self.adapter.apply
+        def fail(change,context):
+            apply(change,context)
+            raise RuntimeError('Material update failure')
+        self.adapter.apply=fail
+        with self.assertRaises(TransactionFailure):
+            self.service.generate(updated.edited(lambda d:d['parameters'].update({'material.color':[.6,.2,.1,1]})),new_plan)
+        self.assertEqual(signature,self.adapter.snapshot_signature(blueprint.building_id))
+
     def test_external_edit_detected(self):
         blueprint=create_blueprint(parameters={'vegetation.count':0,'balcony.enabled':False})
         blueprint,plan,_=self.service.generate(blueprint)

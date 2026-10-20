@@ -37,10 +37,24 @@ def stage_items(self,context):
     return [(s,tr(s,self.language),'') for s in STAGES]
 
 
+def profile_update(self,context):
+    from building_creator.operators.presets import profile_changed
+    profile_changed(self,context)
+
+
+def preset_items(self,context):
+    from building_creator.blender.persistence.presets import items
+    return items(self,context)
+
+
 class BCSettings(bpy.types.PropertyGroup):
     language: EnumProperty(items=[('KO','한국어',''),('EN','English','')],default='KO')
     profile: EnumProperty(items=[('APARTMENT','Apartment / 아파트',''),('HOUSE','House / 주택',''),
-                               ('FACTORY','Factory / 공장',''),('TRADITIONAL','Traditional / 전통',''),('CUSTOM','Custom / 사용자','')])
+                               ('FACTORY','Factory / 공장',''),('TRADITIONAL','Traditional / 전통',''),('CUSTOM','Custom / 사용자','')],
+                          update=profile_update)
+    new_profile: EnumProperty(items=[('APARTMENT','아파트',''),('HOUSE','주택',''),('FACTORY','공장',''),
+                                    ('TRADITIONAL','전통',''),('CUSTOM','사용자','')])
+    building_preset: EnumProperty(items=preset_items)
     building_id: StringProperty()
     pack_directory: StringProperty(name='Data pack directory / 데이터 팩 폴더',subtype='DIR_PATH')
     pack_id: StringProperty(name='Loaded pack ID / 로드된 팩 ID')
@@ -74,6 +88,8 @@ class BCSettings(bpy.types.PropertyGroup):
     window_height: FloatProperty(name='Window height / 창 높이',description='Target automatic window height / 자동 창의 목표 높이입니다',default=1.5,min=.05,max=50,subtype='DISTANCE')
     door_width: FloatProperty(name='Door width / 문 폭',description='Target main/service door width / 출입문의 목표 폭입니다',default=1.8,min=.05,max=50,subtype='DISTANCE')
     door_height: FloatProperty(name='Door height / 문 높이',description='Target main/service door height / 출입문의 목표 높이입니다',default=2.2,min=.05,max=50,subtype='DISTANCE')
+    door_design: EnumProperty(items=[('SIMPLE','기존 단순형 / Simple',''),('PROFILE','유형별 상세 출입문 / Detailed profile door','')],
+                             default='SIMPLE')
     entrance_facade: EnumProperty(name='Main entrance side / 주 출입구 방향',description='Choose which rectangular facade receives the main entrance / 직사각 평면에서 주 출입구가 배치될 방향입니다',items=[('front','Front / 전면',''),('right','Right / 우측',''),('back','Back / 후면',''),('left','Left / 좌측','')],default='front')
     entrance_bay: IntProperty(name='Entrance bay / 출입구 베이',description='0 uses the center bay; otherwise choose a 1-based bay index / 0은 중앙 베이 자동 선택, 그 외에는 1부터 시작하는 베이 번호입니다',default=0,min=0,max=100)
     entrance_canopy: BoolProperty(name='Entrance canopy / 출입구 캐노피',description='Add a canopy above the main entrance / 주 출입구 위에 캐노피를 생성합니다',default=False)
@@ -112,7 +128,11 @@ class BCSettings(bpy.types.PropertyGroup):
     roof_equipment: IntProperty(default=3,min=0,max=12)
     roof_screens: BoolProperty(default=False)
     roof_walkway: BoolProperty(default=True)
-    vegetation_style: EnumProperty(items=[('CLASSIC','기존 단순형 / Classic',''),('URBAN','도시형 / Urban','')],default='CLASSIC')
+    vegetation_style: EnumProperty(items=[('CLASSIC','기존 단순형 / Classic',''),('URBAN','도시형 / Urban',''),
+                                         ('PAINTERLY','회화형 잎 카드 / Painterly cards','')],default='CLASSIC')
+    vegetation_density: FloatProperty(default=1,min=.4,max=2)
+    vegetation_wind: FloatProperty(default=0,min=0,max=.25,subtype='DISTANCE')
+    vegetation_planters: BoolProperty(default=True)
     vegetation_layout: EnumProperty(items=[('SCATTER','자유 배치 / Scatter',''),('STREET','가로변 / Street','')],default='SCATTER')
     vegetation_scale: FloatProperty(default=1,min=.25,max=3)
     vegetation_variation: FloatProperty(default=.18,min=0,max=.35,subtype='FACTOR')
@@ -154,6 +174,8 @@ PARAMETERS={'floors':'building.floor_count','floor_height':'building.floor_heigh
             'aging_kind':'aging.kind','vegetation_spacing':'vegetation.spacing','vegetation_setback':'vegetation.setback',
             'window_glow':'lighting.window_glow','destruction_state':'destruction.state','destruction_severity':'destruction.severity'}
 PARAMETERS.update({'roof_design':'roof.design','roof_access':'roof.access','roof_tank':'roof.tank',
+    'door_design':'door.design','vegetation_density':'vegetation.density','vegetation_wind':'vegetation.wind',
+    'vegetation_planters':'vegetation.planters',
     'roof_equipment':'roof.equipment_count','roof_screens':'roof.screens','roof_walkway':'roof.walkway',
     'vegetation_style':'vegetation.style','vegetation_layout':'vegetation.layout','vegetation_scale':'vegetation.scale',
     'vegetation_variation':'vegetation.variation','vegetation_palette':'vegetation.palette','vegetation_quality':'vegetation.quality',
@@ -205,6 +227,8 @@ def parameter_values(settings,baseline=None):
 def synchronize(settings,blueprint):
     settings.building_id=blueprint.building_id
     p=blueprint.to_dict()['parameters']
+    from building_creator.operators.presets import set_profile
+    set_profile(settings,p['building.type'])
     for prop,key in PARAMETERS.items():
         if key in p:
             value=p[key]

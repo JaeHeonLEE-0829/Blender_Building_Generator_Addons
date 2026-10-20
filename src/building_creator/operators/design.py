@@ -3,6 +3,11 @@ import bpy
 from bpy.props import EnumProperty
 
 PRESETS={
+    'ENTRANCE':{'door_design':'PROFILE','entrance_canopy':True},
+    'PAINTERLY':{'vegetation_style':'PAINTERLY','vegetation_layout':'STREET','vegetation':8,
+                 'vegetation_scale':1.,'vegetation_variation':.24,'vegetation_palette':'CITY','vegetation_planters':True,
+                 'vegetation_density':1.,'vegetation_wind':.06,'vegetation_spacing':3.5,
+                 'vegetation_setback':1.5},
     'ROOF_RESIDENTIAL':{'slope':0,'roof_design':'RESIDENTIAL','roof_access':True,'roof_tank':True,
                         'roof_equipment':3,'roof_screens':False,'roof_walkway':True},
     'ROOF_SERVICE':{'slope':0,'roof_design':'SERVICE','roof_access':True,'roof_tank':True,

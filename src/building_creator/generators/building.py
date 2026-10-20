@@ -445,7 +445,7 @@ class BuildingGenerator:
                 geometry['visible']=False
             geometry['appearance'] = {k:v for k,v in doc['parameters'].items()
                                       if k.startswith(('material.','aging.','lighting.'))}
-            if component['component_type']=='VEGETATION' and component['parameters'].get('style')=='URBAN':
+            if component['component_type']=='VEGETATION' and component['parameters'].get('style') in ('URBAN','PAINTERLY'):
                 geometry['appearance']['material.foliage_palette']=doc['parameters'].get('vegetation.palette','CITY')
             if key in asset_geometry and asset_geometry[key].get('kind')=='MATERIAL':
                 geometry['appearance'].update(asset_geometry[key]['appearance'])
@@ -550,6 +550,9 @@ class BuildingGenerator:
         elif typ == 'OPENING':
             w,h = p.get('width_m',1.2),p.get('height_m',1.5)
             frame = p.get('frame_m',.07)
+            if p.get('entrance_profile'):
+                from building_creator.generators.openings.entrance import entrance
+                return entrance(w,h,frame,p['entrance_profile'])
             if w<=2*frame or h<=2*frame:
                 raise ValueError('Opening frame exceeds dimensions')
             for x in (-w/2+frame/2,w/2-frame/2):
@@ -600,8 +603,14 @@ class BuildingGenerator:
                             pt=[a[i]+(b[i]-a[i])*j/count for i in range(3)]
                             parts.append(tube([pt,[pt[0],pt[1],pt[2]+1.05]],.012))
             if p.get('stairs'):
-                for i in range(5):
-                    parts.append(box((w/2,.28,.16*(i+1)),(0,-d/2-.28*(5-i),-.4+.08*(i+1)),'slab'))
+                if 'step_rise_total_m' in p:
+                    rise=p['step_rise_total_m']; stair_w=p.get('stair_width_m',w/2)
+                    for i in range(3):
+                        height=rise*(i+1)/3
+                        parts.append(box((stair_w,.28,height),(0,-d/2-.28*(2.5-i),height/2),'slab'))
+                else:
+                    for i in range(5):
+                        parts.append(box((w/2,.28,.16*(i+1)),(0,-d/2-.28*(5-i),-.4+.08*(i+1)),'slab'))
             if p.get('canopy'):
                 support_height=p.get('support_height_m',2.6); support_width=p.get('support_width_m',.08)
                 if not all(type(v) in (int,float) and math.isfinite(v) and v>0 for v in (support_height,support_width)):
@@ -771,6 +780,10 @@ class BuildingGenerator:
             evidence={'route_graph':graph,'supports':supports,
                       'collision_region_count':len(collision_regions),'port_apertures':apertures}
         elif typ=='VEGETATION':
+            if p.get('style')=='PAINTERLY':
+                from building_creator.generators.vegetation.painterly import geometry as painterly_geometry
+                return painterly_geometry(p['plant_kind'],p['variant'],p.get('quality','STANDARD'),
+                                          p.get('density',1.),p.get('wind',0.),p.get('planters',True))
             if p.get('style')=='URBAN':
                 from building_creator.generators.vegetation.urban import geometry as urban_geometry
                 return urban_geometry(p['plant_kind'],p['variant'],p.get('quality','STANDARD'))

@@ -45,7 +45,31 @@ class BuildingTransaction:
             observe(progress,stage,completed=completed,total=total,label=label)
             return {'stage':stage,'applied':applied,'requested':len(changeset.changes)}
         yield status('SNAPSHOT')
-        before=self.adapter.snapshot(plan.building_id)
+        try:
+            if cancelled():
+                raise Cancelled('Operation cancelled before snapshot')
+            if hasattr(self.adapter,'snapshot_steps'):
+                steps=self.adapter.snapshot_steps(plan.building_id,time_budget)
+                try:
+                    while True:
+                        if cancelled():
+                            raise Cancelled('Operation cancelled before scene changes')
+                        try:
+                            completed,total=next(steps)
+                            yield status('SNAPSHOT',completed,total)
+                        except StopIteration as done:
+                            before=done.value
+                            break
+                finally:
+                    steps.close()
+            else:
+                before=self.adapter.snapshot(plan.building_id)
+        except Cancelled as exc:
+            # No scene change has begun; partial backup copies have been released.
+            diagnostic_ids.append(self.diagnostics.report('BC.TXN.CANCELLED',ctx,severity='INFO'))
+            receipt=self._receipt(ctx,started,clock,changeset,0,'CANCELLED',rollback,diagnostic_ids,0)
+            self.diagnostics.emit(receipt)
+            raise TransactionFailure(str(exc),receipt) from exc
         self.diagnostics.journal('BEGIN',ctx,{'before_hash':previous.hash if previous else None,'after_hash':plan.hash})
         try:
             if cancelled():
@@ -113,7 +137,13 @@ class BuildingTransaction:
             yield status('COMMIT')
             if cancelled():
                 raise Cancelled('Operation cancelled')
-            self.adapter.commit(ctx)
+            if hasattr(self.adapter,'commit_steps'):
+                # Commit is the point of no return. Finish cleanup even if another
+                # cancellation arrives after this point.
+                for _ in self.adapter.commit_steps(ctx,time_budget):
+                    yield status('COMMIT')
+            else:
+                self.adapter.commit(ctx)
             self.diagnostics.journal('COMMIT',ctx,{'plan_hash':plan.hash})
         except Exception as exc:
             rollback['attempted']=True
@@ -123,8 +153,23 @@ class BuildingTransaction:
             self.diagnostics.journal('ROLLBACK_BEGIN',ctx)
             yield status('ROLLBACK')
             try:
-                self.adapter.restore(before,ctx)
-                if self.adapter.snapshot_signature(plan.building_id) != self.adapter.signature(before):
+                if hasattr(self.adapter,'restore_steps'):
+                    for _ in self.adapter.restore_steps(before,ctx,time_budget):
+                        yield status('ROLLBACK')
+                else:
+                    self.adapter.restore(before,ctx)
+                if hasattr(self.adapter,'snapshot_signature_steps'):
+                    steps=self.adapter.snapshot_signature_steps(plan.building_id,time_budget)
+                    while True:
+                        try:
+                            completed,total=next(steps)
+                            yield status('ROLLBACK',completed,total)
+                        except StopIteration as done:
+                            signature=done.value
+                            break
+                else:
+                    signature=self.adapter.snapshot_signature(plan.building_id)
+                if signature != self.adapter.signature(before):
                     raise RuntimeError('Rollback residue')
                 rollback['succeeded']=True
                 outcome='CANCELLED' if isinstance(exc,Cancelled) else 'ROLLED_BACK'

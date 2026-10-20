@@ -42,6 +42,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.scene.name,preview['bc_preview_source_scene']); self.assertEqual(count,len(self.scene.objects))
         self.assertIn(user,preview.objects[:])
         self.assertEqual(original,load_blueprint(bp.building_id).hash)
+        self.assertFalse(any(t.get('bc_building_id')==preview_plan.building_id for t in bpy.data.texts))
         clear_preview()
         self.assertIn(user,self.scene.objects[:]); self.assertIn(user,bpy.data.objects[:])
         self.assertEqual(original,load_blueprint(bp.building_id).hash)

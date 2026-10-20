@@ -51,7 +51,7 @@ def default_parameters(profile='APARTMENT', *, seed=1):
               'massing.podium':False,'massing.mechanical':False,'massing.penthouse':False,
               'structure.columns_enabled':True,'structure.column_width':.12,'structure.column_inset':.2,
               'facade.linked':True,'facade.default_cell':'WINDOW',
-              'entrance.facade':'front','entrance.bay':0,'entrance.canopy':False,
+              'entrance.facade':'front','entrance.bay':0,'entrance.canopy':False,'door.design':'PROFILE',
               'canopy.width':3.,'canopy.depth':1.5,'canopy.height':2.6,
               'roof.parapet':.6,'mep.radius':.06,'mep.support_spacing':1.5,
               'fixture.type':'VENT' if profile=='FACTORY' else 'AC',
@@ -77,7 +77,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     """
     p=default_parameters(profile,seed=seed)
     defaults=PROFILES[profile]
-    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.1.0','kind':'BUILDING_TYPE',
+    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.2.0','kind':'BUILDING_TYPE',
                   'priority':100,'enabled':True,'display_name':profile,'capabilities':defaults['capabilities'],
                   'parameters':p}
     layers=[base_profile,*profile_layers]
@@ -167,6 +167,9 @@ def compile_blueprint(blueprint):
             c['generator']['id']=configured_generator
         previous=old.get(cid)
         if previous:
+            for key,value in previous.items():
+                if key not in c:
+                    c[key]=value
             for namespace,payload in previous.get('extensions',{}).items():
                 if not namespace.startswith('org.buildingcreator.'):
                     c['extensions'][namespace]=payload
@@ -176,8 +179,7 @@ def compile_blueprint(blueprint):
         if previous and previous.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('seed_locked'):
             c['seed']=previous.get('seed',c['seed'])
             c['extensions']['org.buildingcreator.authoring']['seed_locked']=True
-        if previous and (previous['state']['generation']=='DETACHED' or previous['state']['override']!='NONE'
-                         or previous['state']['lock']=='LOCKED' or stage_by_type[stage]['state']=='LOCKED'):
+        if protected(cid,stage):
             c=previous
         components[cid]=c
         return cid
@@ -203,6 +205,7 @@ def compile_blueprint(blueprint):
              pos=(0,0,floors*fh),angle=orientation if p['roof.slope'] else 0,
              params={'slope_deg':p['roof.slope'],'parapet_height_m':p.get('roof.parapet',.6)})
     door_id=None
+    entrance_angle=orientation
     edges=[]
     for i,(a,b) in enumerate(zip(polygon,polygon[1:]+polygon[:1])):
         name=('front','right','back','left')[i] if len(polygon)==4 else ('front' if i==0 else f'edge_{i}')
@@ -246,14 +249,18 @@ def compile_blueprint(blueprint):
                 oid=add(slot,'OPENING',semantic,
                         'DOORS' if door else 'OPENINGS',facade,position,angle,
                         {'width_m':ow,'height_m':oh,'frame_m':safe_frame,'mullions':config['mullions'],
+                         **({'entrance_profile':('CUSTOM' if profile=='FACTORY' and classification not in ('DOOR_MAIN','GARAGE')
+                                                  else profile)} if door and p.get('door.design')=='PROFILE' else {}),
                          'facade_rect':[u-ow/2,v-oh/2,u+ow/2,v+oh/2]})
                 if door:
                     if classification=='DOOR_MAIN':
                         door_id=oid
+                        entrance_angle=angle
                     if not protected(oid,'DOORS'):
+                        access_depth=3.2 if 'PORCH' in doc['capabilities'] else 2.
                         components[oid]['clearances']=[{'clearance_id':stable_id('clr',oid,'access'),
-                            'purpose':'ACCESS','shape':'BOX','transform':Transform((0,-1,-oh/2),space='LOCAL').to_dict(),
-                            'dimensions':[ow+1,2,oh]}]
+                            'purpose':'ACCESS','shape':'BOX','transform':Transform((0,-access_depth/2,0),space='LOCAL').to_dict(),
+                            'dimensions':[ow+1,access_depth,oh]}]
                 if classification=='WINDOW' and name=='front' and floor>0 and p['balcony.enabled']:
                     add(slot+'.balcony','EXTERIOR_STRUCTURE','EXTERIOR.BALCONY','EXTERIOR',oid,
                         (position[0]+.8*math.sin(angle),position[1]-.8*math.cos(angle),floor*fh),angle=angle,
@@ -263,16 +270,20 @@ def compile_blueprint(blueprint):
             components[facade]['clearances']=reserved
     front_origin,front_width,front_angle=edges[0][1:]
     normal=(math.sin(front_angle),-math.cos(front_angle))
+    entrance_normal=(math.sin(entrance_angle),-math.cos(entrance_angle))
     if p.get('entrance.canopy') and door_id:
         door_position=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position'])
         add('entrance.canopy','EXTERIOR_STRUCTURE','EXTERIOR.CANOPY','EXTERIOR',door_id,
-            (door_position[0]+normal[0]*.8,door_position[1]+normal[1]*.8,p.get('canopy.height',2.6)),front_angle,
+            (door_position[0]+entrance_normal[0]*.8,door_position[1]+entrance_normal[1]*.8,p.get('canopy.height',2.6)),entrance_angle,
             {'width_m':p.get('canopy.width',3.),'depth_m':p.get('canopy.depth',1.5),
              'canopy':True,'railing':False,'support_height_m':p.get('canopy.height',2.6)})
     if 'PORCH' in doc['capabilities'] and door_id:
         pos=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position'])
-        add('porch','EXTERIOR_STRUCTURE','EXTERIOR.PORCH','EXTERIOR',door_id,(pos[0]+normal[0],pos[1]+normal[1],0),angle=front_angle,
-            params={'width_m':3,'depth_m':2,'stairs':True})
+        gap=min(2.4,max(1.2,components[door_id]['parameters']['width_m']+.2))
+        add('porch','EXTERIOR_STRUCTURE','EXTERIOR.PORCH','EXTERIOR',door_id,(pos[0]+entrance_normal[0],pos[1]+entrance_normal[1],0),angle=entrance_angle,
+            params={'width_m':3,'depth_m':2,'stairs':True,'step_rise_total_m':.09,'stair_width_m':gap,
+                    'edges':[[[-1.5,1,0],[-1.5,-1,0],[-gap/2,-1,0]],
+                             [[gap/2,-1,0],[1.5,-1,0],[1.5,1,0]]]})
     # Place equipment inside an actual footprint edge, then rotate its frame to that edge.
     roof_inset=setback(polygon,min(1.,width/3,depth/3))
     fixture_xy=[sum(point[axis] for point in roof_inset[:2])/2 for axis in (0,1)]
@@ -359,11 +370,13 @@ def compile_blueprint(blueprint):
     from building_creator.generators.vegetation.placement import scatter
     from building_creator.generators.vegetation.urban import validate_style
     from building_creator.core.semantic.spatial import clearance_bounds
-    urban=validate_style(p)=='URBAN'
+    style=validate_style(p)
+    urban=style in ('URBAN','PAINTERLY')
     plant_scale=p.get('vegetation.scale',1.)
     variation=p.get('vegetation.variation',.18)
     max_scale=plant_scale*(1+variation)
-    radius=1.65*max_scale if urban else .55
+    wind_margin=p.get('vegetation.wind',0.) if style=='PAINTERLY' else 0.
+    radius=(1.65+wind_margin)*max_scale if urban else .55
     placement=scatter(polygon,int(p.get('vegetation.count',0)),seed=seed_for(seed,'vegetation'),
         surfaces=p.get('vegetation.surfaces',()),
         clearances=[clearance_bounds(host,clearance) for host in components.values() for clearance in host['clearances']],
@@ -374,8 +387,11 @@ def compile_blueprint(blueprint):
     for rank,(index,position,surface) in enumerate(zip(placement['candidate_indices'],placement['positions'],placement['surface_ids'])):
         kind=('TREE','TREE','SHRUB','GRASS','TREE')[rank%5] if urban else 'TREE'
         cid=add(f'vegetation.{index}','VEGETATION','VEGETATION.'+kind,'VEGETATION',footprint,position,
-                params={'placement_surface':surface,**({'style':'URBAN','plant_kind':kind,'variant':0,
-                        'quality':p.get('vegetation.quality','STANDARD')} if urban else {})})
+                params={'placement_surface':surface,**({'style':style,'plant_kind':kind,'variant':0,
+                        'quality':p.get('vegetation.quality','STANDARD'),
+                        **({'density':p.get('vegetation.density',1.),'wind':p.get('vegetation.wind',0.),
+                            'planters':p.get('vegetation.planters',True)}
+                           if style=='PAINTERLY' else {})} if urban else {})})
         if urban and not protected(cid,'VEGETATION'):
             plant_seed=components[cid]['seed']
             components[cid]['parameters']['variant']=seed_for(plant_seed,'variant')%3
@@ -388,8 +404,8 @@ def compile_blueprint(blueprint):
     for side in (-1,1):
         reference=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position']) if door_id else front_origin
         add(f'light.{side}','LIGHT','LIGHT.FIXTURE','LIGHTING',door_id or mass,
-            (reference[0]+side*2*math.cos(front_angle)+normal[0],
-             reference[1]+side*2*math.sin(front_angle)+normal[1],2.5),params={'energy':p.get('lighting.energy',80)})
+            (reference[0]+side*2*math.cos(entrance_angle)+entrance_normal[0],
+             reference[1]+side*2*math.sin(entrance_angle)+entrance_normal[1],2.5),params={'energy':p.get('lighting.energy',80)})
     if p.get('destruction.enabled'):
         damage_width=p.get('destruction.width',1.); damage_height=p.get('destruction.height',.5)
         damage_u=p.get('destruction.u',0.); damage_v=p.get('destruction.v',fh)
@@ -406,7 +422,8 @@ def compile_blueprint(blueprint):
     components={cid:c for cid,c in components.items() if stage_of(c) not in locked_stages}
     for cid,c in old.items():
         if cid not in components and (c['state']['generation']=='DETACHED' or c['state']['override']!='NONE' or
-                                      c['state']['lock']=='LOCKED' or stage_of(c) in locked_stages):
+                                      c['state']['lock']=='LOCKED' or stage_of(c) in locked_stages or
+                                      doc['asset_bindings'].get(cid,{}).get('binding_mode')=='EXACT'):
             components[cid]=c
     # Committed overrides and exact bindings retain their transitive required hosts.
     preserved={cid for cid,c in components.items() if preserve_population(c,doc)}

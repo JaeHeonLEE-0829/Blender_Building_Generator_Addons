@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, CancelledError
 import time
 import bpy
-from bpy.props import BoolProperty
+from bpy.props import BoolProperty,EnumProperty,StringProperty
 from building_creator.blender import runtime
 from building_creator.blender.adapters.execution import load_blueprint,load_plan,BlenderExecutionAdapter
 from building_creator.blender.adapters.assets import registry,source_snapshot_steps
@@ -12,7 +12,7 @@ from building_creator.application.services.transaction import BuildingTransactio
 from building_creator.profiles.authoring import create_blueprint
 from building_creator.operators.building import selected_id,authoring_scene
 from building_creator.validation.reconciliation import reconcile
-from building_creator.core.values import new_id
+from building_creator.core.values import new_id,canonical_json
 
 _active=set()
 
@@ -52,15 +52,36 @@ class BC_OT_cancel_job(bpy.types.Operator):
         return {'FINISHED'}
 
 
-def _prepare(profile,seed,bid,blueprint,previous,assets,snapshots,diagnostics,task):
+def _prepare(profile,seed,bid,blueprint,previous,assets,snapshots,diagnostics,task,cache,values,preview_mode,bindings,
+             target_profile='',preset=None):
     """Only copied values enter the worker; no Blender objects or operator references."""
     if task.cancelled.is_set():
         raise Cancelled('Operation cancelled')
     if blueprint is None:
         task.report('INPUT')
         blueprint=create_blueprint(profile,seed=seed,building_id=bid)
-    pure=BuildingService(None,diagnostics,assets=assets,asset_realizations=snapshots)
-    return pure.prepare(blueprint,previous,progress=task.report,cancelled=task.cancelled.is_set)
+    else:
+        task.report('PREFLIGHT')
+        issues=reconcile(previous,bindings)
+        if previous.input_hash!=blueprint.hash:
+            issues.append(('BC.RECONCILIATION.SOURCE_MISMATCH',None,blueprint.hash,previous.input_hash))
+        for code,cid,expected,actual in issues:
+            diagnostics.report(code,task.context.child(component_id=cid),expected=expected,actual=actual)
+        if issues:
+            raise ValueError('Resolve external edits or missing bindings first / 외부 편집 또는 누락을 먼저 해결하세요')
+        blueprint=blueprint.edited(lambda d:d['parameters'].update(values))
+        if target_profile:
+            from building_creator.application.commands.designs import switch_profile
+            blueprint=switch_profile(blueprint,target_profile)
+        elif preset is not None:
+            from building_creator.application.commands.designs import apply_preset
+            blueprint=apply_preset(blueprint,preset)
+    pure=BuildingService(None,diagnostics,assets=assets,asset_realizations=snapshots,cache=cache)
+    result=pure.prepare(blueprint,previous,progress=task.report,cancelled=task.cancelled.is_set)
+    if preview_mode=='SANDBOX':
+        from building_creator.application.services.preview import isolate_plan
+        return isolate_plan(result[0],result[1])
+    return result
 
 
 class BC_OT_generate(bpy.types.Operator):
@@ -68,6 +89,13 @@ class BC_OT_generate(bpy.types.Operator):
     bl_label='Generate building / 건물 생성'
     bl_options={'REGISTER','UNDO'}
     new_building: BoolProperty(default=False,options={'SKIP_SAVE'})
+    preview_mode: EnumProperty(items=[('NONE','Apply',''),('SANDBOX','Scene preview',''),
+                                      ('PLAN','Change-count preview','')],default='NONE',options={'SKIP_SAVE'})
+    target_profile: StringProperty(options={'SKIP_SAVE'})
+    preset_file: StringProperty(options={'SKIP_SAVE'})
+    expected_hash: StringProperty(options={'SKIP_SAVE'})
+    target_building: StringProperty(options={'SKIP_SAVE'})
+    create_profile: StringProperty(options={'SKIP_SAVE'})
 
     def execute(self,context):
         if _active:
@@ -75,21 +103,36 @@ class BC_OT_generate(bpy.types.Operator):
             return {'CANCELLED'}
         self._timer=None; self._pool=None; self._guard=None; self._future=None
         self._task=None; self._steps=None; self._last_redraw=0
+        self._preview_scene=None; self._entry_scene=context.scene; self._window=context.window
         try:
             bid=selected_id(context)
+            if self.target_building and bid!=self.target_building:
+                raise ValueError('Selected building changed before generation')
             self._scene=authoring_scene(context,bid)
             if self._scene is not context.scene:
                 context.window.scene=self._scene
             settings=self._scene.bc_settings
-            self._profile,self._seed=settings.profile,settings.seed
+            self._profile,self._seed=(self.create_profile or settings.profile),settings.seed
+            self._preset=None
+            if self.target_profile or self.preset_file:
+                if self.new_building or self.preview_mode!='NONE' or (self.target_profile and self.preset_file):
+                    raise ValueError('Invalid design transition request')
+                if self.preset_file:
+                    from building_creator.blender.persistence.presets import read
+                    self._preset=read(self.preset_file)
             self._bid=new_id('bldg') if self.new_building else bid
             self._diag=runtime.diagnostics()
             self._context=self._diag.job(self._diag.operation(self._bid))
             title=('새 건물 생성 / Create ' if self.new_building else '건물 수정 / Update ')+settings.profile
+            if self.preview_mode!='NONE':
+                if self.new_building:
+                    raise ValueError('Preview requires an existing building')
+                title=('장면 미리보기 / Scene preview ' if self.preview_mode=='SANDBOX' else
+                       '변경량 미리보기 / Change preview ')+settings.profile
             self._task=runtime.monitor.begin(self._context,title,self._diag)
             self._guard=runtime.MutationGuard(); self._guard.__enter__()
             self._steps=self._run(settings)
-            self._timer=context.window_manager.event_timer_add(.03,window=context.window)
+            self._timer=context.window_manager.event_timer_add(.016,window=context.window)
             context.window_manager.modal_handler_add(self)
             _active.add(self)
             self._redraw(context,force=True)
@@ -108,12 +151,14 @@ class BC_OT_generate(bpy.types.Operator):
         task.report('INPUT')
         yield
         self._check_cancel()
-        blueprint=None; previous=None
+        blueprint=None; previous=None; bindings=[]
         adapter=BlenderExecutionAdapter(self._scene)
         if not self.new_building:
             blueprint=load_blueprint(self._bid); previous=load_plan(self._bid)
             if blueprint is None or previous is None:
                 raise ValueError('No editable building')
+            if self.expected_hash and blueprint.hash!=self.expected_hash:
+                raise ValueError('Building changed before transition')
             task.report('PREFLIGHT')
             steps=adapter.bindings_steps(self._bid)
             while True:
@@ -125,14 +170,7 @@ class BC_OT_generate(bpy.types.Operator):
                 except StopIteration as done:
                     bindings=done.value
                     break
-            issues=reconcile(previous,bindings)
-            if previous.input_hash!=blueprint.hash:
-                issues.append(('BC.RECONCILIATION.SOURCE_MISMATCH',None,blueprint.hash,previous.input_hash))
-            for code,cid,expected,actual in issues:
-                self._diag.report(code,self._context.child(component_id=cid),expected=expected,actual=actual)
-            if issues:
-                raise ValueError('Resolve external edits or missing bindings first / 외부 편집 또는 누락을 먼저 해결하세요')
-            blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
+        values=parameter_values(settings,blueprint.to_dict()['parameters']) if blueprint is not None else {}
         task.report('CAPTURE_ASSETS')
         yield
         self._check_cancel()
@@ -148,11 +186,23 @@ class BC_OT_generate(bpy.types.Operator):
                 break
         self._pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-plan')
         self._future=self._pool.submit(_prepare,self._profile,self._seed,self._bid,blueprint,previous,
-                                       assets,snapshots,self._diag,task)
+                                       assets,snapshots,self._diag,task,runtime.plan_cache,values,self.preview_mode,bindings,
+                                       self.target_profile,self._preset)
         while not self._future.done():
+            self._check_cancel()
             yield
         self._check_cancel()
         self._blueprint,plan,changes=self._future.result()
+        if self.preview_mode=='PLAN':
+            counts={kind:sum(c.kind==kind for c in changes.changes) for kind in ('CREATE','UPDATE','DELETE')}
+            settings.last_message=canonical_json(counts)
+            task.finish('SUCCESS',settings.last_message)
+            return
+        if self.preview_mode=='SANDBOX':
+            yield from self._run_preview(plan,changes)
+            settings.last_message='미리보기 완료 · 원본 변경 없음 / Preview verified'
+            task.finish('SUCCESS',settings.last_message)
+            return
         yield from BuildingTransaction(adapter,self._diag).execute_steps(
             self._blueprint,previous,plan,changes,self._context,
             cancelled=task.cancelled.is_set,progress=task.report)
@@ -168,6 +218,32 @@ class BC_OT_generate(bpy.types.Operator):
                 self._scene.view_layers[0].objects.active=root
         task.finish('SUCCESS')
         settings.last_message='생성 완료 · 검증 및 저장 완료 / Generated, verified and saved'
+
+    def _run_preview(self,plan,changes):
+        from building_creator.blender.preview.sandbox import (
+            PreviewAdapter,create_preview_scene,link_context_steps,clear_preview_steps)
+        task=self._task
+        task.report('PREVIEW_SETUP')
+        yield
+        self._check_cancel()
+        scene=self._preview_scene=create_preview_scene(self._blueprint,self._scene,self._bid)
+        try:
+            for _ in link_context_steps(scene,self._scene):
+                self._check_cancel()
+                yield
+            yield from BuildingTransaction(PreviewAdapter(scene),self._diag).execute_steps(
+                self._blueprint,None,plan,changes,self._context.child(building_id=plan.building_id),
+                cancelled=task.cancelled.is_set,progress=task.report)
+        except Exception:
+            task.report('PREVIEW_CLEANUP')
+            yield from clear_preview_steps(only=scene)
+            self._preview_scene=None
+            raise
+        # Publish only a verified result. The previous preview survives cancellation
+        # or failure until this point, as do all shared unmanaged context objects.
+        task.report('PREVIEW_CLEANUP')
+        yield from clear_preview_steps(exclude=scene)
+        self._window.scene=scene
 
     def modal(self,context,event):
         if self._steps is None:
@@ -202,6 +278,8 @@ class BC_OT_generate(bpy.types.Operator):
         if self._task is not None:
             state='CANCELLED' if cancelled else ('ROLLED_BACK' if receipt.get('outcome')=='ROLLED_BACK' else 'FAILED')
             self._task.finish(state,str(exc))
+        if self.preview_mode!='NONE' and self._entry_scene.name in bpy.data.scenes:
+            self._window.scene=self._entry_scene
         if not cancelled:
             if hasattr(self,'_context'):
                 self._diag.report('BC.GEN.OPERATION_FAILED',getattr(exc,'diagnostic_context',self._context),

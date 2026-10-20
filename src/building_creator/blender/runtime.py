@@ -6,11 +6,13 @@ from building_creator.blender.persistence.diagnostics import RuntimeDiagnosticSi
 from building_creator.blender.adapters.execution import BlenderExecutionAdapter,load_blueprint,load_plan
 from building_creator.application.services.building import BuildingService
 from building_creator.application.jobs.monitor import TaskMonitor
+from building_creator.application.services.cache import PlanCache
 
 _diagnostics=None
 _pending=set()
 _busy=0
 monitor=TaskMonitor()
+plan_cache=PlanCache()
 
 
 def diagnostics():
@@ -30,7 +32,7 @@ def service(scene=None):
     from building_creator.blender.adapters.assets import registry,source_snapshots
     assets=registry()
     return BuildingService(BlenderExecutionAdapter(scene),diagnostics(),assets=assets,
-                           asset_realizations=source_snapshots(assets),monitor=monitor)
+                           asset_realizations=source_snapshots(assets),monitor=monitor,cache=plan_cache)
 
 
 def building_ids(scene):
@@ -44,11 +46,17 @@ def building_ids(scene):
 
 @persistent
 def before_load(*args):
+    global plan_cache
     from building_creator.operators.jobs import cancel_all
     from building_creator.ui.panels.tasks import cancel_history_reads
     cancel_all()
     cancel_history_reads()
+    from building_creator.operators.presets import clear_requests
+    clear_requests()
     _pending.clear()
+    # A cancelled worker may still finish pure computation. It can only populate
+    # its old cache; no Blender IDs or results cross an undo/load boundary.
+    plan_cache=PlanCache()
 
 
 @persistent
@@ -129,7 +137,7 @@ def register():
 
 
 def unregister():
-    global _diagnostics
+    global _diagnostics,plan_cache
     for name in ('load_pre','undo_pre','redo_pre'):
         handlers=getattr(bpy.app.handlers,name)
         if before_load in handlers:
@@ -145,3 +153,4 @@ def unregister():
     if bpy.app.timers.is_registered(_initial_lifecycle):
         bpy.app.timers.unregister(_initial_lifecycle)
     _pending.clear(); _diagnostics=None
+    plan_cache=PlanCache()

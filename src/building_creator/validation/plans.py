@@ -23,6 +23,13 @@ def validate_plan(blueprint,plan):
             if 'smooth_faces' in g and (len(g['smooth_faces'])!=len(faces) or
                                        any(type(v) is not bool for v in g['smooth_faces'])):
                 raise ValueError('Invalid face shading data')
+            for key,size in (('corner_uvs',2),('corner_normals',3)):
+                if key in g:
+                    values=g[key]
+                    if len(values)!=len(faces) or any(len(items)!=len(face) or
+                        any(len(v)!=size or not all(math.isfinite(x) for x in v) for v in items)
+                        for face,items in zip(faces,values)):
+                        raise ValueError('Invalid face-corner data: '+key)
         elif g['kind']=='LIGHT':
             if not math.isfinite(g['energy']) or g['energy']<0:
                 raise ValueError('Invalid light energy')

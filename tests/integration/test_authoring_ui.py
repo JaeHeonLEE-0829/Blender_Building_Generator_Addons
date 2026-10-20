@@ -91,7 +91,17 @@ class AuthoringUITests(unittest.TestCase):
         self.assertEqual(self.blueprint.building_id,selected_id(bpy.context))
         self.assertEqual(self.scene,authoring_scene(bpy.context,self.blueprint.building_id))
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.inspect(kind='COMPONENT'))
+        from building_creator.operators import jobs
+        from types import SimpleNamespace
+        import time
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.action(action='PREVIEW'))
+        deadline=time.monotonic()+30
+        op=next(iter(jobs._active))
+        while jobs.generation_running():
+            self.assertLess(time.monotonic(),deadline)
+            op.modal(bpy.context,SimpleNamespace(type='TIMER',timer=op._timer))
+            time.sleep(.001)
+        self.assertEqual('SUCCESS',runtime.monitor.recent()[0]['state'])
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.action(action='RETURN_SOURCE'))
         self.assertEqual(self.scene,bpy.context.window.scene)
         clear_preview()
