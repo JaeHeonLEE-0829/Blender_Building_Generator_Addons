@@ -18,7 +18,8 @@ _active=set()
 
 
 def generation_running():
-    return bool(_active)
+    from building_creator.operators.city_jobs import running
+    return bool(_active) or running()
 
 
 def cancel_all():
@@ -98,7 +99,7 @@ class BC_OT_generate(bpy.types.Operator):
     create_profile: StringProperty(options={'SKIP_SAVE'})
 
     def execute(self,context):
-        if _active:
+        if generation_running():
             self.report({'WARNING'},'Building generation is already running / 건물 생성이 진행 중입니다')
             return {'CANCELLED'}
         self._timer=None; self._pool=None; self._guard=None; self._future=None
@@ -112,6 +113,15 @@ class BC_OT_generate(bpy.types.Operator):
             if self._scene is not context.scene:
                 context.window.scene=self._scene
             settings=self._scene.bc_settings
+            from building_creator.operators.city import selected
+            from building_creator.blender.adapters.city import load_city
+            city_root=selected(context)
+            city=load_city(self._scene)
+            if city and bid in city.data.get('designs',{}) and not self.new_building:
+                editing=city.data['placements'].get(self._scene.bc_city.editing_placement)
+                if (settings.building_id!=bid or not editing or editing['design_id']!=bid or
+                        (city_root and self._scene.bc_city.editing_placement!=city_root['bc_city_placement_id'])):
+                    raise ValueError('Choose This building / Shared design before editing / 도시 패널에서 수정 범위를 먼저 선택하세요')
             self._profile,self._seed=(self.create_profile or settings.profile),settings.seed
             self._preset=None
             if self.target_profile or self.preset_file:
@@ -207,6 +217,18 @@ class BC_OT_generate(bpy.types.Operator):
             self._blueprint,previous,plan,changes,self._context,
             cancelled=task.cancelled.is_set,progress=task.report)
         synchronize(settings,self._blueprint)
+        from building_creator.blender.adapters.city import source_scene
+        if source_scene(self._bid):
+            from building_creator.blender import city_catalog
+            city_catalog.invalidate()
+            task.report('THUMBNAIL')
+            yield
+            if not task.cancelled.is_set():
+                try:
+                    city_catalog.render_thumbnail(self._bid)
+                except Exception as exc:
+                    settings.last_message='설계 적용 완료 · 썸네일 갱신 실패: '+str(exc)
+            city_catalog.invalidate()
         if self.new_building:
             root=next((o for o in self._scene.objects if o.get('bc_building_id')==self._bid
                        and o.get('bc_semantic')=='BUILDING.MASSING'),None)

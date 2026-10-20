@@ -13,6 +13,9 @@ from building_creator.ui.localization.strings import tr
 
 def selected_id(context):
     scene=context.scene
+    obj=context.active_object
+    if obj and obj.get('bc_city_placement_id') and not obj.get('bc_city_preview'):
+        return obj.get('bc_city_design_id')
     preview_source=scene.get('bc_preview_source_id') if scene.get('bc_preview') else None
     if preview_source and load_blueprint(preview_source) is not None:
         return preview_source
@@ -33,6 +36,10 @@ def selected_id(context):
 
 def authoring_scene(context,bid=None):
     scene=context.scene
+    from building_creator.blender.adapters.city import load_city
+    city=load_city(scene)
+    if city and bid in city.data.get('designs',{}):
+        return scene
     if scene.get('bc_preview'):
         source=bpy.data.scenes.get(scene.get('bc_preview_source_scene',''))
         if source is not None:

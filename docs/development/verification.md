@@ -23,3 +23,8 @@ the save/cancel dialog with Blender's real event loop.
 For the versioned surface system, image channels, trim sharing and revised foliage,
 see [surfaces](surfaces.md), `test_surfaces.py` in both test suites, and the isolated
 `tests/integration/surface_gallery.py` rendering harness.
+
+For editable, shared-design city placement, see [city layout](city-layout.md).
+`test_city.py` checks transactions and persistence, `city_gui.py` runs real UI
+events in an isolated Blender, and `city_performance.py` measures repeated and
+mixed-design placement separately.

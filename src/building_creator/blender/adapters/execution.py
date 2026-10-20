@@ -155,6 +155,10 @@ class BlenderExecutionAdapter:
         self._touched={}
 
     def objects(self,bid):
+        from building_creator.blender.adapters.city import source_scene
+        library=source_scene(bid)
+        if library is not None:
+            self.scene=library
         return [o for o in self.scene.objects if o.get('bc_building_id')==bid and o not in self.pending_delete]
 
     def bindings(self,bid):
@@ -168,6 +172,12 @@ class BlenderExecutionAdapter:
     def bindings_steps(self,bid,time_budget=.012):
         result=[]; clock=time.monotonic()
         objects=[o for o in self.objects(bid) if 'bc_component_id' in o]
+        if self.scene.get('bc_city_design_id'):
+            # An unused library Scene is not evaluated by the visible viewport
+            # after reopening. Its matrix_world can still be identity although
+            # its saved local transform is correct. Evaluate before observing.
+            main_thread(); self.scene.view_layers[0].update()
+            yield 0,len(objects)
         for index,o in enumerate(objects):
             result.append({'component_id':o['bc_component_id'],'plan_hash':o.get('bc_plan_hash'),
                  'realized_hash':o.get('bc_realized_hash'),'actual_hash':digest(object_facts(o)),
@@ -275,6 +285,9 @@ class BlenderExecutionAdapter:
                 self.pending_delete.append(obj)
             return
         payload=change.after.payload; c=payload['component']; geometry=payload['geometry']
+        if self.scene.get('bc_city_design_id') and c['state']['generation']=='DETACHED':
+            # Detached user objects stay in their original scene, outside instances.
+            return
         if obj and c['state']['generation']=='DETACHED':
             obj['bc_detached']=True
             obj['bc_plan_hash']=change.after.hash
@@ -349,7 +362,9 @@ class BlenderExecutionAdapter:
         data['bc_owned']=True
         if obj is None:
             obj=bpy.data.objects.new(c['semantic'],data)
-            self.scene.collection.objects.link(obj)
+            from building_creator.blender.adapters.city import source_collection
+            collection=source_collection(bid) if self.scene.get('bc_city_design_id') else self.scene.collection
+            collection.objects.link(obj)
         else:
             obj.data=data
         transform=c['transform']
@@ -542,6 +557,9 @@ class BlenderExecutionAdapter:
         self.pending_delete=[]
         yield from self._release_snapshot_steps(time_budget)
         self.mutating=False
+        if self.scene.get('bc_city_design_id'):
+            from building_creator.blender import city_catalog
+            city_catalog.invalidate()
 
     def restore(self,snapshot,context):
         self._drain(self.restore_steps(snapshot,context))

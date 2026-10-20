@@ -11,6 +11,11 @@ _synchronizing=0
 _requests={}
 
 
+def save_design(blueprint,name):
+    """Shared save/discard/cancel flow for profile and city editor transitions."""
+    return presets.save(capture_preset(blueprint,name))
+
+
 def set_profile(settings,value):
     global _synchronizing
     _synchronizing+=1
@@ -161,7 +166,7 @@ class BC_OT_design_transition(bpy.types.Operator):
             else:
                 presets.read(self.preset_path)
             if self.save_before=='SAVE':
-                path=presets.save(capture_preset(pending,self.preset_name))
+                path=save_design(pending,self.preset_name)
                 scene.bc_settings.building_preset=path.name
             result=bpy.ops.building_creator.generate(target_profile=self.target_profile,
                 preset_file=self.preset_path,expected_hash=source.hash,target_building=source.building_id)

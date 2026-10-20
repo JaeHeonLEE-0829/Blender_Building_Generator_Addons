@@ -49,6 +49,19 @@ class BC_PT_building(bpy.types.Panel):
             layout.label(text='미리보기 장면 · 편집 장면으로 돌아가세요' if ko else 'Preview scene · return to edit',icon='INFO')
             layout.operator('building_creator.action',text='편집 장면으로 돌아가기' if ko else 'Return to authoring').action='RETURN_SOURCE'
             return
+        from building_creator.blender.adapters.city import load_city
+        city=load_city(context.scene)
+        if city and bid in city.data.get('designs',{}):
+            from building_creator.operators.city import selected
+            root=selected(context)
+            edit=city.data['placements'].get(context.scene.bc_city.editing_placement)
+            if (not edit or edit['design_id']!=bid or
+                    (root and root['bc_city_placement_id']!=context.scene.bc_city.editing_placement)):
+                layout.label(text='도시 패널에서 건물을 선택하고 수정 범위를 지정하세요.',icon='INFO')
+                return
+            layout.label(text='수정 범위: '+('이 건물만' if context.scene.bc_city.edit_scope=='ONE' else '같은 설계 전체'),icon='LINKED')
+        elif context.scene.get('bc_city_design_id'):
+            layout.label(text='공유 설계 원본 · 모든 연결 배치에 반영됩니다.',icon='LINKED')
         if settings.building_id!=bid:
             layout.operator('building_creator.design_load',text='선택 건물 설정 불러오기' if ko else 'Load selected building settings',icon='IMPORT')
             return
