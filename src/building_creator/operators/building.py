@@ -145,6 +145,10 @@ class BC_OT_action(bpy.types.Operator):
     target_property: StringProperty()
 
     def execute(self,context):
+        from building_creator.operators.jobs import generation_running
+        if generation_running():
+            self.report({'WARNING'},'Wait for the active job or cancel it / 진행 중인 작업을 완료하거나 취소하세요')
+            return {'CANCELLED'}
         bid=selected_id(context); work_scene=authoring_scene(context,bid)
         settings=work_scene.bc_settings; diag=runtime.diagnostics()
         try:
@@ -358,6 +362,10 @@ class BC_OT_json(bpy.types.Operator):
         self.layout.prop(self,'payload',text='JSON')
 
     def execute(self,context):
+        from building_creator.operators.jobs import generation_running
+        if generation_running():
+            self.report({'WARNING'},'Wait for the active job or cancel it / 진행 중인 작업을 완료하거나 취소하세요')
+            return {'CANCELLED'}
         bid=self.building_id or selected_id(context)
         try:
             values=json.loads(self.payload)
@@ -451,6 +459,10 @@ class BC_OT_export(bpy.types.Operator):
 
     def execute(self,context):
         from building_creator.blender.adapters.export import export_building
+        from building_creator.operators.jobs import generation_running
+        if generation_running():
+            self.report({'WARNING'},'Wait for the active job or cancel it / 진행 중인 작업을 완료하거나 취소하세요')
+            return {'CANCELLED'}
         try:
             export_building(context.scene,selected_id(context),self.filepath,self.format,runtime.diagnostics())
         except Exception as exc:

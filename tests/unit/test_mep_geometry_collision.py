@@ -22,7 +22,7 @@ def route_payload(plan):
 
 def collision_bounds(plan):
     return [bounds for c in plan.components if c.payload['component']['component_type'] in
-            ('MASSING','FACADE','OPENING','EXTERIOR_STRUCTURE','RAILING')
+            ('MASSING','FACADE','OPENING','EXTERIOR_STRUCTURE','RAILING','ROOF')
             for _,bounds in mesh_collision_regions(c.payload['component'],c.payload['geometry'])]
 
 
@@ -56,6 +56,22 @@ class GeneratedCollisionTests(unittest.TestCase):
                 bp=create_blueprint(parameters={**parameters,'vegetation.count':0})
                 plan=generated(bp); points=route_payload(plan)['geometry']['evidence']['route_graph']['nodes']
                 self.assertTrue(all(not blocked(a,b,collision_bounds(plan),.06) for a,b in zip(points,points[1:])))
+
+    def test_roof_pipe_and_support_clearance_for_all_reference_profiles(self):
+        for profile in ('APARTMENT','HOUSE','FACTORY'):
+            for parameters in ({},{'site.orientation':35},{'building.archetype':'L'},
+                               {'site.width':6,'site.depth':4,'site.polygon':[[-3,-2],[3,-2],[3,2],[-3,2]],
+                                'building.floor_count':1,'facade.bays':1,'balcony.enabled':False}):
+                with self.subTest(profile=profile,parameters=parameters):
+                    plan=generated(create_blueprint(profile,parameters={**parameters,'vegetation.count':0}))
+                    payload=route_payload(plan)
+                    points=payload['geometry']['evidence']['route_graph']['nodes']
+                    roofs=[b for c in plan.components if c.payload['component']['component_type']=='ROOF'
+                           for _,b in mesh_collision_regions(c.payload['component'],c.payload['geometry'])]
+                    self.assertTrue(roofs)
+                    self.assertTrue(all(not blocked(a,b,roofs,.06) for a,b in zip(points,points[1:])))
+                    self.assertTrue(all(not blocked(p,p,roofs,(.1**2+.06**2+.03**2)**.5)
+                                        for p in payload['geometry']['evidence']['supports']))
 
     def test_explicit_window_port_has_only_local_connection_aperture(self):
         def edit(doc):

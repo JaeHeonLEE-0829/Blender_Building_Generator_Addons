@@ -40,10 +40,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotEqual(bp.building_id,preview_plan.building_id)
         self.assertTrue(preview['bc_preview']); self.assertEqual(bp.building_id,preview['bc_preview_source_id'])
         self.assertEqual(self.scene.name,preview['bc_preview_source_scene']); self.assertEqual(count,len(self.scene.objects))
-        self.assertIn(user,preview.objects)
+        self.assertIn(user,preview.objects[:])
         self.assertEqual(original,load_blueprint(bp.building_id).hash)
         clear_preview()
-        self.assertIn(user,self.scene.objects); self.assertIn(user,bpy.data.objects[:])
+        self.assertIn(user,self.scene.objects[:]); self.assertIn(user,bpy.data.objects[:])
         self.assertEqual(original,load_blueprint(bp.building_id).hash)
         bpy.data.objects.remove(user,do_unlink=True)
 

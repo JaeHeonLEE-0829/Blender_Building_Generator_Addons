@@ -104,6 +104,29 @@ class AuthoringUITests(unittest.TestCase):
             component_edit(detached,cid,'SEED_LOCK')
         self.assertEqual(before,detached.hash)
 
+    def test_controls_preserve_unedited_defaults_and_configured_roof_volumes(self):
+        from building_creator.blender.property_groups.settings import parameter_values
+        parameters=self.blueprint.to_dict()['parameters']
+        self.assertEqual(parameters,{**parameters,**parameter_values(self.scene.bc_settings,parameters)})
+        def legacy_parameters(document):
+            document['parameters'].pop('material.roughness',None)
+            for profile in document['extensions']['org.buildingcreator.profiles']['documents']:
+                profile['parameters'].pop('material.roughness',None)
+        legacy=self.blueprint.edited(legacy_parameters)
+        synchronize(self.scene.bc_settings,legacy)
+        parameters=legacy.to_dict()['parameters']
+        self.assertNotIn('material.roughness',parameter_values(self.scene.bc_settings,parameters))
+        edited=self.blueprint.edited(lambda d:d['parameters'].update({
+            'massing.penthouse':{'width':3,'depth':2,'height':2}}))
+        synchronize(self.scene.bc_settings,edited)
+        self.assertTrue(self.scene.bc_settings.penthouse)
+        baseline=edited.to_dict()['parameters']
+        self.assertEqual(baseline['massing.penthouse'],parameter_values(self.scene.bc_settings,baseline)['massing.penthouse'])
+        self.scene.bc_settings.penthouse=False
+        self.assertIs(False,parameter_values(self.scene.bc_settings,baseline)['massing.penthouse'])
+        synchronize(self.scene.bc_settings,self.blueprint)
+        self.assertFalse(self.scene.bc_settings.penthouse)
+
     def test_rule_editor_commits_rules_and_realized_plan(self):
         import json
         from building_creator.core.values import stable_id

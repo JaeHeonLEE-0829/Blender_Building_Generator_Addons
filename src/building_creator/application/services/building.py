@@ -10,11 +10,14 @@ from building_creator.validation.plans import validate_plan
 from building_creator.core.semantic.spatial import transform_point
 from building_creator.core.blueprint.model import BuildingBlueprint
 from building_creator.core.values import digest,stable_id,Transform,canonical_json
+from building_creator.application.jobs.monitor import observe
+from building_creator.application.services.transaction import Cancelled
 
 
 class BuildingService:
-    def __init__(self,adapter,diagnostics,generator=None,assets=None,events=None,cache=None,asset_realizations=None):
+    def __init__(self,adapter,diagnostics,generator=None,assets=None,events=None,cache=None,asset_realizations=None,monitor=None):
         self.adapter=adapter; self.diagnostics=diagnostics
+        self.monitor=monitor
         from building_creator.application.services.extensions import generator as extension_generator,asset_providers
         self.generator=generator or extension_generator()
         self.assets=assets or AssetRegistry()
@@ -29,7 +32,25 @@ class BuildingService:
         from building_creator.sdk import runtime_registry
         self._cacheable=generator is None and not runtime_registry.implementations('GENERATOR')
 
-    def prepare(self,blueprint,previous=None):
+    def prepare(self,blueprint,previous=None,*,progress=None,cancelled=lambda:False):
+        if self.monitor is None or progress is not None:
+            return self._prepare(blueprint,previous,progress=progress,cancelled=cancelled)
+        task=self.monitor.begin(self.diagnostics.job(self.diagnostics.operation(blueprint.building_id)),
+                                '변경 계획 미리보기 / Plan preview',self.diagnostics)
+        try:
+            result=self._prepare(blueprint,previous,progress=task.report,cancelled=cancelled)
+        except Exception as exc:
+            task.finish('CANCELLED' if isinstance(exc,Cancelled) else 'FAILED',str(exc))
+            raise
+        task.finish('SUCCESS')
+        return result
+
+    def _prepare(self,blueprint,previous=None,*,progress=None,cancelled=lambda:False):
+        def phase(stage):
+            if cancelled():
+                raise Cancelled('Operation cancelled')
+            observe(progress,stage)
+        phase('VALIDATE_INPUT')
         if blueprint.read_only:
             raise ValueError('Future Blueprint is read-only')
         validate(blueprint.to_dict(),'blueprint')
@@ -45,7 +66,9 @@ class BuildingService:
         for distribution in distribution_documents():
             document['distributions'].setdefault(distribution['distribution_id'],distribution)
         blueprint=BuildingBlueprint(document)
+        phase('COMPILE')
         compiled=compile_blueprint(blueprint)
+        phase('ASSETS')
         compiled,asset_geometry=self.resolve_assets(compiled)
         if 'org.buildingcreator.authoring' in compiled.to_dict().get('extensions',{}):
             document=compiled.to_dict()
@@ -63,6 +86,7 @@ class BuildingService:
         cache_key=digest([compiled.hash,asset_geometry])
         plan=self.cache.get(cache_key) if self._cacheable else None
         if plan is None:
+            phase('PLAN')
             plan=self.generator.generate(GenerationContext(compiled,asset_geometry=tuple(
                 (cid,canonical_json(geometry)) for cid,geometry in sorted(asset_geometry.items()))))
             if self._cacheable:
@@ -84,8 +108,13 @@ class BuildingService:
                     c=PlannedComponent.create(component,geometry)
                 protected.append(c)
             plan=GenerationPlan(plan.building_id,plan.input_hash,tuple(protected))
+        phase('VALIDATE_PLAN')
         validate_plan(compiled,plan)
-        return compiled,plan,PlanDiffService().diff(previous,plan)
+        phase('DIFF')
+        changes=PlanDiffService().diff(previous,plan)
+        if cancelled():
+            raise Cancelled('Operation cancelled')
+        return compiled,plan,changes
 
     def resolve_assets(self,blueprint):
         """Resolve semantic ports before route planning; instance IDs never alias asset IDs."""
@@ -170,8 +199,24 @@ class BuildingService:
 
     def generate(self,blueprint,previous=None,cancelled=lambda:False):
         ctx=self.diagnostics.operation(blueprint.building_id)
+        task=(self.monitor.begin(ctx,'건물 작업 / Building operation',self.diagnostics)
+              if self.monitor is not None else None)
+        try:
+            result=self._generate(blueprint,previous,ctx,cancelled,task.report if task else None)
+        except Exception as exc:
+            if task:
+                outcome=getattr(exc,'receipt',{}).get('outcome')
+                task.finish('CANCELLED' if isinstance(exc,Cancelled) or outcome=='CANCELLED' else
+                            'ROLLED_BACK' if outcome=='ROLLED_BACK' else 'FAILED',str(exc))
+            raise
+        if task:
+            task.finish('SUCCESS')
+        return result
+
+    def _generate(self,blueprint,previous,ctx,cancelled,progress):
         self.diagnostics.trace('GENERATION.BEGIN',ctx,{'blueprint_hash':blueprint.hash})
         if previous:
+            observe(progress,'PREFLIGHT')
             issues=reconcile(previous,self.adapter.bindings(blueprint.building_id))
             if issues:
                 root=None
@@ -182,9 +227,11 @@ class BuildingService:
                 error.diagnostic_context=ctx; error.diagnostic_id=root
                 raise error
         try:
-            compiled,plan,changes=self.prepare(blueprint,previous)
+            # The synchronous API returns cancellation through a transaction receipt.
+            # Modal callers use prepare() directly for cancellation before scene work.
+            compiled,plan,changes=self._prepare(blueprint,previous,progress=progress)
             self.diagnostics.trace('GENERATION.PLAN',ctx,{'hash':plan.hash,'count':len(plan.components)})
-            receipt=BuildingTransaction(self.adapter,self.diagnostics).execute(compiled,previous,plan,changes,ctx,cancelled)
+            receipt=BuildingTransaction(self.adapter,self.diagnostics).execute(compiled,previous,plan,changes,ctx,cancelled,progress=progress)
             try:
                 self.events.publish('building.committed',{'building_id':compiled.building_id,
                     'blueprint_hash':compiled.hash,'plan_hash':plan.hash,'receipt':receipt})

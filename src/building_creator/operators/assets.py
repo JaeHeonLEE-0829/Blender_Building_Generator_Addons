@@ -30,6 +30,10 @@ class BC_OT_register_asset(bpy.types.Operator):
         self.layout.label(text='Source geometry is copied / 원본 형상은 복사됩니다')
 
     def execute(self,context):
+        from building_creator.operators.jobs import generation_running
+        if generation_running():
+            self.report({'WARNING'},'Wait for the active job or cancel it / 진행 중인 작업을 완료하거나 취소하세요')
+            return {'CANCELLED'}
         try:
             source=context.scene.bc_settings.asset_source or context.active_object
             asset=capture_asset(source,self.semantic,self.asset_type,

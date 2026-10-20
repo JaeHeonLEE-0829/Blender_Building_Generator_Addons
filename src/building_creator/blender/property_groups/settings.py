@@ -101,6 +101,33 @@ class BCSettings(bpy.types.PropertyGroup):
     color: FloatVectorProperty(name='Wall color / 외벽 색상',description='Base wall color / 기본 외벽 색상입니다',size=4,subtype='COLOR',default=(.62,.64,.67,1),min=0,max=1)
     damage: BoolProperty(name='Damage layer / 손상 레이어',description='Enable authored non-destructive damage / 비파괴 손상 레이어를 활성화합니다',default=False)
     mode: EnumProperty(name='Authoring mode / 제작 모드',description='AUTO regenerates procedural slots; EXACT/MANUAL preserve explicit authored state / AUTO는 절차 생성을 갱신하고 EXACT·MANUAL은 명시 상태를 보존합니다',items=[('AUTO','Auto / 자동',''),('EXACT','Exact / 정확 지정',''),('MANUAL','Manual / 수동','')])
+    design_tab: EnumProperty(items=[('BUILDING','건물 / Building',''),('OPENINGS','창문·문 / Windows & doors',''),
+        ('ROOF','옥상 / Rooftop',''),('LANDSCAPE','조경 / Landscape',''),('SURFACE','벽·재질 / Walls & materials',''),
+        ('FINISH','조명·내보내기 / Lights & export','')],default='BUILDING')
+    show_control_help: BoolProperty(default=True)
+    roof_design: EnumProperty(items=[('MINIMAL','기본 / Minimal',''),('RESIDENTIAL','주거형 / Residential',''),
+                                    ('SERVICE','설비형 / Service','')],default='MINIMAL')
+    roof_access: BoolProperty(default=True)
+    roof_tank: BoolProperty(default=True)
+    roof_equipment: IntProperty(default=3,min=0,max=12)
+    roof_screens: BoolProperty(default=False)
+    roof_walkway: BoolProperty(default=True)
+    vegetation_style: EnumProperty(items=[('CLASSIC','기존 단순형 / Classic',''),('URBAN','도시형 / Urban','')],default='CLASSIC')
+    vegetation_layout: EnumProperty(items=[('SCATTER','자유 배치 / Scatter',''),('STREET','가로변 / Street','')],default='SCATTER')
+    vegetation_scale: FloatProperty(default=1,min=.25,max=3)
+    vegetation_variation: FloatProperty(default=.18,min=0,max=.35,subtype='FACTOR')
+    vegetation_palette: EnumProperty(items=[('CITY','도시 청록 / City green',''),('GARDEN','정원 녹색 / Garden',''),
+                                           ('AUTUMN','가을 / Autumn','')],default='CITY')
+    vegetation_quality: EnumProperty(items=[('STANDARD','표준 / Standard',''),('LOW','게임용 간소화 / Low','')],default='STANDARD')
+    glass_color: FloatVectorProperty(size=4,subtype='COLOR',default=(.08,.17,.23,1),min=0,max=1)
+    frame_color: FloatVectorProperty(size=4,subtype='COLOR',default=(.16,.18,.2,1),min=0,max=1)
+    roof_color: FloatVectorProperty(size=4,subtype='COLOR',default=(.25,.2,.18,1),min=0,max=1)
+    wall_roughness: FloatProperty(default=.65,min=0,max=1)
+    glass_roughness: FloatProperty(default=.15,min=0,max=1)
+    wall_texture: EnumProperty(items=[('SMOOTH','기본 도장 / Smooth',''),('PLASTER','미장 / Plaster',''),
+                                     ('BRICK','벽돌 / Brick','')],default='SMOOTH')
+    texture_scale: FloatProperty(default=6,min=.1,max=100)
+    texture_strength: FloatProperty(default=.25,min=0,max=1)
     help_detail: EnumProperty(items=[('BRIEF','Brief / 간략',''),('DETAILED','Detailed / 자세히','')])
     search: StringProperty()
     bookmarks: StringProperty(default='[]')
@@ -126,11 +153,33 @@ PARAMETERS={'floors':'building.floor_count','floor_height':'building.floor_heigh
             'material_mapping':'material.mapping','material_roughness':'material.roughness','material_metallic':'material.metallic',
             'aging_kind':'aging.kind','vegetation_spacing':'vegetation.spacing','vegetation_setback':'vegetation.setback',
             'window_glow':'lighting.window_glow','destruction_state':'destruction.state','destruction_severity':'destruction.severity'}
+PARAMETERS.update({'roof_design':'roof.design','roof_access':'roof.access','roof_tank':'roof.tank',
+    'roof_equipment':'roof.equipment_count','roof_screens':'roof.screens','roof_walkway':'roof.walkway',
+    'vegetation_style':'vegetation.style','vegetation_layout':'vegetation.layout','vegetation_scale':'vegetation.scale',
+    'vegetation_variation':'vegetation.variation','vegetation_palette':'vegetation.palette','vegetation_quality':'vegetation.quality',
+    'glass_color':'material.glass_color','frame_color':'material.frame_color','roof_color':'material.roof_color',
+    'wall_roughness':'material.wall_roughness','glass_roughness':'material.glass_roughness',
+    'wall_texture':'material.wall_texture','texture_scale':'material.texture_scale','texture_strength':'material.texture_strength'})
+
+from building_creator.ui.controls import CONTROLS
+for _field,_words in CONTROLS.items():
+    if _field in BCSettings.__annotations__:
+        BCSettings.__annotations__[_field].keywords['description']=_words[3]+' / '+_words[2]
+
+
+def _fallback(settings,prop,parameters):
+    if prop in ('wall_roughness','glass_roughness') and 'material.roughness' in parameters:
+        return parameters['material.roughness']
+    if prop=='roof_screens':
+        return parameters.get('roof.design')=='SERVICE'
+    definition=settings.bl_rna.properties[prop]
+    return list(definition.default_array) if getattr(definition,'is_array',False) else definition.default
 
 
 def parameter_values(settings,baseline=None):
     import struct
-    values={key:list(getattr(settings,prop)) if prop=='color' else getattr(settings,prop) for prop,key in PARAMETERS.items()}
+    values={key:list(getattr(settings,prop)) if getattr(settings.bl_rna.properties[prop],'is_array',False)
+            else getattr(settings,prop) for prop,key in PARAMETERS.items()}
     def proxy(value):
         if isinstance(value,list):
             return [proxy(v) for v in value]
@@ -138,6 +187,18 @@ def parameter_values(settings,baseline=None):
     for key,original in (baseline or {}).items():
         if key in values and values[key]==proxy(original):
             values[key]=original
+        elif key in ('massing.podium','massing.mechanical','massing.penthouse') and isinstance(original,dict):
+            if values[key]:
+                values[key]=original
+    # Unexposed per-role defaults (e.g. glass roughness) are not global overrides.
+    # Merely reopening a building must not turn untouched controls into edits.
+    if baseline is not None:
+        for prop,key in PARAMETERS.items():
+            if key not in baseline:
+                if prop=='roof_screens' and settings.roof_design!=baseline.get('roof.design','MINIMAL'):
+                    continue
+                if values[key]==proxy(_fallback(settings,prop,baseline)):
+                    values.pop(key)
     return values
 
 
@@ -146,7 +207,12 @@ def synchronize(settings,blueprint):
     p=blueprint.to_dict()['parameters']
     for prop,key in PARAMETERS.items():
         if key in p:
-            setattr(settings,prop,p[key])
+            value=p[key]
+            if prop in ('podium','mechanical','penthouse'):
+                value=bool(value)
+            setattr(settings,prop,value)
+        else:
+            setattr(settings,prop,_fallback(settings,prop,p))
 
 
 def reset_setting(settings,prop):

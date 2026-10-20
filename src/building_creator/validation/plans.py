@@ -20,6 +20,9 @@ def validate_plan(blueprint,plan):
                 raise ValueError('Invalid face topology')
             if any(i<0 or i>=len(g['materials']) for i in g['face_materials']):
                 raise ValueError('Invalid material binding')
+            if 'smooth_faces' in g and (len(g['smooth_faces'])!=len(faces) or
+                                       any(type(v) is not bool for v in g['smooth_faces'])):
+                raise ValueError('Invalid face shading data')
         elif g['kind']=='LIGHT':
             if not math.isfinite(g['energy']) or g['energy']<0:
                 raise ValueError('Invalid light energy')

@@ -5,7 +5,8 @@ import math
 
 
 def blocked(a, b, obstacles, padding=0):
-    for low, high in obstacles:
+    for obstacle in obstacles:
+        low,high=obstacle
         enter, leave = 0., 1.
         for i in range(3):
             lo, hi = low[i]-padding, high[i]+padding
@@ -17,7 +18,8 @@ def blocked(a, b, obstacles, padding=0):
                 t0, t1 = sorted(((lo-a[i])/(b[i]-a[i]), (hi-a[i])/(b[i]-a[i])))
                 enter, leave = max(enter,t0), min(leave,t1)
         if enter < leave and leave > 0 and enter < 1:
-            return True
+            if not hasattr(obstacle,'intersects') or obstacle.intersects(a,b,padding):
+                return True
     return False
 
 

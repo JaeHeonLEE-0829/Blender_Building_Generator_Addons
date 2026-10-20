@@ -305,7 +305,7 @@ class Diagnostics:
                          f"{incident['affected_count']} affected ({incident['incident_id']})")
         return '\n'.join(lines)
 
-    def export(self, path, manifests=None, environment=None, addon_version='0.7.2',
+    def export(self, path, manifests=None, environment=None, addon_version='0.7.4',
                blender_version='unavailable', context=None):
         """Write only generated text evidence, never follow source paths or read assets."""
         entries = []

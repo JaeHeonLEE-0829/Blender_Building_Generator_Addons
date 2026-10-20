@@ -41,7 +41,7 @@ def default_parameters(profile='APARTMENT', *, seed=1):
        'building.floor_count':defaults['floors'],'building.floor_height':defaults['height'],
        'site.width':defaults['width'],'site.depth':defaults['depth'],'facade.bays':defaults['bays'],
        'roof.slope':32 if 'ROOF_PITCHED' in defaults['capabilities'] else 0,
-       'balcony.enabled':profile=='APARTMENT','vegetation.count':4,'lighting.energy':80,
+       'balcony.enabled':profile=='APARTMENT','vegetation.count':8 if profile=='APARTMENT' else 4,'lighting.energy':80,
        'aging.strength':.15,'material.style':'HYBRID','material.color':[.62,.64,.67,1],
        'destruction.enabled':False,'authoring.mode':'AUTO','optimization.component_budget':5000,
        'optimization.allow_large_generation':False}
@@ -58,6 +58,13 @@ def default_parameters(profile='APARTMENT', *, seed=1):
               'material.mapping':'OBJECT','material.roughness':.65,'material.metallic':0.,
               'aging.kind':'DIRT','vegetation.spacing':1.2,'vegetation.setback':1.2,
               'lighting.window_glow':.25,'destruction.state':'SURFACE','destruction.severity':.5})
+    p.update({'roof.design':'RESIDENTIAL' if profile=='APARTMENT' else 'MINIMAL',
+              'vegetation.style':'URBAN' if profile=='APARTMENT' else 'CLASSIC',
+              'vegetation.layout':'STREET' if profile=='APARTMENT' else 'SCATTER',
+              'vegetation.palette':'CITY','vegetation.scale':1.,'vegetation.variation':.18,
+              'vegetation.quality':'STANDARD'})
+    if profile=='APARTMENT':
+        p['material.roof_color']=[.23,.29,.31,1]
     return p
 
 
@@ -70,7 +77,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     """
     p=default_parameters(profile,seed=seed)
     defaults=PROFILES[profile]
-    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.0.0','kind':'BUILDING_TYPE',
+    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.1.0','kind':'BUILDING_TYPE',
                   'priority':100,'enabled':True,'display_name':profile,'capabilities':defaults['capabilities'],
                   'parameters':p}
     layers=[base_profile,*profile_layers]
@@ -79,7 +86,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     bid=building_id or new_id('bldg')
     now=datetime.now(timezone.utc).isoformat()
     doc={'$schema':'building-creator://schema/blueprint/1.0','schema_version':'1.0.0',
-         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.3','generator_api_version':1,
+         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.4','generator_api_version':1,
          'asset_schema_version':'1.0.0','plugin_sdk_version':'1.0.0'},
          'metadata':{'display_name':profile.title(),'created_at':now,'modified_at':now},
          'coordinate_system':{'unit':'METER','up_axis':'+Z','front_axis':'-Y','right_axis':'+X','handedness':'RIGHT_HANDED'},
@@ -267,14 +274,20 @@ def compile_blueprint(blueprint):
         add('porch','EXTERIOR_STRUCTURE','EXTERIOR.PORCH','EXTERIOR',door_id,(pos[0]+normal[0],pos[1]+normal[1],0),angle=front_angle,
             params={'width_m':3,'depth_m':2,'stairs':True})
     # Place equipment inside an actual footprint edge, then rotate its frame to that edge.
-    roof_inset=setback(polygon,min(.7,width/10,depth/10))
+    roof_inset=setback(polygon,min(1.,width/3,depth/3))
     fixture_xy=[sum(point[axis] for point in roof_inset[:2])/2 for axis in (0,1)]
     roof_local_y=-fixture_xy[0]*math.sin(orientation)+fixture_xy[1]*math.cos(orientation)
     roof_local_ys=[-point[0]*math.sin(orientation)+point[1]*math.cos(orientation) for point in polygon]
     roof_ridge=(min(roof_local_ys)+max(roof_local_ys))/2
     roof_extent=(max(roof_local_ys)-min(roof_local_ys))/2
-    fixture_rise=(max(0,roof_extent-abs(roof_local_y-roof_ridge))*math.tan(math.radians(p['roof.slope']))
-                  *max(.2,1-p.get('massing.taper',0))) if p['roof.slope'] else 0
+    envelope_scale=max(.2,1-p.get('massing.taper',0))
+    if p['roof.slope']:
+        # Mount above the highest roof point beneath the equipment footprint.
+        near_ridge=max(0,abs(roof_local_y-roof_ridge)-.5)
+        fixture_rise=(.18+max(0,roof_extent-near_ridge)*math.tan(math.radians(p['roof.slope'])))*envelope_scale
+    else:
+        minimum=min(x+y for x,y in polygon)
+        fixture_rise=(.18+(sum(fixture_xy)+1-minimum)*math.tan(math.radians(1)))*envelope_scale
     fixture_kind=p.get('fixture.type','AC').upper()
     fixture_types={'AC':('FIXTURE.AC','DRAIN','PIPE'),
                    'VENT':('FIXTURE.VENT.INDUSTRIAL' if profile=='FACTORY' else 'FIXTURE.VENT','AIR','DUCT'),
@@ -284,7 +297,7 @@ def compile_blueprint(blueprint):
     if fixture_kind not in fixture_types:
         raise ValueError('Unsupported fixture type: '+fixture_kind)
     fixture_semantic,port_type,route_type=fixture_types[fixture_kind]
-    fixture_host=roof; fixture_position=(*fixture_xy,floors*fh+fixture_rise+.4)
+    fixture_host=roof; fixture_position=(*fixture_xy,floors*fh+fixture_rise+.45)
     if fixture_kind in ('METER','CCTV'):
         fixture_host=stable_id('cmp',bid,'facade.front')
         mount_u=-front_width/2+.3
@@ -296,8 +309,32 @@ def compile_blueprint(blueprint):
     if not protected(fixture,'FIXTURES'):
         components[fixture]['ports']=[{'port_id':port,'type':port_type,'transform':Transform((0,-.3,0),space='LOCAL').to_dict(),
                                        'direction':[0,-1,0],'required':True,'compatible_route_types':[route_type]}]
+    from building_creator.profiles.roof import layout as roof_layout
+    shift=p.get('massing.offset',0)*floors
+    fixture_center=components[fixture]['transform']['position']
+    reserved=[[[fixture_center[0]-shift+dx,fixture_center[1]+dy] for dx,dy in
+               ((-1.2,-1.2),(1.2,-1.2),(1.2,1.2),(-1.2,1.2))]]
+    for volume in components.values():
+        if volume['parameters'].get('detail_volume'):
+            base=volume['transform']['position'][2]
+            height=volume['parameters']['floor_count']*volume['parameters']['floor_height_m']
+            if base+height>floors*fh:
+                reserved.append([[x-shift,y] for x,y in volume['parameters']['polygon']])
+    design=roof_layout(polygon,p,reserved=reserved)
+    for item in design['items']:
+        params={'roof_detail_kind':item['kind'],**{k:v for k,v in item.items()
+                                                 if k not in ('slot','kind','xy','rise')}}
+        if item['kind']=='WALKWAY':
+            params['tiles']=[[x*envelope_scale,y*envelope_scale,z] for x,y,z in params['tiles']]
+        add('roof.design.'+item['slot'],'EXTERIOR_STRUCTURE','ROOF.'+item['kind'],'ROOF',roof,
+            (*item['xy'],floors*fh+item['rise']),
+            angle=0 if item['kind']=='WALKWAY' else item['angle'],params=params)
+    doc['extensions']['org.buildingcreator.authoring']['roof_layout']={
+        'version':1,'design':design['design'],'omitted':design['omitted'],'reason':design['reason'],
+        'placed':len(design['items'])}
     target_port=stable_id('port',footprint,'drain_outlet')
-    exterior_corner=(polygon[1][0]+normal[0]*.8,polygon[1][1]+normal[1]*.8)
+    exterior_corner=(polygon[1][0]+normal[0]*.8+math.cos(front_angle)*.35,
+                     polygon[1][1]+normal[1]*.8+math.sin(front_angle)*.35)
     envelope_points=list(polygon)
     for component in components.values():
         if component['parameters'].get('detail_volume'):
@@ -320,15 +357,32 @@ def compile_blueprint(blueprint):
             if 'mep.'+name in p:
                 route_component['parameters'][name]=p['mep.'+name]
     from building_creator.generators.vegetation.placement import scatter
+    from building_creator.generators.vegetation.urban import validate_style
     from building_creator.core.semantic.spatial import clearance_bounds
+    urban=validate_style(p)=='URBAN'
+    plant_scale=p.get('vegetation.scale',1.)
+    variation=p.get('vegetation.variation',.18)
+    max_scale=plant_scale*(1+variation)
+    radius=1.65*max_scale if urban else .55
     placement=scatter(polygon,int(p.get('vegetation.count',0)),seed=seed_for(seed,'vegetation'),
         surfaces=p.get('vegetation.surfaces',()),
         clearances=[clearance_bounds(host,clearance) for host in components.values() for clearance in host['clearances']],
-        spacing=p.get('vegetation.spacing',1.2),setback=p.get('vegetation.setback',1.2),
+        spacing=max(p.get('vegetation.spacing',1.2),radius*2+.2) if urban else p.get('vegetation.spacing',1.2),
+        radius=radius,height=4.4*max_scale if urban else 2.45,
+        setback=p.get('vegetation.setback',1.2),pattern=p.get('vegetation.layout','SCATTER'),
         band_width=p.get('vegetation.band_width',2.),instance_budget=p.get('vegetation.budget',25000))
-    for index,position,surface in zip(placement['candidate_indices'],placement['positions'],placement['surface_ids']):
-        add(f'vegetation.{index}','VEGETATION','VEGETATION.TREE','VEGETATION',footprint,position,
-            params={'placement_surface':surface})
+    for rank,(index,position,surface) in enumerate(zip(placement['candidate_indices'],placement['positions'],placement['surface_ids'])):
+        kind=('TREE','TREE','SHRUB','GRASS','TREE')[rank%5] if urban else 'TREE'
+        cid=add(f'vegetation.{index}','VEGETATION','VEGETATION.'+kind,'VEGETATION',footprint,position,
+                params={'placement_surface':surface,**({'style':'URBAN','plant_kind':kind,'variant':0,
+                        'quality':p.get('vegetation.quality','STANDARD')} if urban else {})})
+        if urban and not protected(cid,'VEGETATION'):
+            plant_seed=components[cid]['seed']
+            components[cid]['parameters']['variant']=seed_for(plant_seed,'variant')%3
+            factor=plant_scale*(1+variation*(2*(seed_for(plant_seed,'size')/2**64)-1))
+            angle=(seed_for(plant_seed,'turn')%4)*math.pi/2
+            components[cid]['transform']['scale']=[factor]*3
+            components[cid]['transform']['rotation_quaternion']=[math.cos(angle/2),0,0,math.sin(angle/2)]
     doc['extensions']['org.buildingcreator.authoring']['vegetation_placement']={
         'metrics':placement['metrics'],'warnings':placement['warnings']}
     for side in (-1,1):

@@ -27,6 +27,8 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
             if obj.type=='MESH':
                 geometry.update(vertices=[list(v.co) for v in obj.data.vertices],faces=[list(p.vertices) for p in obj.data.polygons],
                                 face_materials=[p.material_index for p in obj.data.polygons])
+                if obj.data.get('bc_smoothing_contract')==1:
+                    geometry['smooth_faces']=[p.use_smooth for p in obj.data.polygons]
             elif obj.type=='LIGHT':
                 geometry.update(energy=obj.data.energy,color=list(obj.data.color))
             c.setdefault('extensions',{})['org.buildingcreator.override']={'geometry':geometry}

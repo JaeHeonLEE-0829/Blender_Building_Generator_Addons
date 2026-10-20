@@ -33,7 +33,7 @@ def _distance(point, a, b):
 def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
             accepted_roles=('VEGETATION', 'SITE.PLANTING', 'LANDSCAPE'),
             radius=.55, height=2.45, spacing=1.2, setback=1.2, band_width=2.,
-            candidate_budget=MAX_CANDIDATES, instance_budget=MAX_INSTANCES):
+            candidate_budget=MAX_CANDIDATES, instance_budget=MAX_INSTANCES, pattern='SCATTER'):
     """Return positions, stable candidate slots, semantic IDs and audit metrics.
 
     Explicit surfaces are mappings with ``id``, ``role``, 2D ``polygon`` and
@@ -43,6 +43,8 @@ def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
     radius and height conservatively expand these boxes during rejection.
     """
     footprint = validate_polygon(polygon)
+    if pattern not in ('SCATTER','STREET'):
+        raise ValueError('Unknown planting layout')
     for value, name, maximum in ((count, 'count', None),
                                  (candidate_budget, 'candidate_budget', MAX_CANDIDATES),
                                  (instance_budget, 'instance_budget', MAX_INSTANCES)):
@@ -84,7 +86,24 @@ def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
     target = min(count, instance_budget)
     examined = 0
     rng = random.Random(seed_for(seed, 'vegetation.scatter'))
-    for index in range(candidate_budget if not supplied or regions else 0):
+    street=[]
+    if pattern=='STREET' and not supplied:
+        pitch=max(spacing,radius*2+.2,.1)
+        rows=min(1000,1+int(band_width/pitch))
+        stations=[max(0,int(length/pitch)) for length in lengths]
+        for row in range(rows):
+            for station in range(min(MAX_CANDIDATES,max(stations,default=0))):
+                for edge_index,n in enumerate(stations):
+                    if station<n:
+                        street.append((edge_index,(station+.5)/n,row*pitch))
+                        if len(street)>=candidate_budget:
+                            break
+                if len(street)>=candidate_budget:
+                    break
+            if len(street)>=candidate_budget:
+                break
+    attempts=(min(candidate_budget,len(street)) if pattern=='STREET' and not supplied else candidate_budget)
+    for index in range(attempts if not supplied or regions else 0):
         if len(positions) >= target:
             break
         examined += 1
@@ -99,15 +118,19 @@ def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
                 continue
         else:
             identity = 'SITE.EXTERIOR'
-            distance = rng.random() * perimeter
-            edge_index = 0
-            while edge_index < len(edges)-1 and distance > lengths[edge_index]:
-                distance -= lengths[edge_index]
-                edge_index += 1
+            if pattern=='STREET':
+                edge_index,t,band=street[index]
+                offset=setback+radius+band
+            else:
+                distance = rng.random() * perimeter
+                edge_index = 0
+                while edge_index < len(edges)-1 and distance > lengths[edge_index]:
+                    distance -= lengths[edge_index]
+                    edge_index += 1
+                t=distance/lengths[edge_index]
+                offset=setback+radius+rng.random()*band_width
             a, b = edges[edge_index]
             length = lengths[edge_index]
-            t = distance / length
-            offset = setback + radius + rng.random() * band_width
             point = [a[0] + (b[0]-a[0])*t + (b[1]-a[1])/length*offset,
                      a[1] + (b[1]-a[1])*t - (b[0]-a[0])/length*offset, 0.]
         if _inside(point, footprint) or any(_distance(point, a, b) < radius for a, b in edges):

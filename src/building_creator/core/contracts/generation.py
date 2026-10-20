@@ -1,5 +1,6 @@
 """Immutable transport contracts for logical plans and incremental mutations."""
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Protocol
 from building_creator.core.values import canonical_json, digest
 import json
@@ -18,7 +19,7 @@ class PlannedComponent:
     def payload(self):
         return json.loads(self.payload_json)
 
-    @property
+    @cached_property
     def hash(self):
         return digest(self.payload)
 
@@ -38,7 +39,7 @@ class GenerationPlan:
     def by_id(self):
         return {c.component_id: c for c in self.components}
 
-    @property
+    @cached_property
     def hash(self):
         return digest({c.component_id: c.hash for c in self.components})
 

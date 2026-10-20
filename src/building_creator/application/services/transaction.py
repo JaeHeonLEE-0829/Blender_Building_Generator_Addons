@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import time
 from building_creator.core.values import new_id
 from building_creator.validation.reconciliation import reconcile
+from building_creator.application.jobs.monitor import observe
 
 
 class Cancelled(Exception):
@@ -22,15 +23,16 @@ class BuildingTransaction:
     def __init__(self, adapter, diagnostics):
         self.adapter=adapter; self.diagnostics=diagnostics
 
-    def execute(self, blueprint, previous, plan, changeset, context, cancelled=lambda:False):
-        steps=self.execute_steps(blueprint,previous,plan,changeset,context,cancelled)
+    def execute(self, blueprint, previous, plan, changeset, context, cancelled=lambda:False,*,progress=None):
+        steps=self.execute_steps(blueprint,previous,plan,changeset,context,cancelled,progress=progress)
         while True:
             try:
                 next(steps)
             except StopIteration as done:
                 return done.value
 
-    def execute_steps(self, blueprint, previous, plan, changeset, context, cancelled=lambda:False,batch_size=8):
+    def execute_steps(self, blueprint, previous, plan, changeset, context, cancelled=lambda:False,
+                      batch_size=8,*,time_budget=.012,progress=None):
         """Yield bounded mutation batches for a modal/main-thread timer caller."""
         ctx=context.child(transaction_id=new_id('txn'))
         if plan.input_hash!=blueprint.hash or plan.building_id!=blueprint.building_id:
@@ -39,24 +41,53 @@ class BuildingTransaction:
         started=datetime.now(timezone.utc).isoformat(); clock=time.monotonic()
         applied=0; attempted=0; outcome='SUCCESS' if changeset.changes else 'NO_CHANGE'
         rollback={'attempted':False,'succeeded':None}; diagnostic_ids=[]
+        def status(stage,completed=None,total=None,label=''):
+            observe(progress,stage,completed=completed,total=total,label=label)
+            return {'stage':stage,'applied':applied,'requested':len(changeset.changes)}
+        yield status('SNAPSHOT')
         before=self.adapter.snapshot(plan.building_id)
         self.diagnostics.journal('BEGIN',ctx,{'before_hash':previous.hash if previous else None,'after_hash':plan.hash})
         try:
+            if cancelled():
+                raise Cancelled('Operation cancelled before scene changes')
             if not changeset.changes and (previous.hash if previous else '')!=plan.hash:
                 diagnostic_ids.append(self.diagnostics.report('BC.DIFF.UNEXPECTED_EMPTY_CHANGESET',ctx))
                 raise ValueError('Unexpected empty ChangeSet')
             self.adapter.begin(ctx)
+            yield status('APPLY',0,len(changeset.changes))
+            batch_clock=time.monotonic()
             for change in changeset.changes:
                 if cancelled():
                     raise Cancelled('Operation cancelled')
                 attempted+=1
                 self.adapter.apply(change,ctx)
                 applied+=1
-                if applied%batch_size==0:
-                    yield {'applied':applied,'requested':len(changeset.changes)}
+                if applied%batch_size==0 or time.monotonic()-batch_clock>=time_budget:
+                    yield status('APPLY',applied,len(changeset.changes))
+                    batch_clock=time.monotonic()
+            yield status('EVALUATE')
+            if cancelled():
+                raise Cancelled('Operation cancelled')
             if hasattr(self.adapter,'flush'):
-                self.adapter.flush()
-            bindings=self.adapter.bindings(plan.building_id)
+                if hasattr(self.adapter,'flush_steps'):
+                    for _ in self.adapter.flush_steps(time_budget):
+                        yield status('EVALUATE')
+                else:
+                    self.adapter.flush()
+            yield status('RECONCILE')
+            if hasattr(self.adapter,'bindings_steps'):
+                steps=self.adapter.bindings_steps(plan.building_id,time_budget)
+                while True:
+                    if cancelled():
+                        raise Cancelled('Operation cancelled')
+                    try:
+                        completed,total=next(steps)
+                        yield status('RECONCILE',completed,total)
+                    except StopIteration as done:
+                        bindings=done.value
+                        break
+            else:
+                bindings=self.adapter.bindings(plan.building_id)
             issues=reconcile(plan,bindings)
             for code,cid,expected,actual in issues:
                 diagnostic_ids.append(self.diagnostics.report(code,ctx.child(component_id=cid),expected=expected,actual=actual))
@@ -69,14 +100,28 @@ class BuildingTransaction:
                 raise ValueError('Realization postcondition failed')
             if cancelled():
                 raise Cancelled('Operation cancelled')
-            self.adapter.persist(blueprint,plan)
+            yield status('PERSIST')
+            if cancelled():
+                raise Cancelled('Operation cancelled')
+            if hasattr(self.adapter,'persist_steps'):
+                for completed,total in self.adapter.persist_steps(blueprint,plan):
+                    yield status('PERSIST',completed,total)
+                    if cancelled():
+                        raise Cancelled('Operation cancelled')
+            else:
+                self.adapter.persist(blueprint,plan)
+            yield status('COMMIT')
+            if cancelled():
+                raise Cancelled('Operation cancelled')
             self.adapter.commit(ctx)
             self.diagnostics.journal('COMMIT',ctx,{'plan_hash':plan.hash})
         except Exception as exc:
             rollback['attempted']=True
             diagnostic_ids.append(self.diagnostics.report('BC.TXN.CANCELLED' if isinstance(exc,Cancelled) else 'BC.TXN.PARTIAL_APPLY',
-                                                         ctx,actual=type(exc).__name__,cause=diagnostic_ids[0] if diagnostic_ids else None))
+                                                         ctx,actual=type(exc).__name__,severity='INFO' if isinstance(exc,Cancelled) else 'ERROR',
+                                                         cause=diagnostic_ids[0] if diagnostic_ids else None))
             self.diagnostics.journal('ROLLBACK_BEGIN',ctx)
+            yield status('ROLLBACK')
             try:
                 self.adapter.restore(before,ctx)
                 if self.adapter.snapshot_signature(plan.building_id) != self.adapter.signature(before):

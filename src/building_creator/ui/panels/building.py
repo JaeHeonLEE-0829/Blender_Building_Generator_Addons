@@ -21,14 +21,123 @@ class BC_PT_building(bpy.types.Panel):
     bl_category='Building Creator'
 
     def draw(self,context):
+        from building_creator.ui.panels.tasks import draw_summary
+        from building_creator.operators.jobs import generation_running
+        from building_creator.operators.building import authoring_scene,selected_id
+        from building_creator.blender.adapters.execution import load_blueprint
+        from building_creator.blender.property_groups.settings import parameter_values
+        from building_creator.ui.controls import GROUPS,CONTROLS,label,hint,search_fields
+        layout=self.layout
+        draw_summary(layout,context)
+        if generation_running():
+            return
+        bid=selected_id(context)
+        settings=authoring_scene(context,bid).bc_settings
+        ko=settings.language=='KO'
+        row=layout.row(align=True)
+        row.prop(settings,'language',text='')
+        row.prop(settings,'profile',text='')
+        layout.operator('building_creator.generate',text='새 건물 생성' if ko else 'Create new building',icon='ADD').new_building=True
+        blueprint=load_blueprint(bid) if bid else None
+        if blueprint is None:
+            layout.label(text='유형별 기본 건물을 먼저 생성하세요.' if ko else 'Create a building from a profile first.')
+            layout.label(text='생성 후 대상별로 크기와 디자인을 편집합니다.' if ko else 'Then edit size and design by subject.')
+            return
+        if context.scene.get('bc_preview'):
+            layout.label(text='미리보기 장면 · 편집 장면으로 돌아가세요' if ko else 'Preview scene · return to edit',icon='INFO')
+            layout.operator('building_creator.action',text='편집 장면으로 돌아가기' if ko else 'Return to authoring').action='RETURN_SOURCE'
+            return
+        if settings.building_id!=bid:
+            layout.operator('building_creator.design_load',text='선택 건물 설정 불러오기' if ko else 'Load selected building settings',icon='IMPORT')
+            return
+        doc=blueprint.to_dict()
+        layout.label(text=('편집 중: ' if ko else 'Editing: ')+doc['metadata']['display_name'],icon='OUTLINER_OB_MESH')
+        layout.prop(settings,'design_tab',text='편집 대상' if ko else 'Edit')
+        row=layout.row(align=True)
+        row.prop(settings,'search',text='',icon='VIEWZOOM')
+        row.prop(settings,'show_control_help',text='',icon='QUESTION')
+        changes={key:value for key,value in parameter_values(settings,doc['parameters']).items()
+                 if key not in doc['parameters'] or value!=doc['parameters'][key]}
+        layout.label(text=(f'적용 전 변경: {len(changes)}개' if ko else f'{len(changes)} pending changes'))
+        row=layout.row(align=True)
+        row.operator('building_creator.action',text='미리보기' if ko else 'Preview').action='SANDBOX'
+        row.operator('building_creator.generate',text='변경 적용' if ko else 'Apply changes',icon='FILE_REFRESH').new_building=False
+        row.operator('building_creator.design_load',text='',icon='LOOP_BACK')
+        if settings.mode!='AUTO':
+            layout.label(text='수동·정확 모드: 자동 배치를 다시 계산하지 않습니다.' if ko else 'Manual/Exact mode preserves the layout.',icon='INFO')
+        locked=sum(s['state']=='LOCKED' for s in doc['stage_graph']['nodes'].values())
+        if locked:
+            layout.label(text=(f'잠긴 단계 {locked}개 · 전문가 메뉴에서 확인' if ko else f'{locked} locked stages · see Expert tools'),icon='LOCKED')
+        tab=settings.design_tab
+        if not settings.search and tab in ('ROOF','LANDSCAPE'):
+            row=layout.row(align=True)
+            choices=(('ROOF_RESIDENTIAL','주거형 평옥상','Residential'),('ROOF_SERVICE','설비형 평옥상','Service')) if tab=='ROOF' else (
+                ('STREET','도시 가로변','Urban street'),('GARDEN','작은 정원','Small garden'))
+            for preset,korean,english in choices:
+                row.operator('building_creator.design_preset',text=korean if ko else english).preset=preset
+        groups=(('Search results','검색 결과',tuple(search_fields(settings.search))),) if settings.search else GROUPS[tab]
+        for english,korean,fields in groups:
+            box=layout.box()
+            box.label(text=korean if ko else english)
+            grid=box.column(align=True); grid.use_property_split=True; grid.use_property_decorate=False
+            for field in fields:
+                row=grid.row()
+                if field in ('roof_access','roof_tank','roof_equipment','roof_screens','roof_walkway'):
+                    row.enabled=settings.slope==0 and settings.roof_design!='MINIMAL'
+                if field in ('texture_scale','texture_strength'):
+                    row.enabled=settings.wall_texture!='SMOOTH'
+                if field in ('vegetation_scale','vegetation_variation','vegetation_palette','vegetation_quality'):
+                    row.enabled=settings.vegetation_style=='URBAN'
+                row.prop(settings,field,text=label(field,settings.language))
+            if settings.show_control_help and fields:
+                message=hint(fields[0],settings.language)
+                for line in textwrap.wrap(message,32 if ko else 46):
+                    box.label(text=line)
+        if not settings.search:
+            authoring=doc.get('extensions',{}).get('org.buildingcreator.authoring',{})
+            if tab=='ROOF':
+                info=authoring.get('roof_layout',{})
+                if settings.slope and settings.roof_design!='MINIMAL':
+                    layout.label(text='옥상 구조물은 경사 0°에서 배치됩니다.' if ko else 'Roof modules require zero slope.',icon='INFO')
+                if info.get('omitted'):
+                    layout.label(text=(f"저장 결과: 공간 부족 {len(info['omitted'])}개 제외" if ko else
+                                      f"Saved result: {len(info['omitted'])} modules did not fit"),icon='INFO')
+            if tab=='LANDSCAPE':
+                info=authoring.get('vegetation_placement',{}).get('metrics',{})
+                if info:
+                    layout.label(text=(f"저장 결과: {info['accepted']} / {info['requested']} 구역" if ko else
+                                      f"Saved placement: {info['accepted']} / {info['requested']} groups"))
+                layout.label(text='출입구와 수관 여유 공간을 자동 확보합니다.' if ko else 'Reserves entrance and canopy clearance.')
+            if tab in ('SURFACE','FINISH') and settings.wall_texture!='SMOOTH':
+                for line in textwrap.wrap('절차 무늬는 Blender용입니다. 엔진용 텍스처는 별도 베이크가 필요합니다.' if ko else
+                                          'Procedural finishes render in Blender. Bake textures for engine export.',32 if ko else 46):
+                    layout.label(text=line)
+            if tab=='FINISH':
+                layout.operator('building_creator.inspect',text='메시·성능 확인' if ko else 'Review mesh budgets').kind='PERFORMANCE'
+                layout.operator('building_creator.action',text='편집 상태 저장' if ko else 'Save editable snapshot').action='SNAPSHOT'
+                layout.operator('building_creator.export',text='GLB / FBX / Blend 내보내기' if ko else 'Export GLB / FBX / Blend',icon='EXPORT')
+
+
+class BC_PT_workflow(bpy.types.Panel):
+    bl_label='전문가: 단계·에셋·규칙 / Expert tools'
+    bl_idname='BC_PT_workflow'
+    bl_space_type='VIEW_3D'
+    bl_region_type='UI'
+    bl_category='Building Creator'
+    bl_parent_id='BC_PT_building'
+    bl_options={'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls,context):
+        from building_creator.operators.jobs import generation_running
+        return not generation_running()
+
+    def draw(self,context):
         from building_creator.operators.building import authoring_scene, selected_id
         layout=self.layout; source_scene=authoring_scene(context,selected_id(context)); settings=source_scene.bc_settings; language=settings.language
         if context.scene.get('bc_preview'):
             banner=layout.box(); banner.label(text='Preview scene (read-only) / 미리보기 장면 (읽기 전용)',icon='INFO')
             banner.operator('building_creator.action',text='Return to authoring scene / 편집 장면으로 돌아가기').action='RETURN_SOURCE'
-        layout.prop(settings,'language',text='Language / 언어')
-        layout.prop(settings,'profile',text=tr('profile',language))
-        layout.operator('building_creator.generate',text=tr('create',language),icon='ADD').new_building=True
         packs=layout.box()
         packs.prop(settings,'pack_directory')
         row=packs.row()
@@ -119,11 +228,6 @@ class BC_PT_building(bpy.types.Panel):
         preview_box.operator('building_creator.action',text=tr('preview_scene',language),icon='SCENE_DATA').action='SANDBOX'
         apply=layout.operator('building_creator.generate',text=tr('regenerate',language),icon='FILE_REFRESH')
         apply.new_building=False
-        if settings.job_running:
-            progress=layout.box()
-            progress.label(text=settings.job_status or ('Working...' if language=='EN' else '작업 중...'),icon='TIME')
-            progress.progress(factor=settings.job_progress,text=f'{settings.job_progress*100:.0f}%')
-            progress.operator('building_creator.cancel_job',text='Cancel / 취소',icon='CANCEL')
         from building_creator.ui.help.content import stage_help
         from building_creator.blender.adapters.execution import load_blueprint
         blueprint=load_blueprint(selected_id(context))

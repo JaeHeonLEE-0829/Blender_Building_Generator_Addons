@@ -133,5 +133,38 @@ class RuntimeDiagnosticSink:
                                     'session_folder': folder.name})
             return pending
 
+    def task_history(self,limit=64,max_read_bytes=8_000_000):
+        """Read bounded summaries from the existing journal on explicit user request."""
+        result=[]; seen=set(); consumed=0; limited=False
+        sessions=self.root/'sessions'
+        if not sessions.exists():
+            return result,False
+        folders=sorted((p for p in sessions.iterdir() if p.is_dir() and not p.is_symlink()),
+                       key=lambda p:p.stat().st_mtime_ns,reverse=True)
+        for folder in folders[:self.max_sessions]:
+            for path in sorted(folder.glob('events.jsonl*'),key=lambda p:p.stat().st_mtime_ns,reverse=True):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                size=path.stat().st_size
+                if consumed+size>max_read_bytes:
+                    return result,True
+                consumed+=size
+                # A concurrently appended final line may be incomplete; retain all complete records.
+                for line in reversed(path.read_bytes().splitlines()):
+                    try:
+                        record=json.loads(line)
+                    except (ValueError,UnicodeError):
+                        limited=True
+                        continue
+                    if record.get('event_kind')!='TASK.FINISH':
+                        continue
+                    summary=record.get('details',{})
+                    key=summary.get('operation_id')
+                    if key and key not in seen and {'title','state','elapsed'}<=summary.keys():
+                        result.append(summary); seen.add(key)
+                        if len(result)>=limit:
+                            return result,True
+        return result,limited
+
 
 DiagnosticStorage = RuntimeDiagnosticSink

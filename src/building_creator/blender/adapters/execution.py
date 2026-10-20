@@ -1,6 +1,7 @@
 """Blender main-thread realization, transaction-local snapshots and identity bindings."""
 import json
 import threading
+import time
 import bpy
 from mathutils import Matrix,Vector,Quaternion
 from building_creator.core.values import canonical_json, digest
@@ -80,6 +81,8 @@ def object_facts(obj):
                     materials=[material_facts(m) for m in obj.data.materials])
         data['uv_layers']=[[list(item.uv) for item in layer.data] for layer in obj.data.uv_layers]
         data['vertex_weights']=[[(g.group,g.weight) for g in v.groups] for v in obj.data.vertices]
+        if obj.data.get('bc_smoothing_contract')==1:
+            data['smooth_faces']=[p.use_smooth for p in obj.data.polygons]
         if obj.data.shape_keys:
             data['shape_keys']=[{'value':key.value,'coordinates':[list(p.co) for p in key.data]}
                                 for key in obj.data.shape_keys.key_blocks]
@@ -124,9 +127,24 @@ class BlenderExecutionAdapter:
         return [o for o in self.scene.objects if o.get('bc_building_id')==bid and o not in self.pending_delete]
 
     def bindings(self,bid):
-        return [{'component_id':o['bc_component_id'],'plan_hash':o.get('bc_plan_hash'),
+        steps=self.bindings_steps(bid)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as done:
+                return done.value
+
+    def bindings_steps(self,bid,time_budget=.012):
+        result=[]; clock=time.monotonic()
+        objects=[o for o in self.objects(bid) if 'bc_component_id' in o]
+        for index,o in enumerate(objects):
+            result.append({'component_id':o['bc_component_id'],'plan_hash':o.get('bc_plan_hash'),
                  'realized_hash':o.get('bc_realized_hash'),'actual_hash':digest(object_facts(o)),
-                 'detached':bool(o.get('bc_detached'))} for o in self.objects(bid) if 'bc_component_id' in o]
+                 'detached':bool(o.get('bc_detached'))})
+            if time.monotonic()-clock>=time_budget:
+                yield index+1,len(objects)
+                clock=time.monotonic()
+        return result
 
     def snapshot(self,bid):
         main_thread()
@@ -156,16 +174,25 @@ class BlenderExecutionAdapter:
         main_thread(); self.mutating=True; self._instance_meshes={}; self._touched={}
 
     def flush(self):
+        for _ in self.flush_steps():
+            pass
+
+    def flush_steps(self,time_budget=.012):
         """Observe committed transforms after Blender evaluates float32 decompositions."""
         main_thread(); self.scene.view_layers[0].update()
+        yield
+        clock=time.monotonic()
         for obj in self.scene.objects:
             key=(obj.get('bc_building_id'),obj.get('bc_component_id'))
             if key in self._touched:
                 expected,transform=self._touched[key]
                 current=[list(obj.location),list(obj.rotation_quaternion),list(obj.scale)]
                 if current==transform:
-                    expected['matrix']=object_facts(obj)['matrix']
+                    expected['matrix']=[[round(v,6) for v in row] for row in obj.matrix_world]
                 obj['bc_realized_hash']=digest(expected)
+                if time.monotonic()-clock>=time_budget:
+                    yield
+                    clock=time.monotonic()
         self._touched.clear()
 
     def apply(self,change,context):
@@ -199,6 +226,10 @@ class BlenderExecutionAdapter:
                 data.materials.append(self.material(name,geometry.get('appearance',{})))
             for face,material in zip(data.polygons,geometry['face_materials']):
                 face.material_index=material
+            if 'smooth_faces' in geometry:
+                data['bc_smoothing_contract']=1
+                for face,smooth in zip(data.polygons,geometry['smooth_faces']):
+                    face.use_smooth=smooth
             uv=data.uv_layers.new(name='BC Surface')
             for face in data.polygons:
                 axis=max(range(3),key=lambda i:abs(face.normal[i]))
@@ -249,8 +280,9 @@ class BlenderExecutionAdapter:
         if geometry['kind']=='MESH' and not obj['bc_detached']:
             from building_creator.blender.geometry_nodes.contracts import ensure_modifier
             ensure_modifier(obj,c['component_id'],values={'component_index':0,'semantic_index':0})
-        obj['bc_realized_hash']=digest(object_facts(obj))
-        self._touched[(bid,c['component_id'])]=(object_facts(obj),
+        facts=object_facts(obj)
+        obj['bc_realized_hash']=digest(facts)
+        self._touched[(bid,c['component_id'])]=(facts,
             [list(obj.location),list(obj.rotation_quaternion),list(obj.scale)])
 
     def material(self,role,appearance):
@@ -265,15 +297,26 @@ class BlenderExecutionAdapter:
         palette={'wall':appearance.get('material.color',[.62,.64,.67,1]),'glass':[.08,.17,.23,1],
                  'frame':[.16,.18,.2,1],'roof':[.25,.2,.18,1],'metal':[.3,.32,.34,1],
                  'foliage':[.13,.28,.08,1],'bark':[.2,.12,.06,1],'damage':[.09,.08,.06,1],
-                 'interior':[.5,.33,.15,1],'door':[.2,.15,.1,1]}
+                 'interior':[.5,.33,.15,1],'door':[.2,.15,.1,1],
+                 'planter':[.23,.27,.29,1],'planter_rim':[.39,.43,.42,1],'soil':[.09,.065,.035,1],
+                 'paver':[.49,.51,.47,1],'equipment':[.55,.62,.61,1],'tank':[.66,.69,.61,1],
+                 'accent':[.55,.26,.09,1],'structure':[.25,.28,.3,1]}
+        foliage_palettes={'CITY':([.075,.21,.16,1],[.16,.36,.22,1],[.34,.52,.24,1]),
+                          'GARDEN':([.075,.18,.055,1],[.18,.34,.08,1],[.4,.53,.13,1]),
+                          'AUTUMN':([.29,.11,.035,1],[.64,.24,.055,1],[.88,.5,.12,1])}
+        if 'material.foliage_palette' in appearance:
+            colors=foliage_palettes[appearance['material.foliage_palette']]
+            palette.update(dict(zip(('foliage_dark','foliage','foliage_light'),colors)))
         color=palette.get(role,[.4,.4,.4,1])
+        color=appearance.get('material.'+role+'_color',color)
         if appearance.get('material.override_all'):
             color=appearance.get('material.color',color)
         material=bpy.data.materials.new('BC '+role); material['bc_material_key']=key
         material.diffuse_color=color; material.use_nodes=True
-        tree=material.node_tree; shader=tree.nodes.get('Principled BSDF')
+        tree=material.node_tree; shader=next(n for n in tree.nodes if n.type=='BSDF_PRINCIPLED')
         shader.inputs['Base Color'].default_value=color
-        shader.inputs['Roughness'].default_value=appearance.get('material.roughness',.15 if role=='glass' else .65)
+        shader.inputs['Roughness'].default_value=appearance.get('material.'+role+'_roughness',
+            appearance.get('material.roughness',.15 if role=='glass' else .65))
         shader.inputs['Metallic'].default_value=appearance.get('material.metallic',.65 if role in ('metal','frame') else 0)
         shader.inputs['IOR'].default_value=appearance.get('material.ior',1.5)
         shader.inputs['Alpha'].default_value=appearance.get('material.alpha',1.)
@@ -327,20 +370,33 @@ class BlenderExecutionAdapter:
                 bump.inputs['Distance'].default_value=.025
                 tree.links.new(mask,bump.inputs['Height'])
                 tree.links.new(bump.outputs['Normal'],shader.inputs['Normal'])
+        if role=='wall' and appearance.get('material.wall_texture','SMOOTH')!='SMOOTH':
+            from building_creator.blender.adapters.surface import wall_texture
+            wall_texture(tree,shader,appearance,color)
         material['bc_material_fingerprint']=digest(material_facts(material))
         return material
 
     def persist(self,blueprint,plan):
+        for _ in self.persist_steps(blueprint,plan):
+            pass
+
+    def persist_steps(self,blueprint,plan):
         main_thread()
-        values={'blueprint':blueprint.dumps(),'plan':canonical_json({'input_hash':plan.input_hash,
-                'components':[{'component_id':c.component_id,'payload_json':c.payload_json} for c in plan.components]}),
-                'manifest':canonical_json(plan.manifest())}
-        for role,value in values.items():
+        # Blender's Text datablock is very slow with megabyte-long single lines,
+        # even with from_string(). JSON whitespace leaves hashes and the wire
+        # structure unchanged while bounding each line to one component payload.
+        values={'blueprint':json.dumps(blueprint.to_dict(),ensure_ascii=False,indent=1),
+                'plan':json.dumps({'input_hash':plan.input_hash,
+                'components':[{'component_id':c.component_id,'payload_json':c.payload_json} for c in plan.components]},
+                ensure_ascii=False,indent=1),
+                'manifest':json.dumps(plan.manifest(),ensure_ascii=False,indent=1)}
+        for index,(role,value) in enumerate(values.items()):
             text=text_for(blueprint.building_id,role)
             if not text:
                 text=bpy.data.texts.new('BC '+role)
                 text['bc_building_id']=blueprint.building_id; text['bc_role']=role
-            text.clear(); text.write(value)
+            text.from_string(value)
+            yield index+1,len(values)
 
     def commit(self,context):
         main_thread()
@@ -404,7 +460,7 @@ class BlenderExecutionAdapter:
             if text.get('bc_building_id')==bid:
                 bpy.data.texts.remove(text)
         for role,value in snapshot['texts'].items():
-            text=bpy.data.texts.new('BC '+role); text['bc_building_id']=bid; text['bc_role']=role; text.write(value)
+            text=bpy.data.texts.new('BC '+role); text['bc_building_id']=bid; text['bc_role']=role; text.from_string(value)
         self.scene.view_layers[0].update()
         if not snapshot['rigid_world'] and self.scene.rigidbody_world:
             with bpy.context.temp_override(scene=self.scene):

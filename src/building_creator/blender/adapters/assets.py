@@ -17,6 +17,16 @@ def registry():
 
 def source_snapshots(assets):
     """Capture copied realization inputs on main thread before pure planning jobs."""
+    steps=source_snapshot_steps(assets)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def source_snapshot_steps(assets):
+    """Yield between native source captures; a single Blender read is indivisible."""
     main_thread()
     from building_creator.sdk import runtime_packs
     result={}
@@ -30,6 +40,7 @@ def source_snapshots(assets):
             result[key]=geometry_from_source(document,root=runtime_packs.source_root_for(*key))
         except (ValueError,RuntimeError,OSError) as exc:
             result[key]={'error':str(exc)}
+        yield len(result)
     return result
 
 
@@ -48,6 +59,8 @@ def capture_asset(obj,semantic,asset_type='STATIC_ASSET',anchors=(),ports=(),cle
     geometry={'kind':'MESH','vertices':[list(v.co) for v in obj.data.vertices],
               'faces':[list(p.vertices) for p in obj.data.polygons],
               'materials':['asset'],'face_materials':[0]*len(obj.data.polygons)}
+    if obj.data.get('bc_smoothing_contract')==1:
+        geometry['smooth_faces']=[p.use_smooth for p in obj.data.polygons]
     sha=digest(geometry)
     document={'asset_schema_version':'1.0.0','asset_id':aid,'version':version,'type':asset_type,
               'semantic':semantic,'display_name':obj.name,'content_hash':sha,

@@ -54,10 +54,32 @@ def mesh_collision_regions(component,geometry):
             for axis in range(3):
                 groups[key][0][axis]=min(groups[key][0][axis],point[axis])
                 groups[key][1][axis]=max(groups[key][1][axis],point[axis])
+    if component['component_type'] in ('ROOF','FIXTURE'):
+        from building_creator.generators.mep.obstacles import MeshObstacle
+        triangles={key:[] for key in groups}
+        for face in geometry['faces']:
+            points=[transform_point(vertices[index],component['transform']) for index in face]
+            # Ear clipping in the face plane preserves courtyards in concave n-gons.
+            normal=[0.,0.,0.]
+            for a,b in zip(points,points[1:]+points[:1]):
+                normal[0]+=(a[1]-b[1])*(a[2]+b[2])
+                normal[1]+=(a[2]-b[2])*(a[0]+b[0])
+                normal[2]+=(a[0]-b[0])*(a[1]+b[1])
+            axis=max(range(3),key=lambda i:abs(normal[i]))
+            axes=[i for i in range(3) if i!=axis]
+            polygon=[[p[i] for i in axes] for p in points]
+            area=sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(polygon,polygon[1:]+polygon[:1]))
+            if abs(area)<1e-12:
+                continue
+            lookup={tuple(p):point for p,point in zip(polygon,points)}
+            if area<0:
+                polygon.reverse()
+            triangles[root(face[0])].extend(tuple(lookup[tuple(p)] for p in tri) for tri in _triangles(polygon))
+        groups={key:MeshObstacle(bounds,triangles[key]) for key,bounds in groups.items()}
     return [(component['component_id'],bounds) for _,bounds in sorted(groups.items())]
 
 
-def _outside_route(start,end,obstacles,clearance):
+def _outside_route(start,end,obstacles,clearance,_local=True):
     """Bounded exterior detours when a dense visibility grid exceeds its budget."""
     def manhattan(a,b):
         for axes in itertools.permutations(range(3)):
@@ -72,6 +94,19 @@ def _outside_route(start,end,obstacles,clearance):
     direct=manhattan(start,end)
     if direct is not None:
         return direct
+    if _local:
+        nearby=[]
+        for distance in (.25,.5,1.):
+            for axis in (2,1,0):
+                for sign in (1,-1):
+                    waypoint=list(start); waypoint[axis]+=sign*distance
+                    if blocked(start,waypoint,obstacles,clearance):
+                        continue
+                    tail=manhattan(waypoint,end)
+                    if tail is not None:
+                        nearby.append([list(start),*tail])
+        if nearby:
+            return min(nearby,key=lambda points:(sum(math.dist(a,b) for a,b in zip(points,points[1:])),points))
     lows=[min([start[i],end[i]]+[low[i] for low,_ in obstacles])-clearance-.1 for i in range(3)]
     highs=[max([start[i],end[i]]+[high[i] for _,high in obstacles])+clearance+.1 for i in range(3)]
     candidates=[]
@@ -84,12 +119,27 @@ def _outside_route(start,end,obstacles,clearance):
                 candidates.append(candidate)
     if candidates:
         return min(candidates,key=lambda points:(sum(math.dist(a,b) for a,b in zip(points,points[1:])),points))
+    if not _local:
+        raise ValueError('No direct exterior detour')
+    # A vent hood can overhang its port while a parapet blocks the outward ray.
+    # Short clearance-safe doglegs leave that local pocket before taking a riser.
+    for distance in (.25,.5,1.):
+        for axis in (2,1,0):
+            for sign in (1,-1):
+                waypoint=list(start); waypoint[axis]+=sign*distance
+                if blocked(start,waypoint,obstacles,clearance):
+                    continue
+                try:
+                    tail=_outside_route(waypoint,end,obstacles,clearance,_local=False)
+                except ValueError:
+                    continue
+                return [list(start),*tail]
     return route(start,end,obstacles,clearance=clearance)
 
 
 def _port_escape(point,host,port,regions,clearance,components=None):
     """An explicit port authorizes only a short connection aperture in its host."""
-    containing=[(cid,bounds) for cid,bounds in regions if all(bounds[0][i]-clearance<point[i]<bounds[1][i]+clearance for i in range(3))]
+    containing=[(cid,bounds) for cid,bounds in regions if blocked(point,point,[bounds],clearance)]
     if not containing:
         return list(point),[]
     allowed=set()
@@ -103,6 +153,9 @@ def _port_escape(point,host,port,regions,clearance,components=None):
     if any(cid not in allowed for cid,_ in containing):
         unrelated=[cid for cid,_ in containing if cid not in allowed]
         raise ValueError('MEP port intersects unrelated generated geometry: '+','.join(unrelated[:4]))
+    if host['component_type']=='FIXTURE':
+        # All pieces of the same equipment form its local connection aperture.
+        containing=[(cid,bounds) for cid,bounds in regions if cid==host['component_id']]
     transform={**host['transform'],'position':[0,0,0]}
     direction=transform_point(port['direction'],transform)
     length=math.sqrt(sum(v*v for v in direction))
@@ -114,6 +167,16 @@ def _port_escape(point,host,port,regions,clearance,components=None):
         exits=[((high[i]+clearance-point[i]) if direction[i]>0 else (low[i]-clearance-point[i]))/direction[i]
                for i in range(3) if abs(direction[i])>1e-10]
         distance=max(distance,min(exits))
+    if host['component_type']=='FIXTURE' and containing:
+        low,high=0.,distance+.001
+        for _ in range(32):
+            middle=(low+high)/2
+            candidate=[point[i]+direction[i]*middle for i in range(3)]
+            if blocked(candidate,candidate,[bounds for _,bounds in containing],clearance):
+                low=middle
+            else:
+                high=middle
+        distance=high
     escape=[point[i]+direction[i]*(distance+.001) for i in range(3)]
     ignored={id(bounds) for _,bounds in containing}
     other=[bounds for _,bounds in regions if id(bounds) not in ignored]
@@ -193,6 +256,8 @@ def _pitched_roof(polygon,slope):
 
 
 def _envelope_mesh(geometry,component,doc):
+    if component['parameters'].get('roof_detail_kind'):
+        return geometry
     if any(key in component.get('extensions',{}) for key in ('org.buildingcreator.override','org.buildingcreator.fracture')):
         return geometry
     reference=component.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('nominal_position')
@@ -380,6 +445,8 @@ class BuildingGenerator:
                 geometry['visible']=False
             geometry['appearance'] = {k:v for k,v in doc['parameters'].items()
                                       if k.startswith(('material.','aging.','lighting.'))}
+            if component['component_type']=='VEGETATION' and component['parameters'].get('style')=='URBAN':
+                geometry['appearance']['material.foliage_palette']=doc['parameters'].get('vegetation.palette','CITY')
             if key in asset_geometry and asset_geometry[key].get('kind')=='MATERIAL':
                 geometry['appearance'].update(asset_geometry[key]['appearance'])
                 geometry['appearance']['material.override_all']=True
@@ -388,7 +455,7 @@ class BuildingGenerator:
             if component.get('extensions',{}).get('org.buildingcreator.simulation',{}).get('hidden'):
                 geometry['visible']=False
             planned.append(PlannedComponent.create(component,geometry))
-            if component['component_type'] in ('MASSING','FACADE','OPENING','EXTERIOR_STRUCTURE','RAILING'):
+            if component['component_type'] in ('MASSING','FACADE','OPENING','EXTERIOR_STRUCTURE','RAILING','ROOF','FIXTURE'):
                 collision_regions.extend(mesh_collision_regions(component,geometry))
         return GenerationPlan(blueprint.building_id, blueprint.hash, tuple(planned))
 
@@ -400,6 +467,9 @@ class BuildingGenerator:
         if override:
             return copy.deepcopy(override['geometry'])
         p, typ = c['parameters'], c['component_type']
+        if p.get('roof_detail_kind'):
+            from building_creator.generators.roof.details import geometry as roof_detail_geometry
+            return roof_detail_geometry(p)
         components = doc['components']
         foot = next((x for x in components.values() if x['component_type']=='FOOTPRINT'), None)
         fp = foot['parameters'] if foot else {}
@@ -631,7 +701,8 @@ class BuildingGenerator:
             obstacles=list(p.get('obstacles',[]))
             obstacles.extend(clearance_bounds(host,clearance) for host in components.values() for clearance in host['clearances'])
             obstacles.extend(bounds for _,bounds in collision_regions)
-            clearance=p.get('radius_m',.06)
+            # Pipe radius and the diagonal extent of the support box must both fit.
+            clearance=max(p.get('radius_m',.06),math.sqrt(.1**2+.06**2+.03**2))
             route_start,route_end=list(start),list(end); apertures=[]
             if 'source_port' in endpoints:
                 route_start,evidence_start=_port_escape(start,*endpoints['source_port'],collision_regions,clearance,components)
@@ -700,6 +771,9 @@ class BuildingGenerator:
             evidence={'route_graph':graph,'supports':supports,
                       'collision_region_count':len(collision_regions),'port_apertures':apertures}
         elif typ=='VEGETATION':
+            if p.get('style')=='URBAN':
+                from building_creator.generators.vegetation.urban import geometry as urban_geometry
+                return urban_geometry(p['plant_kind'],p['variant'],p.get('quality','STANDARD'))
             parts.append(tube([[0,0,0],[0,0,p.get('height_m',2)]],.06,'bark'))
             parts.append(box((1.1,1.1,1.5),(0,0,1.7),'foliage'))
         elif typ=='LIGHT':

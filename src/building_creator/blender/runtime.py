@@ -5,10 +5,12 @@ from building_creator.application.services.diagnostics import Diagnostics
 from building_creator.blender.persistence.diagnostics import RuntimeDiagnosticSink
 from building_creator.blender.adapters.execution import BlenderExecutionAdapter,load_blueprint,load_plan
 from building_creator.application.services.building import BuildingService
+from building_creator.application.jobs.monitor import TaskMonitor
 
 _diagnostics=None
 _pending=set()
 _busy=0
+monitor=TaskMonitor()
 
 
 def diagnostics():
@@ -27,7 +29,8 @@ def diagnostics():
 def service(scene=None):
     from building_creator.blender.adapters.assets import registry,source_snapshots
     assets=registry()
-    return BuildingService(BlenderExecutionAdapter(scene),diagnostics(),assets=assets,asset_realizations=source_snapshots(assets))
+    return BuildingService(BlenderExecutionAdapter(scene),diagnostics(),assets=assets,
+                           asset_realizations=source_snapshots(assets),monitor=monitor)
 
 
 def building_ids(scene):
@@ -42,7 +45,9 @@ def building_ids(scene):
 @persistent
 def before_load(*args):
     from building_creator.operators.jobs import cancel_all
+    from building_creator.ui.panels.tasks import cancel_history_reads
     cancel_all()
+    cancel_history_reads()
     _pending.clear()
 
 
@@ -107,8 +112,10 @@ def _initial_lifecycle():
 
 def register():
     diagnostics()
-    if before_load not in bpy.app.handlers.load_pre:
-        bpy.app.handlers.load_pre.append(before_load)
+    for name in ('load_pre','undo_pre','redo_pre'):
+        handlers=getattr(bpy.app.handlers,name)
+        if before_load not in handlers:
+            handlers.append(before_load)
     for name in ('load_post','undo_post','redo_post','save_post'):
         handlers=getattr(bpy.app.handlers,name)
         if lifecycle not in handlers:
@@ -123,8 +130,10 @@ def register():
 
 def unregister():
     global _diagnostics
-    if before_load in bpy.app.handlers.load_pre:
-        bpy.app.handlers.load_pre.remove(before_load)
+    for name in ('load_pre','undo_pre','redo_pre'):
+        handlers=getattr(bpy.app.handlers,name)
+        if before_load in handlers:
+            handlers.remove(before_load)
     for name in ('load_post','undo_post','redo_post','save_post'):
         handlers=getattr(bpy.app.handlers,name)
         if lifecycle in handlers:
