@@ -1,4 +1,4 @@
-# Historical implementation records
+# Development records
 
-`completed/` and `tech-debt.md` retain past evidence and known limitations.
-They are not current agent instructions; no per-task plan or progress file is required.
+- [Initial v0.7 implementation](completed/v0.7_initial_implementation.md)
+- [Known limitations and follow-up work](tech-debt.md)

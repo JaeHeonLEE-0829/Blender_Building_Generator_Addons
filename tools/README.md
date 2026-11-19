@@ -5,7 +5,7 @@ Runtime add-on packages must not import from `tools`.
 
 ## Verification
 
-- `python tools/verify_repo.py` — harness/architecture boundary check
+- `python tools/verify_repo.py` — source architecture check
 - `python tools/verify_repo.py --strict` — additionally flags common incomplete-work markers under `src/`
 - `python tools/verify_schemas.py` — JSON Schema catalog/ref verification
 - `python tools/verify_fixtures.py` — Golden Fixture semantics/hash verification
