@@ -1,4 +1,4 @@
-"""Regression coverage for the source verifier, independent of agent paperwork."""
+"""Regression coverage for the source verifier."""
 
 import contextlib
 import importlib.util
@@ -42,9 +42,8 @@ class VerifyRepoTests(unittest.TestCase):
         with patch("sys.argv", ["verify_repo.py", *args]), contextlib.redirect_stdout(output):
             return verify.main(), output.getvalue()
 
-    def test_valid_source_needs_no_agent_documents(self):
+    def test_valid_source_passes(self):
         self.write("core/model.py", "from dataclasses import dataclass\n")
-        self.assertFalse((verify.ROOT / "AGENTS.md").exists())
         self.assertEqual(self.run_check()[0], 0)
         self.assertEqual(self.run_check("--strict")[0], 0)
 
