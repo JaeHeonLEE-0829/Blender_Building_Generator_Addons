@@ -9,8 +9,3 @@ contracts; `tests/` contains unit, integration, Golden and stress coverage;
 [Product scope](docs/planning/v0.7_product_scope.md) ·
 [Architecture](ARCHITECTURE.md) ·
 [Verification](docs/development/verification.md)
-
-For coding agents, the root [AGENTS.md](AGENTS.md) is the only automatic repository
-guidance. Give the model the actual task; no one-shot protocol or skill bundle is
-required. Existing sessions may retain old instructions: pull the change and start
-a new session. Global/user-installed instructions are outside this repository.
