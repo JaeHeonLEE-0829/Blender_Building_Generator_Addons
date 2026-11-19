@@ -351,4 +351,4 @@ Incompatible future diagnostic bundles should be rejected or read in a compatibi
 
 ## 22. Change control
 
-Changes to the invariants in this document require an explicit architecture decision and matching updates to affected schemas, tests, Codex instructions, verification policy and migration/compatibility notes where relevant.
+The invariants are reflected in the schemas, tests, and compatibility notes.

@@ -62,5 +62,3 @@ The frozen v0.7-D2 observability design is in docs/architecture/diagnostics_obse
 - tests may use explicit fault-injection hooks; production behavior must not expose uncontrolled failure injection.
 
 ## Current scope
-
-This step establishes boundaries only. Harnesses, JSON schemas, fixtures, Codex instructions, and functional code are intentionally deferred.

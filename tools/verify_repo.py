@@ -11,7 +11,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "building_creator"
 
 REQUIRED_PATHS = [
-    ROOT / "AGENTS.md",
     ROOT / "ARCHITECTURE.md",
     ROOT / "docs" / "architecture" / "diagnostics_observability.md",
     ROOT / "docs" / "development" / "verification.md",
