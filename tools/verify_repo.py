@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify source layout and architecture boundaries, without agent-process gates."""
+"""Verify source layout and architecture boundaries."""
 
 from __future__ import annotations
 

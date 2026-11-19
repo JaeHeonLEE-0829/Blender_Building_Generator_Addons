@@ -1,6 +1,5 @@
-# Optional checks
+# Development checks
 
-Choose checks for the changed behavior; no prescribed sequence or full-suite gate.
 From the repository root, for example:
 
 ```sh
@@ -18,9 +17,6 @@ copies have been removed. Runtime file readers use their packaged formats.
 
 `tools/verify_runtime.py` requires `--test FILE`, `--all`, or `--list`.
 A command without a selector now stops with usage instead of launching the full suite.
-Use the changed behavior to choose files; the full suite remains optional.
-Update active callers to provide a selector; historical command records stay unchanged.
-
 ```sh
 python tools/verify_runtime.py --list
 python tools/verify_runtime.py --blender /path/to/blender --test test_city.py --report /tmp/city-check.json
@@ -51,10 +47,7 @@ and stops the selection even with `--keep-going`.
 Execution commands print one `RUN_ID`. After argument parsing, `--report` is cleared
 to `[]` before target validation or launch; `--list --report` is rejected. Each result
 retains the existing fields and adds `run_id` and the deduplicated `selected_count`.
-Accept a report only with the current invocation's exit code 0, matching `RUN_ID`,
-and exactly `selected_count` entries, all successful. Empty, truncated, mixed-run, or
-incomplete reports are not successful verification. Early argument-parse errors create
-no current results: never treat an existing report from an earlier command as current.
+A successful report has exit code 0, a matching run ID, and exactly the selected number of successful entries. Argument parsing errors leave previous reports unchanged.
 
 For actual GUI timing, cancellation and preview measurements, see
 [responsive jobs](responsive_jobs.md) and `tests/integration/responsiveness_gui.py`.
