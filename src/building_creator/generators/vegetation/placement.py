@@ -33,7 +33,7 @@ def _distance(point, a, b):
 def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
             accepted_roles=('VEGETATION', 'SITE.PLANTING', 'LANDSCAPE'),
             radius=.55, height=2.45, spacing=1.2, setback=1.2, band_width=2.,
-            candidate_budget=MAX_CANDIDATES, instance_budget=MAX_INSTANCES, pattern='SCATTER'):
+            candidate_budget=MAX_CANDIDATES, instance_budget=MAX_INSTANCES, pattern='SCATTER',side='ALL'):
     """Return positions, stable candidate slots, semantic IDs and audit metrics.
 
     Explicit surfaces are mappings with ``id``, ``role``, 2D ``polygon`` and
@@ -45,6 +45,10 @@ def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
     footprint = validate_polygon(polygon)
     if pattern not in ('SCATTER','STREET'):
         raise ValueError('Unknown planting layout')
+    if side not in ('ALL','FRONT','BACK','LEFT','RIGHT'):
+        raise ValueError('Unknown planting side')
+    if surfaces and side!='ALL':
+        raise ValueError('가져온 식재 영역에서는 배치 방향을 전체로 설정하세요 / Explicit planting surfaces require ALL sides')
     for value, name, maximum in ((count, 'count', None),
                                  (candidate_budget, 'candidate_budget', MAX_CANDIDATES),
                                  (instance_budget, 'instance_budget', MAX_INSTANCES)):
@@ -78,6 +82,14 @@ def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
             regions.append((identity, points, z))
     regions.sort(key=lambda item: item[0])
     edges = list(zip(footprint, footprint[1:] + footprint[:1]))
+    boundary_edges=edges[:]
+    if side!='ALL':
+        a,b=edges[0]; angle=math.atan2(b[1]-a[1],b[0]-a[0])
+        direction={'FRONT':-math.pi/2,'BACK':math.pi/2,'LEFT':math.pi,'RIGHT':0}[side]+angle
+        normal=(math.cos(direction),math.sin(direction))
+        extreme=max(sum(v*n for v,n in zip(point,normal)) for point in footprint)
+        edges=[(a,b) for a,b in edges if all(abs(sum(v*n for v,n in zip(pt,normal))-extreme)<1e-6 for pt in (a,b))]
+        if not edges:raise ValueError('No outer edge matches the selected planting side')
     lengths = [math.dist(a, b) for a, b in edges]
     perimeter = sum(lengths)
     positions, candidate_indices, surface_ids = [], [], []
@@ -133,7 +145,7 @@ def scatter(polygon, count, *, seed=0, surfaces=(), clearances=(),
             length = lengths[edge_index]
             point = [a[0] + (b[0]-a[0])*t + (b[1]-a[1])/length*offset,
                      a[1] + (b[1]-a[1])*t - (b[0]-a[0])/length*offset, 0.]
-        if _inside(point, footprint) or any(_distance(point, a, b) < radius for a, b in edges):
+        if _inside(point, footprint) or any(_distance(point, a, b) < radius for a, b in boundary_edges):
             rejected['footprint'] += 1
             continue
         if any(all(low[i] <= point[i] <= high[i] for i in range(3)) for low, high in boxes):

@@ -24,6 +24,7 @@ class BC_PT_city(bpy.types.Panel):
         row.operator('building_creator.city_action',text='현재 건물을 배치 목록에 추가',icon='ADD').action='ADD'
         row.operator('building_creator.city_action',text='',icon='FILE_REFRESH').action='REFRESH'
         layout.label(text='목록에는 적용된 설계가 추가됩니다.',icon='INFO')
+        layout.operator('building_creator.preset_browser',text='이미지 카드로 배치 설계 선택',icon='ASSET_MANAGER').mode='CITY'
         layout.template_icon_view(settings,'catalog',show_labels=True,scale=5,scale_popup=6)
         layout.prop(settings,'catalog',text='')
         item=city_catalog.entries(context.scene).get(settings.catalog)
@@ -52,7 +53,7 @@ class BC_PT_city(bpy.types.Panel):
         if obj:
             box=layout.box(); box.label(text='선택한 건물 한 채',icon='OUTLINER_OB_GROUP_INSTANCE')
             row=box.row(align=True); row.enabled=not generation_running() and not settings.active
-            for mode,text in (('MOVE','이동 G'),('ROTATE','회전 R'),('DUPLICATE','복제 Shift D')):
+            for mode,text in (('MOVE','집만 이동 G'),('ROTATE','회전 R'),('DUPLICATE','복제 Shift D')):
                 row.operator('building_creator.city_place',text=text).mode=mode
             row=box.row(align=True); row.enabled=not generation_running()
             row.operator('building_creator.city_change',text='삭제',icon='TRASH').action='DELETE'

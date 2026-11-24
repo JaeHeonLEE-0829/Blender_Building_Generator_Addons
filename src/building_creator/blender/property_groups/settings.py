@@ -24,7 +24,7 @@ def registered_asset_items(self,context):
     from building_creator.blender.adapters.assets import registry
     result=[('NONE','Choose an asset / 에셋 선택','')]
     for asset in registry().all():
-        data=asset.to_dict(); key=data['asset_id']+'@'+data['version']
+        data=asset.project('asset_id','version','display_name','semantic'); key=data['asset_id']+'@'+data['version']
         title=data['display_name']
         if isinstance(title,dict):
             title=title.get('ko' if self.language=='KO' else 'en',next(iter(title.values())))
@@ -57,7 +57,7 @@ class BCSettings(bpy.types.PropertyGroup):
     new_profile: EnumProperty(items=[('APARTMENT','아파트',''),('HOUSE','주택',''),('FACTORY','공장',''),
                                     ('TRADITIONAL','전통',''),('CUSTOM','사용자','')])
     architectural_style: EnumProperty(name='건축 양식 / Architecture',
-        items=[('LEGACY','기존 설계 유지 / Legacy','기존 파일의 외형을 유지합니다')]+[
+        items=[('LEGACY','용도 기본형 / Profile default','선택한 건물 용도의 기본 건축 구성으로 돌아갑니다. 변경 적용으로 확정합니다')]+[
             (k,v['label'],v['scope']) for k,v in STYLES.items()],default='LEGACY',
         description='용도와 별개인 조립 규칙입니다. 미리보기 또는 변경 적용으로 확인하세요')
     archetype: EnumProperty(name='평면 / Footprint',items=footprint_items,default=0)
@@ -75,6 +75,14 @@ class BCSettings(bpy.types.PropertyGroup):
     setback_floors: IntProperty(name='후퇴하는 상층 수',default=0,min=0,max=39)
     upper_setback: FloatProperty(name='상층 후퇴 거리 (m)',default=1,min=.8,max=8)
     kit_rooftop: BoolProperty(name='출입문이 있는 옥탑',default=True)
+    kit_version: IntProperty(name='양식 조립 규칙',default=1,min=1,max=2)
+    kit_ground_use: EnumProperty(name='1층 구성',items=[('AUTO','용도에 맞게','주택은 주거, 아파트는 로비, 사용자는 상점'),
+        ('RESIDENTIAL','주거용 출입구',''),('LOBBY','공동 현관·로비',''),('SHOP','상점·쇼윈도','')],default='AUTO')
+    kit_facade_detail: BoolProperty(name='창 주변·층별 마감',default=True)
+    kit_services: BoolProperty(name='빗물받이·외부 설비',default=True)
+    kit_variation: FloatProperty(name='강조 부품 비율',description='층과 창의 정렬을 유지하며 난간·설비를 일부 구간에 배치합니다',default=.35,min=0,max=1)
+    kit_roof_pitch: FloatProperty(name='주택 지붕 경사 (°)',default=28,min=10,max=45)
+    kit_eave: FloatProperty(name='처마 돌출 (m)',default=.45,min=0,max=.45)
     building_preset: EnumProperty(items=preset_items)
     building_id: StringProperty()
     pack_directory: StringProperty(name='Data pack directory / 데이터 팩 폴더',subtype='DIR_PATH')
@@ -149,8 +157,11 @@ class BCSettings(bpy.types.PropertyGroup):
     roof_equipment: IntProperty(default=3,min=0,max=12)
     roof_screens: BoolProperty(default=False)
     roof_walkway: BoolProperty(default=True)
-    vegetation_style: EnumProperty(items=[('CLASSIC','기존 단순형 / Classic',''),('URBAN','도시형 / Urban',''),
-                                         ('PAINTERLY','회화형 잎 카드 / Painterly cards','')],default='CLASSIC')
+    vegetation_style: EnumProperty(name='잎 표현 방식',items=[
+        ('CLASSIC','단순 블록 수관 / Block canopy','가벼운 블록 형태의 나무입니다'),
+        ('URBAN','둥근 덩어리 수관 / Solid canopy','잎을 닫힌 덩어리 메시로 표현합니다. 회화형의 개별 잎 표현과 다릅니다'),
+        ('PAINTERLY','회화형 잎·수풀 / Painterly foliage','기존 회화형 조경입니다. 잎 카드·투명 마스크·부드러운 법선으로 나무와 수풀을 표현합니다')],
+        default='CLASSIC',description='나무와 수풀의 잎 형상을 선택합니다. 배치 방식·색상·크기와 별개의 설정입니다')
     vegetation_density: FloatProperty(default=1,min=.4,max=2)
     vegetation_wind: FloatProperty(default=0,min=0,max=.25,subtype='DISTANCE')
     vegetation_planters: BoolProperty(default=True)
@@ -160,6 +171,19 @@ class BCSettings(bpy.types.PropertyGroup):
     vegetation_palette: EnumProperty(items=[('CITY','도시 청록 / City green',''),('GARDEN','정원 녹색 / Garden',''),
                                            ('AUTUMN','가을 / Autumn','')],default='CITY')
     vegetation_quality: EnumProperty(items=[('STANDARD','표준 / Standard',''),('LOW','게임용 간소화 / Low','')],default='STANDARD')
+    vegetation_kind: EnumProperty(name='식물 구성',items=[('MIXED','혼합 식재','나무·관목·풀을 아래 비중으로 섞습니다'),('TREE','나무만','가로수만 배치합니다'),('SHRUB','관목만','낮은 관목만 배치합니다'),('GRASS','풀·초화만','풀과 초화 구역만 배치합니다')])
+    vegetation_tree_weight: FloatProperty(name='나무 비중',default=60,min=0,max=100,description='혼합 식재에서 나무가 선택될 상대 비중입니다. 0이면 나무를 제외합니다')
+    vegetation_shrub_weight: FloatProperty(name='관목 비중',default=20,min=0,max=100,description='혼합 식재에서 관목이 선택될 상대 비중입니다')
+    vegetation_grass_weight: FloatProperty(name='풀·초화 비중',default=20,min=0,max=100,description='혼합 식재에서 풀·초화가 선택될 상대 비중입니다')
+    vegetation_tree_height: FloatProperty(name='나무 높이 배율',default=1,min=.5,max=2.5,description='나무의 세로 크기만 바꿉니다. 1은 기본 높이이며 화단 높이는 유지합니다')
+    vegetation_tree_width: FloatProperty(name='나무 폭 배율',default=1,min=.5,max=2.5,description='나무의 가로 크기를 바꿉니다. 수관이 넓어지면 배치 여유 공간도 커집니다')
+    vegetation_shrub_scale: FloatProperty(name='관목 크기 배율',default=1,min=.5,max=2.5,description='관목 식물만 확대·축소합니다. 화단 크기는 유지합니다')
+    vegetation_grass_scale: FloatProperty(name='풀·초화 크기 배율',default=1,min=.5,max=2.5,description='풀과 초화 식물만 확대·축소합니다')
+    vegetation_planter_height: FloatProperty(name='화단 받침 높이 (m)',default=.38,min=.05,max=1.5,subtype='DISTANCE',description='받침 높이를 바꾸고 그 위의 식물도 함께 올립니다')
+    vegetation_band: FloatProperty(name='식재 띠 너비 (m)',default=2,min=0,max=50,subtype='DISTANCE',description='건물 바깥으로 식재할 영역의 폭입니다. 가로변 배치에서는 폭이 충분하면 여러 줄을 만듭니다')
+    vegetation_side: EnumProperty(name='배치할 방향',items=[('ALL','건물 둘레 전체','안쪽 벽 주변도 공간이 충분하면 포함합니다'),('FRONT','건물 앞쪽','평면 그림의 아래쪽 외곽입니다'),('BACK','건물 뒤쪽','뒤쪽 최외곽 벽 주변입니다'),('LEFT','건물 왼쪽','왼쪽 최외곽 벽 주변입니다'),('RIGHT','건물 오른쪽','오른쪽 최외곽 벽 주변입니다')])
+    vegetation_entrance_space: FloatProperty(name='출입구 추가 여유 (m)',default=0,min=0,max=20,subtype='DISTANCE',description='문 앞의 기본 통행 공간을 좌우·앞뒤로 더 넓힙니다')
+    vegetation_seed: IntProperty(name='조경 배치 시드',default=0,min=0,max=2147483647,description='건물은 유지하면서 조경의 자유 배치·크기·모양 변형만 바꿉니다')
     glass_color: FloatVectorProperty(size=4,subtype='COLOR',default=(.08,.17,.23,1),min=0,max=1)
     frame_color: FloatVectorProperty(size=4,subtype='COLOR',default=(.16,.18,.2,1),min=0,max=1)
     roof_color: FloatVectorProperty(size=4,subtype='COLOR',default=(.25,.2,.18,1),min=0,max=1)
@@ -221,7 +245,15 @@ PARAMETERS.update({'architectural_style':'building.style','archetype':'building.
     'kit_bay_width':'architecture.bay_width','kit_window_module':'architecture.window_module',
     'wing_width':'architecture.wing_width','bar_depth':'architecture.bar_depth',
     'wing_drop':'architecture.wing_drop','setback_floors':'architecture.setback_floors',
-    'upper_setback':'architecture.setback','kit_rooftop':'architecture.rooftop'})
+    'upper_setback':'architecture.setback','kit_rooftop':'architecture.rooftop',
+    'kit_version':'architecture.version','kit_ground_use':'architecture.ground_use',
+    'kit_facade_detail':'architecture.facade_detail','kit_services':'architecture.services',
+    'kit_variation':'architecture.detail_variation','kit_roof_pitch':'architecture.roof_pitch',
+    'kit_eave':'architecture.eave'})
+PARAMETERS.update({'vegetation_'+key:'vegetation.'+key for key in (
+    'kind','tree_weight','shrub_weight','grass_weight','tree_height','tree_width','shrub_scale',
+    'grass_scale','planter_height','side','seed')})
+PARAMETERS.update(vegetation_band='vegetation.band_width',vegetation_entrance_space='vegetation.entrance_space')
 PARAMETERS.update({'roof_design':'roof.design','roof_access':'roof.access','roof_tank':'roof.tank',
     'door_design':'door.design','vegetation_density':'vegetation.density','vegetation_wind':'vegetation.wind',
     'vegetation_planters':'vegetation.planters',

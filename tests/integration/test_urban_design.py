@@ -82,6 +82,32 @@ class UrbanDesignIntegrationTests(unittest.TestCase):
         bpy.ops.building_creator.design_load()
         self.assertEqual(6,settings.roof_equipment)
 
+    def test_foliage_appearance_and_layout_shortcuts_are_independent(self):
+        settings=self.scene.bc_settings
+        for key,value in {'vegetation':5,'vegetation_scale':1.3,'vegetation_palette':'AUTUMN',
+                          'vegetation_spacing':4.8,'vegetation_tree_width':.75,
+                          'vegetation_density':1.4,'vegetation_seed':37}.items():
+            setattr(settings,key,value)
+        before=parameter_values(settings)
+        saved=load_blueprint(self.bp.building_id).hash
+        bpy.ops.building_creator.design_preset(preset='FOLIAGE_PAINTERLY')
+        self.assertEqual({**before,'vegetation.style':'PAINTERLY'},parameter_values(settings))
+        bpy.ops.building_creator.design_preset(preset='GARDEN')
+        expected={**before,'vegetation.style':'PAINTERLY','vegetation.layout':'SCATTER'}
+        self.assertEqual(expected,parameter_values(settings))
+        bpy.ops.building_creator.design_preset(preset='STREET')
+        expected['vegetation.layout']='STREET'
+        self.assertEqual(expected,parameter_values(settings))
+        self.assertEqual(saved,load_blueprint(self.bp.building_id).hash,'Shortcuts only stage changes')
+        with runtime.MutationGuard():
+            bp,plan,_=runtime.service(self.scene).generate(self.bp.edited(lambda d:d['parameters'].update(
+                parameter_values(settings,d['parameters']))),self.plan)
+        plants=[c.payload for c in plan.components if c.payload['component']['component_type']=='VEGETATION']
+        self.assertTrue(plants)
+        self.assertTrue(all(p['geometry']['evidence']['painterly_foliage_version']==2 for p in plants))
+        self.assertTrue(all('leaf_card' in p['geometry']['materials'] for p in plants))
+        self.assertFalse(runtime.service(self.scene).health(bp,plan))
+
     def test_role_colors_and_wall_finish_change_only_the_requested_surface(self):
         adapter=BlenderExecutionAdapter(self.scene)
         appearance={'material.color':[.7,.5,.3,1],'material.glass_color':[.1,.3,.4,1],
@@ -113,6 +139,8 @@ class UrbanDesignIntegrationTests(unittest.TestCase):
             def prop(self,owner,field,**kwargs):
                 getattr(owner,field)
                 self.fields.append(field)
+            def template_icon_view(self,owner,field,**kwargs):
+                self.prop(owner,field,**kwargs)
             def label(self,**kwargs): pass
             def operator(self,*args,**kwargs): return SimpleNamespace()
             def progress(self,**kwargs): pass
@@ -121,6 +149,12 @@ class UrbanDesignIntegrationTests(unittest.TestCase):
             self.scene.bc_settings.language=language
             for tab,groups in GROUPS.items():
                 self.scene.bc_settings.design_tab=tab
+                if tab=='LANDSCAPE':
+                    solid=Layout()
+                    BC_PT_building.draw(SimpleNamespace(layout=solid),bpy.context)
+                    self.assertNotIn('vegetation_density',solid.fields)
+                    self.assertNotIn('vegetation_wind',solid.fields)
+                    self.scene.bc_settings.vegetation_style='PAINTERLY'
                 if tab=='SURFACE':
                     ordinary=Layout()
                     BC_PT_building.draw(SimpleNamespace(layout=ordinary),bpy.context)

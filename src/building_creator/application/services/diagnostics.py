@@ -72,13 +72,18 @@ class Diagnostics:
     status/export, including when a failed sink makes some evidence memory-only.
     """
 
-    def __init__(self, sink=None, enabled=True, capacity=512, max_incidents=128):
+    def __init__(self, sink=None, enabled=True, capacity=512, max_incidents=128, asynchronous_io=False):
         if capacity < 1 or max_incidents < 1:
             raise ValueError('Diagnostic capacities must be positive')
         self.enabled = enabled
         self.session_id = new_id('ses')
         self.started_at = utc_now()
         self.sink = sink
+        self._io=None
+        self._pending_io=deque()
+        if asynchronous_io and sink is not None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._io=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-diagnostic-storage')
         self.capacity = capacity
         self.max_incidents = max_incidents
         self._events = deque(maxlen=capacity)
@@ -115,9 +120,36 @@ class Diagnostics:
     def _persist(self, record):
         if self.sink is not None:
             try:
-                self.sink.append(deepcopy(record))
+                self._poll_io()
+                if self._io is None:self.sink.append(deepcopy(record))
+                elif len(self._pending_io)>=self.capacity*4:
+                    raise OSError('Diagnostic storage queue capacity reached')
+                else:self._pending_io.append(self._io.submit(self.sink.append,deepcopy(record)))
             except Exception as exc:  # sink isolation is the D2 fail-safe boundary
                 self._sink_failed(exc)
+
+    def _poll_io(self):
+        while self._pending_io and self._pending_io[0].done():
+            future=self._pending_io.popleft()
+            try:future.result()
+            except Exception as exc:self._sink_failed(exc)
+
+    def flush_steps(self):
+        """Wait without holding the collector lock or the UI thread.
+
+        The captured checkpoint preserves BEGIN-before-mutation and terminal
+        journal ordering. Concurrent later observations do not extend the wait.
+        Storage errors remain observational, exactly as with synchronous sinks.
+        """
+        with self._lock:
+            checkpoint=self._pending_io[-1] if self._pending_io else None
+        while checkpoint is not None and not checkpoint.done():yield
+        with self._lock:self._poll_io()
+
+    def close(self):
+        if self._io is not None:
+            self._io.shutdown(wait=True);self._io=None
+        with self._lock:self._poll_io()
 
     def _stamp(self):
         self._sequence += 1
@@ -305,7 +337,7 @@ class Diagnostics:
                          f"{incident['affected_count']} affected ({incident['incident_id']})")
         return '\n'.join(lines)
 
-    def export(self, path, manifests=None, environment=None, addon_version='0.7.5',
+    def export(self, path, manifests=None, environment=None, addon_version='0.7.8',
                blender_version='unavailable', context=None):
         """Write only generated text evidence, never follow source paths or read assets."""
         entries = []

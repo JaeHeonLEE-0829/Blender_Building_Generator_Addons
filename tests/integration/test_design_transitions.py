@@ -118,6 +118,33 @@ class DesignTransitionsTests(unittest.TestCase):
             self.assertEqual('APARTMENT',self.scene.bc_settings.profile)
             self.assertEqual(self.bp.building_id,load_blueprint(self.bp.building_id).building_id)
 
+    def test_portable_image_preset_apply_and_changed_preset_rollback(self):
+        from building_creator.operators.presets import save_design
+        from building_creator.blender import thumbnail_jobs
+        from building_creator.blender.village_runtime import inventory
+        from building_creator.blender.persistence.village_textures import PresetPublication
+        with tempfile.TemporaryDirectory() as root,patch.object(presets,'directory',return_value=Path(root)),patch.object(thumbnail_jobs,'preset'):
+            image_path=Path(root)/'original.png';image=bpy.data.images.new('Transition source image',width=2,height=2)
+            image.pixels=[.2,.3,.4,1.]*4;image.filepath_raw=str(image_path);image.file_format='PNG';image.save();bpy.data.images.remove(image)
+            original=image_path.read_bytes();source=self.bp.edited(lambda d:d['parameters'].update({'material.surface_version':2,'material.wall_texture':'IMAGE','material.texture_color_image':str(image_path)}))
+            path=save_design(source,'Portable transition',include_textures=True);encoded=path.read_bytes();image_path.rename(image_path.with_suffix('.retained'))
+            raw=load_blueprint(self.bp.building_id).dumps();oldplan=load_plan(self.bp.building_id).hash;before=inventory();signature=BlenderExecutionAdapter(self.scene).snapshot_signature(self.bp.building_id)
+            self.assertEqual({'RUNNING_MODAL'},bpy.ops.building_creator.generate(preset_file=str(path)))
+            op=next(iter(jobs._active));deadline=time.monotonic()+60;changed=False
+            while jobs.generation_running():
+                stage=runtime.monitor.recent()[0]['stage']
+                if stage=='PERSIST' and not changed:path.write_bytes(encoded+b' ');changed=True
+                op.modal(bpy.context,SimpleNamespace(type='TIMER',timer=op._timer));time.sleep(.001)
+                if time.monotonic()>deadline:self.fail('Portable transition did not complete')
+            self.assertTrue(changed);self.assertEqual('ROLLED_BACK',runtime.monitor.recent()[0]['state'])
+            self.assertEqual(raw,load_blueprint(self.bp.building_id).dumps());self.assertEqual(oldplan,load_plan(self.bp.building_id).hash)
+            self.assertEqual(before,inventory());self.assertEqual(signature,BlenderExecutionAdapter(self.scene).snapshot_signature(self.bp.building_id))
+            folder=Path(bpy.utils.user_resource('CONFIG',path=PresetPublication.directory));self.assertFalse(folder.exists() and any(folder.iterdir()))
+            path.write_bytes(encoded);self.assertEqual({'RUNNING_MODAL'},bpy.ops.building_creator.generate(preset_file=str(path)))
+            self.assertEqual('SUCCESS',self.drain());actual=load_blueprint(self.bp.building_id);copy=Path(actual.parameters['material.texture_color_image'])
+            self.assertEqual(original,copy.read_bytes());self.assertEqual(original,image_path.with_suffix('.retained').read_bytes())
+            self.assertEqual([],runtime.service(self.scene).health(actual,load_plan(actual.building_id)))
+
     def test_preset_library_selection_survives_directory_insertion_and_draw_is_cached(self):
         with tempfile.TemporaryDirectory() as root,patch.object(presets,'directory',return_value=Path(root)):
             first=presets.save(capture_preset(self.bp,'First'))

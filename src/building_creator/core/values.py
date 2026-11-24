@@ -8,6 +8,16 @@ import uuid
 
 
 def normalize(value):
+    # Mesh observations overwhelmingly contain scalar leaves. Avoid testing
+    # every number/string against both container types on every hash pass.
+    # Keep the fallback below for subclasses and the exact canonical format.
+    kind=type(value)
+    if kind is float:
+        if not math.isfinite(value):
+            raise ValueError('Non-finite number')
+        return int(value) if value.is_integer() else value
+    if kind is int or kind is str or kind is bool or value is None:
+        return value
     if isinstance(value, dict):
         if not all(isinstance(k, str) for k in value):
             raise ValueError('JSON keys must be strings')

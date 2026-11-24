@@ -14,6 +14,12 @@ STAGES={
     'EVALUATE':('Blender 형상 갱신','Evaluate'),'RECONCILE':('생성 결과 검증','Verify result'),
     'PERSIST':('건물 데이터 저장','Save building data'),'COMMIT':('생성 확정','Commit'),
     'ROLLBACK':('변경 복구 중','Restoring changes'),
+    'SAVE.VEGETATION':('식생 원본 자원 복사','Copy vegetation sources'),
+    'SAVE.DOCUMENT':('마을 설계 검증','Validate village design'),
+    'SAVE.SERIALIZE':('마을 저장 파일 준비','Prepare village file'),
+    'IMPORT.READ':('선택한 마을 파일 검증','Validate selected village file'),
+    'IMPORT.MERGE':('독립 마을과 참조 준비','Prepare independent village references'),
+    'IMPORT.PREVIEW':('마을 미리보기 준비','Prepare village preview'),
     'PREVIEW_SETUP':('미리보기 장면 준비','Prepare preview'),
     'PREVIEW_CLEANUP':('미리보기 정리','Clean up preview')}
 STATES={'RUNNING':'진행 중','CANCELLING':'취소 요청됨','SUCCESS':'완료',

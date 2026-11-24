@@ -158,7 +158,36 @@ def _evaluation_copy(source, objects=None, collections=None):
     return copied
 
 
-def _mesh_snapshot(source):
+def _material_roles(materials):
+    """Read exact existing plan/material identities; never infer from object names."""
+    from .execution import material_identity,material_fingerprint,load_plan
+    result={};legacy={}
+    for material in materials:
+        if material is None:continue
+        key=material.get('bc_material_key')
+        if key:
+            if material.get('bc_material_fingerprint')!=material_fingerprint(material):raise ValueError('Asset source material has user edits; preserve them before semantic-role capture: '+material.name)
+            if material.get('bc_material_role'):result[material.as_pointer()]=str(material['bc_material_role'])
+            else:legacy[key]=material
+        else:result[material.as_pointer()]=str(material.get('bc_material_role',material.name))
+    if legacy:
+        known={}
+        for bid in {t.get('bc_building_id') for t in bpy.data.texts if t.get('bc_role')=='plan' and t.get('bc_building_id')}:
+            plan=load_plan(bid)
+            if plan is None:continue
+            for part in plan.components:
+                g=part.payload['geometry'];appearance=g.get('appearance',{})
+                for role in g.get('materials',[]):
+                    effective,key=material_identity(role,appearance)
+                    if key in legacy:known.setdefault(key,set()).add(effective)
+        for key,material in legacy.items():
+            roles=known.get(key,set())
+            if len(roles)!=1:raise ValueError('Asset source material role lacks an exact saved-plan reference: '+material.name)
+            result[material.as_pointer()]=next(iter(roles))
+    return result
+
+
+def _mesh_snapshot(source, *, include_materials=False):
     source = _evaluation_copy(source)
     scene = bpy.data.scenes.new('BC asset evaluation')
     scene.frame_current = bpy.context.scene.frame_current
@@ -169,7 +198,8 @@ def _mesh_snapshot(source):
     else:
         scene.collection.objects.link(source)
         basis = None
-    geometry = {'kind': 'MESH', 'vertices': [], 'faces': [], 'materials': [], 'face_materials': []}
+    geometry = {'kind': 'MESH', 'vertices': [], 'faces': [], 'materials': [], 'face_materials': [], 'smooth_faces': []}
+    uvs=[]; normals=[]; has_uv=False; has_custom_normals=False
     try:
         layer = scene.view_layers[0]
         with bpy.context.temp_override(scene=scene, view_layer=layer):
@@ -192,8 +222,14 @@ def _mesh_snapshot(source):
                     offset = len(geometry['vertices'])
                     geometry['vertices'].extend([list(matrix @ vertex.co) for vertex in mesh.vertices])
                     role_indices = []
+                    if include_materials:
+                        from building_creator.blender.material_resources import capture
+                        resources={m.as_pointer():capture(m.original) for m in mesh.materials if m}
+                        roles={pointer:'static_'+record['sha256'] for pointer,record in resources.items()}
+                        geometry.setdefault('material_resources',{}).update({roles[pointer]:record for pointer,record in resources.items()})
+                    else:roles=_material_roles(mesh.materials)
                     for material in mesh.materials:
-                        role = str(material.get('bc_material_role', material.name)) if material else 'asset'
+                        role = roles[material.as_pointer()] if material else 'asset'
                         if role not in geometry['materials']:
                             geometry['materials'].append(role)
                         role_indices.append(geometry['materials'].index(role))
@@ -201,21 +237,52 @@ def _mesh_snapshot(source):
                         if 'asset' not in geometry['materials']:
                             geometry['materials'].append('asset')
                         role_indices = [geometry['materials'].index('asset')]
-                    reflected = matrix.to_3x3().determinant() < 0
+                    linear=matrix.to_3x3()
+                    if abs(linear.determinant())<1e-12:raise ValueError('Asset source has a singular instance transform')
+                    normal_matrix=linear.inverted().transposed()
+                    uv=next((layer for layer in mesh.uv_layers if layer.active_render),mesh.uv_layers.active)
+                    has_uv=has_uv or uv is not None
+                    has_custom_normals=has_custom_normals or mesh.has_custom_normals
+                    reflected = linear.determinant() < 0
+                    if include_materials:
+                        from building_creator.blender.mesh_layers import snapshot
+                        copied=snapshot(mesh,reflected)
+                        copied['edges']=[[i+offset for i in edge] for edge in copied['edges']]
+                        if 'uv_maps' not in geometry:geometry.update(copied)
+                        else:
+                            signature=lambda d:[(a['name'],a['type'],a['domain'],a['field']) for a in d['attributes']]
+                            if (list(geometry['uv_maps'])!=list(copied['uv_maps']) or signature(geometry)!=signature(copied) or
+                                    any(geometry[k]!=copied[k] for k in ('uv_active','uv_render'))):
+                                raise ValueError('Compound static material sources require compatible named UV/attribute layouts; original sources are preserved')
+                            geometry['edges'].extend(copied['edges'])
+                            for name,values in copied['uv_maps'].items():geometry['uv_maps'][name].extend(values)
+                            for target,item in zip(geometry['attributes'],copied['attributes']):target['values'].extend(item['values'])
                     for polygon in mesh.polygons:
                         face = [offset + index for index in polygon.vertices]
                         geometry['faces'].append(list(reversed(face)) if reflected else face)
                         geometry['face_materials'].append(role_indices[min(polygon.material_index, len(role_indices)-1)])
+                        geometry['smooth_faces'].append(bool(polygon.use_smooth))
+                        indices=list(polygon.loop_indices)
+                        if reflected:indices.reverse()
+                        if uv is not None:values=[list(uv.data[i].uv) for i in indices]
+                        else:
+                            points=[matrix@mesh.vertices[mesh.loops[i].vertex_index].co for i in indices]
+                            normal=normal_matrix@polygon.normal;axis=max(range(3),key=lambda i:abs(normal[i]));axes=[i for i in range(3) if i!=axis]
+                            values=[[point[i] for i in axes] for point in points]
+                        uvs.append(values)
+                        normals.append([list((normal_matrix@mesh.corner_normals[i].vector).normalized()) for i in indices])
                 finally:
                     evaluated.to_mesh_clear()
     finally:
         bpy.data.scenes.remove(scene)
     if not geometry['faces']:
         raise ValueError('Asset source contains no evaluated mesh faces')
+    if has_uv:geometry['corner_uvs']=uvs
+    if has_custom_normals:geometry['corner_normals']=normals
     return geometry
 
 
-def geometry_from_source(asset_document, root=None):
+def geometry_from_source(asset_document, root=None, *, include_materials=False):
     """Snapshot OBJECT/COLLECTION/GEOMETRY_NODES/MATERIAL/EXTERNAL_BLEND.
 
     EXTERNAL_BLEND requires a root-relative .blend locator and unambiguous
@@ -242,7 +309,13 @@ def geometry_from_source(asset_document, root=None):
         _reject_scripts([value])
         if kind == 'GEOMETRY_NODES' and not any(mod.type == 'NODES' and mod.node_group for mod in value.modifiers):
             raise ValueError('Geometry Nodes source requires a source object with a node group')
-        return _material(value) if isinstance(value, bpy.types.Material) else _mesh_snapshot(value)
+        if isinstance(value,bpy.types.Material):
+            if include_materials:
+                from building_creator.blender.material_resources import capture
+                return {'kind':'MATERIAL','appearance':{'material.style':'PBR'},'materials':['asset'],
+                        'material_resources':{'asset':capture(value)}}
+            return _material(value)
+        return _mesh_snapshot(value,include_materials=include_materials)
     finally:
         created = [value for pointer, value in _ids().items() if pointer not in before]
         if created:

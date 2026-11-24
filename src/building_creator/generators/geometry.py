@@ -56,9 +56,15 @@ def combine(parts):
         offset = len(vertices)
         vertices.extend(part['vertices'])
         faces.extend([[i+offset for i in face] for face in part['faces']])
-        material = part['material']
-        if material not in materials:
-            materials.append(material)
-        face_materials.extend([materials.index(material)] * len(part['faces']))
+        if 'material' in part:
+            material = part['material']
+            if material not in materials:materials.append(material)
+            face_materials.extend([materials.index(material)] * len(part['faces']))
+        else:
+            mapping=[]
+            for material in part['materials']:
+                if material not in materials:materials.append(material)
+                mapping.append(materials.index(material))
+            face_materials.extend(mapping[i] for i in part['face_materials'])
     return {'kind': 'MESH', 'vertices': vertices, 'faces': faces,
             'materials': materials, 'face_materials': face_materials}

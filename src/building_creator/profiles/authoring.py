@@ -52,6 +52,7 @@ def default_parameters(profile='APARTMENT', *, seed=1):
               'structure.columns_enabled':True,'structure.column_width':.12,'structure.column_inset':.2,
               'facade.linked':True,'facade.default_cell':'WINDOW',
               'entrance.facade':'front','entrance.bay':0,'entrance.canopy':False,'door.design':'PROFILE',
+              'entrance.clearance_version':2,
               'canopy.width':3.,'canopy.depth':1.5,'canopy.height':2.6,
               'roof.parapet':.6,'mep.radius':.06,'mep.support_spacing':1.5,
               'fixture.type':'VENT' if profile=='FACTORY' else 'AC',
@@ -81,7 +82,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     """
     p=default_parameters(profile,seed=seed)
     defaults=PROFILES[profile]
-    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.3.0','kind':'BUILDING_TYPE',
+    base_profile={'profile_id':stable_id('prof','builtin',profile),'version':'1.3.1','kind':'BUILDING_TYPE',
                   'priority':100,'enabled':True,'display_name':profile,'capabilities':defaults['capabilities'],
                   'parameters':p}
     layers=[base_profile,*profile_layers]
@@ -90,7 +91,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     bid=building_id or new_id('bldg')
     now=datetime.now(timezone.utc).isoformat()
     doc={'$schema':'building-creator://schema/blueprint/1.0','schema_version':'1.0.0',
-         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.5','generator_api_version':1,
+         'building_id':bid,'revision':0,'generator':{'addon_version':'0.7.8','generator_api_version':1,
          'asset_schema_version':'1.0.0','plugin_sdk_version':'1.0.0'},
          'metadata':{'display_name':profile.title(),'created_at':now,'modified_at':now},
          'coordinate_system':{'unit':'METER','up_axis':'+Z','front_axis':'-Y','right_axis':'+X','handedness':'RIGHT_HANDED'},
@@ -201,6 +202,9 @@ def compile_blueprint(blueprint):
     if architecture_style:
         from building_creator.profiles.kit_assembly import assemble,validate_edits
         assemble(doc,architecture_style,add)
+        from building_creator.profiles.landscape import assemble_landscape
+        footprint=stable_id('cmp',bid,'site')
+        assemble_landscape(doc,components,components[footprint]['parameters']['polygon'],footprint,add,protected)
         validate_edits(doc,components,old)
         return _finalize(doc,components,old,stage_by_type,disabled)
     source_polygon=p['site.polygon'] if 'site.polygon' in p else archetype(p.get('building.archetype','RECTANGLE'),width,depth)
@@ -277,9 +281,19 @@ def compile_blueprint(blueprint):
                         door_id=oid
                         entrance_angle=angle
                     if not protected(oid,'DOORS'):
-                        access_depth=3.2 if 'PORCH' in doc['capabilities'] else 2.
+                        # The 0.7.4 access volume was below the opening centre.
+                        # Moving it on reload also changes deterministic plant
+                        # exclusions. Retain that contract for archived designs;
+                        # new profiles explicitly opt into the corrected volume.
+                        clearance_version=p.get('entrance.clearance_version')
+                        if clearance_version is None:
+                            release=doc.get('generator',{}).get('addon_version','')
+                            clearance_version=1 if release in ('0.7.0','0.7.1','0.7.2','0.7.3','0.7.4') else 2
+                        if clearance_version not in (1,2):
+                            raise ValueError('Unsupported entrance clearance version')
+                        access_depth=3.2 if clearance_version==2 and 'PORCH' in doc['capabilities'] else 2.
                         components[oid]['clearances']=[{'clearance_id':stable_id('clr',oid,'access'),
-                            'purpose':'ACCESS','shape':'BOX','transform':Transform((0,-access_depth/2,0),space='LOCAL').to_dict(),
+                            'purpose':'ACCESS','shape':'BOX','transform':Transform((0,-access_depth/2,-oh/2 if clearance_version==1 else 0),space='LOCAL').to_dict(),
                             'dimensions':[ow+1,access_depth,oh]}]
                 if classification=='WINDOW' and name=='front' and floor>0 and p['balcony.enabled']:
                     add(slot+'.balcony','EXTERIOR_STRUCTURE','EXTERIOR.BALCONY','EXTERIOR',oid,
@@ -387,40 +401,8 @@ def compile_blueprint(blueprint):
         for name in ('junctions','branches','pins'):
             if 'mep.'+name in p:
                 route_component['parameters'][name]=p['mep.'+name]
-    from building_creator.generators.vegetation.placement import scatter
-    from building_creator.generators.vegetation.urban import validate_style
-    from building_creator.core.semantic.spatial import clearance_bounds
-    style=validate_style(p)
-    urban=style in ('URBAN','PAINTERLY')
-    plant_scale=p.get('vegetation.scale',1.)
-    variation=p.get('vegetation.variation',.18)
-    max_scale=plant_scale*(1+variation)
-    wind_margin=p.get('vegetation.wind',0.) if style=='PAINTERLY' else 0.
-    radius=(1.65+wind_margin)*max_scale if urban else .55
-    placement=scatter(polygon,int(p.get('vegetation.count',0)),seed=seed_for(seed,'vegetation'),
-        surfaces=p.get('vegetation.surfaces',()),
-        clearances=[clearance_bounds(host,clearance) for host in components.values() for clearance in host['clearances']],
-        spacing=max(p.get('vegetation.spacing',1.2),radius*2+.2) if urban else p.get('vegetation.spacing',1.2),
-        radius=radius,height=4.4*max_scale if urban else 2.45,
-        setback=p.get('vegetation.setback',1.2),pattern=p.get('vegetation.layout','SCATTER'),
-        band_width=p.get('vegetation.band_width',2.),instance_budget=p.get('vegetation.budget',25000))
-    for rank,(index,position,surface) in enumerate(zip(placement['candidate_indices'],placement['positions'],placement['surface_ids'])):
-        kind=('TREE','TREE','SHRUB','GRASS','TREE')[rank%5] if urban else 'TREE'
-        cid=add(f'vegetation.{index}','VEGETATION','VEGETATION.'+kind,'VEGETATION',footprint,position,
-                params={'placement_surface':surface,**({'style':style,'plant_kind':kind,'variant':0,
-                        'quality':p.get('vegetation.quality','STANDARD'),
-                        **({'density':p.get('vegetation.density',1.),'wind':p.get('vegetation.wind',0.),
-                            'planters':p.get('vegetation.planters',True)}
-                           if style=='PAINTERLY' else {})} if urban else {})})
-        if urban and not protected(cid,'VEGETATION'):
-            plant_seed=components[cid]['seed']
-            components[cid]['parameters']['variant']=seed_for(plant_seed,'variant')%3
-            factor=plant_scale*(1+variation*(2*(seed_for(plant_seed,'size')/2**64)-1))
-            angle=(seed_for(plant_seed,'turn')%4)*math.pi/2
-            components[cid]['transform']['scale']=[factor]*3
-            components[cid]['transform']['rotation_quaternion']=[math.cos(angle/2),0,0,math.sin(angle/2)]
-    doc['extensions']['org.buildingcreator.authoring']['vegetation_placement']={
-        'metrics':placement['metrics'],'warnings':placement['warnings']}
+    from building_creator.profiles.landscape import assemble_landscape
+    assemble_landscape(doc,components,polygon,footprint,add,protected)
     for side in (-1,1):
         reference=components[door_id]['extensions']['org.buildingcreator.authoring'].get('nominal_position',components[door_id]['transform']['position']) if door_id else front_origin
         add(f'light.{side}','LIGHT','LIGHT.FIXTURE','LIGHTING',door_id or mass,

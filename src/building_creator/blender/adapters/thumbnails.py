@@ -45,8 +45,9 @@ def _settings(metadata):
     size, samples = options.get('size', 256), options.get('samples', 16)
     if type(size) is not int or not 32 <= size <= 2048 or type(samples) is not int or not 1 <= samples <= 256:
         raise ValueError('Thumbnail size/samples outside supported bounds')
+    captured = metadata.get('extensions', {}).get('org.buildingcreator.geometry')
     return dict(size=size, samples=samples, engine='CYCLES', device='CPU', seed=0,
-                renderer_version=1, blender_version=list(bpy.app.version)), options
+                renderer_version=2 if captured else 1, blender_version=list(bpy.app.version)), options
 
 
 def _atomic_copy(source, destination):
@@ -64,6 +65,16 @@ def _atomic_copy(source, destination):
 
 
 def render_thumbnail(source_object, asset_metadata, output_path=None):
+    """Render into the selected disposable cache, preserving the source scene."""
+    from building_creator.blender import cache_runtime
+    cache=cache_runtime.derived_store(4*1024**2);leases=[]
+    try:
+        return _render_thumbnail(source_object,asset_metadata,output_path,cache,leases)
+    finally:
+        for owner,lease in leases:owner.unpin(lease)
+
+
+def _render_thumbnail(source_object, asset_metadata, output_path, cache, leases):
     """Return a PNG Path. No source transforms, data, materials or scene are edited.
 
     CAMERA uses the active scene camera. VIEWPORT uses the active 3D region view;
@@ -119,15 +130,14 @@ def render_thumbnail(source_object, asset_metadata, output_path=None):
             settings['custom_camera'] = {k: options[k] for k in ('camera_position', 'target')}
 
     key = thumbnail_cache_key(metadata, settings)
-    user_root = Path(os.environ.get('LOCALAPPDATA') or os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-    cache_dir = user_root / 'BuildingCreator' / 'thumbnails'
-    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = cache.path('thumbnail','directory').parent
     cache_path, manifest_path = cache_dir / (key + '.png'), cache_dir / (key + '.json')
+    leases.append((cache,cache.pin([cache_path,manifest_path])))
     destination = Path(output_path).expanduser().resolve() if output_path is not None else cache_path
     if destination.suffix.lower() != '.png':
         raise ValueError('Thumbnail output must use the .png extension')
     valid_cache = False
-    if _png(cache_path) and manifest_path.is_file():
+    if cache.read(cache_path,key) is not None and cache.read(manifest_path,key) is not None and _png(cache_path) and manifest_path.is_file():
         try:
             manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
             valid_cache = manifest.get('key') == key and manifest.get('sha256') == hashlib.sha256(cache_path.read_bytes()).hexdigest()
@@ -193,7 +203,11 @@ def render_thumbnail(source_object, asset_metadata, output_path=None):
                 evaluated = source_object.evaluated_get(bpy.context.evaluated_depsgraph_get())
                 mesh = bpy.data.meshes.new_from_object(evaluated)
                 owned_meshes.append(mesh)
-                matrix = evaluated.matrix_world.copy()
+                # Registered geometry is in the asset's local frame. Its saved
+                # adapter already contains the chosen orientation and scale;
+                # applying the source's world frame too would apply them twice.
+                captured = metadata.get('extensions', {}).get('org.buildingcreator.geometry')
+                matrix = Matrix.Identity(4) if captured else evaluated.matrix_world.copy()
                 transform = metadata.get('adapter_transform')
                 if transform:
                     matrix = Matrix.LocRotScale(Vector(transform['position']), Quaternion(transform['rotation_quaternion']), Vector(transform['scale'])) @ matrix
@@ -244,8 +258,17 @@ def render_thumbnail(source_object, asset_metadata, output_path=None):
         if not _png(rendered):
             raise RuntimeError('Thumbnail renderer produced no valid PNG')
         _remove_volatile_png_metadata(rendered)
-        os.replace(render_path, cache_path)
-        manifest_path.write_text(canonical_json({'key': key, 'sha256': hashlib.sha256(cache_path.read_bytes()).hexdigest()}), encoding='utf-8')
+        data=Path(render_path).read_bytes()
+        manifest=canonical_json({'key':key,'sha256':hashlib.sha256(data).hexdigest()}).encode('utf8')
+        if not cache.write(cache_path,key,'thumbnail',data):
+            from building_creator.blender import cache_runtime
+            cache=cache_runtime.temporary_store()
+            cache_dir=cache.path('thumbnail','directory').parent
+            cache_path,manifest_path=cache_dir/(key+'.png'),cache_dir/(key+'.json')
+            leases.append((cache,cache.pin([cache_path,manifest_path])))
+            if not cache.write(cache_path,key,'thumbnail',data):raise OSError('Temporary thumbnail cache unavailable')
+            if output_path is None:destination=cache_path
+        if not cache.write(manifest_path,key,'thumbnail',manifest):raise OSError('Thumbnail manifest unavailable')
         _atomic_copy(cache_path, destination)
         return destination
     finally:

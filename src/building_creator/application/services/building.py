@@ -7,11 +7,27 @@ from building_creator.validation.reconciliation import reconcile
 from building_creator.validation.schema import validate
 from building_creator.assets import AssetRegistry,AssetResolver
 from building_creator.validation.plans import validate_plan
-from building_creator.core.semantic.spatial import transform_point
+from building_creator.core.semantic.spatial import transform_point,transform_normal
 from building_creator.core.blueprint.model import BuildingBlueprint
 from building_creator.core.values import digest,stable_id,Transform,canonical_json
 from building_creator.application.jobs.monitor import observe
 from building_creator.application.services.transaction import Cancelled
+
+
+def _retain_matching_ids(previous,desired,id_key):
+    """Reuse an unambiguous component-local identity for exact unchanged data.
+
+    No role-only, nearest-position or tolerance match. The complete descriptor
+    including unknown fields must agree; new/changed/ambiguous descriptors keep
+    the resolver's established new-identity path.
+    """
+    key=lambda item:canonical_json({k:v for k,v in item.items() if k!=id_key})
+    old={};counts={}
+    for item in previous:old.setdefault(key(item),[]).append(item[id_key])
+    for item in desired:counts[key(item)]=counts.get(key(item),0)+1
+    for item in desired:
+        matches=old.get(key(item),[])
+        if len(matches)==1 and counts[key(item)]==1:item[id_key]=matches[0]
 
 
 class BuildingService:
@@ -46,6 +62,35 @@ class BuildingService:
         return result
 
     def _prepare(self,blueprint,previous=None,*,progress=None,cancelled=lambda:False):
+        from building_creator.core.design_identity import KEY,rebase,mapping,metadata
+        origin=blueprint.to_dict().get('extensions',{}).get(KEY,{})
+        if not blueprint.read_only and blueprint.to_dict()['generator'].get('generator_api_version') in (2,3,4,5) and origin['building_id']!=blueprint.building_id:
+            projected=rebase(blueprint,origin['building_id'])
+            restore={v:k for k,v in mapping(blueprint.to_dict(),origin['building_id']).items()}
+            prior=rebase(blueprint,origin['building_id'],previous)[1] if previous else None
+            compiled,plan,_=self._prepare(projected,prior,progress=progress,cancelled=cancelled)
+            # A compiler may rebuild local metadata IDs in the RNG namespace.
+            # Restore the physical IDs already present in the authoritative
+            # input when the entire metadata descriptor is exactly unchanged.
+            source=blueprint.project('components')['components']
+            physical_ids=mapping(compiled.to_dict(),blueprint.building_id);physical_ids.update(restore)
+            for cid,part in compiled.project('components')['components'].items():
+                physical_cid=physical_ids.get(cid,cid)
+                if physical_cid not in source:continue
+                for field,key in (('anchors','anchor_id'),('ports','port_id'),('clearances','clearance_id')):
+                    canonical=part.get(field,[]);current=metadata(part,physical_ids)[field];retained=[dict(v) for v in current]
+                    # Compare in the physical input namespace. An immutable
+                    # Asset's opaque capacity data must not be interpreted as
+                    # an owner reference just to find a metadata identity.
+                    _retain_matching_ids(source[physical_cid].get(field,[]),retained,key)
+                    for original,now,old in zip(canonical,current,retained):
+                        if old[key]==now[key]:continue
+                        if original[key] in restore and restore[original[key]]!=old[key]:
+                            raise ValueError('Local metadata identity restoration conflicts: '+original[key])
+                        restore[original[key]]=old[key]
+            compiled,plan=rebase(compiled,blueprint.building_id,plan,restore=restore)
+            validate_plan(compiled,plan)
+            return compiled,plan,PlanDiffService().diff(previous,plan)
         def phase(stage):
             if cancelled():
                 raise Cancelled('Operation cancelled')
@@ -69,7 +114,7 @@ class BuildingService:
         phase('COMPILE')
         compiled=compile_blueprint(blueprint)
         phase('ASSETS')
-        compiled,asset_geometry=self.resolve_assets(compiled)
+        compiled,asset_geometry=self.resolve_assets(compiled,metadata_source=blueprint)
         if 'org.buildingcreator.authoring' in compiled.to_dict().get('extensions',{}):
             document=compiled.to_dict()
             for stage in document['stage_graph']['nodes'].values():
@@ -110,44 +155,88 @@ class BuildingService:
             plan=GenerationPlan(plan.building_id,plan.input_hash,tuple(protected))
         phase('VALIDATE_PLAN')
         validate_plan(compiled,plan)
+        copied=compiled.to_dict().get('extensions',{}).get('org.buildingcreator.asset_realizations')
+        from building_creator.application.commands.village_assets import material_pool
+        resources=material_pool(copied['records']) if copied else {}
+        for part in plan.components:
+            refs=part.geometry_value('material_resources') or {}
+            if not isinstance(refs,dict) or any(key not in resources for key in refs.values()):raise ValueError('Plan static shader has no authoritative copied resource')
         phase('DIFF')
         changes=PlanDiffService().diff(previous,plan)
         if cancelled():
             raise Cancelled('Operation cancelled')
         return compiled,plan,changes
 
-    def resolve_assets(self,blueprint):
+    def resolve_assets(self,blueprint,*,metadata_source=None):
         """Resolve semantic ports before route planning; instance IDs never alias asset IDs."""
-        import copy
-        document=blueprint.to_dict(); geometries={}; port_remap={}
+        import copy,math
+        document=blueprint.to_dict(); geometries={}; port_remap={};assets=self.assets;realizations=self.asset_realizations
+        # Profile compilation can rebuild procedural anchors before exact
+        # Asset resolution. Read identities from the authoritative input, never
+        # a cache or a semantic/position guess; the complete descriptor still
+        # has to match the newly resolved Asset value below.
+        metadata=(metadata_source or blueprint).project('components')['components']
+        from building_creator.application.commands.material_resources import geometry_resources,SUPPORTED_CAPABILITIES
+        copied_records={};chosen_bindings={};static_materials=False;asset_documents={};source_geometries={}
+        from building_creator.application.commands import village_assets
+        copied=document.get('extensions',{}).get(village_assets.KEY)
+        if copied is not None:
+            if blueprint.read_only or copied.get('version') not in village_assets.SUPPORTED:raise ValueError('새 버전 복사 에셋은 읽기 전용입니다.')
+            assets,frozen=village_assets.inputs(copied['records'],assets);realizations={**realizations,**frozen}
+            for cid,binding in document['asset_bindings'].items():
+                if binding['binding_mode']!='EXACT' or (binding['asset_id'],binding['asset_version']) not in frozen:raise ValueError('선택한 에셋의 독립 원본을 같은 편집에서 명시적으로 복사하세요: '+cid)
         for cid,binding in document['asset_bindings'].items():
             component=document['components'][cid]
             parameters=document['parameters']; local=component['parameters']
             host=document['components'].get(component.get('host_id'),{})
-            dimensions=local.get('dimensions')
-            if dimensions is None and 'width_m' in local and 'height_m' in local:
-                dimensions=[local['width_m'],local.get('depth_m',.24),local['height_m']]
-            resolution=AssetResolver(self.assets).resolve({'semantic':component['semantic'],
+            from building_creator.application.services.asset_dimensions import slot_dimensions
+            dimensions=slot_dimensions(component,document)
+            resolution=AssetResolver(assets).resolve({'semantic':component['semantic'],
                 'building_type':parameters.get('building.type'),'host':host.get('semantic'),
                 'architectural_style':parameters.get('building.style',parameters.get('architectural.style')),
                 'region':parameters.get('building.region',parameters.get('region')),
                 'era':parameters.get('building.era',parameters.get('era')),
                 'render_style':parameters.get('material.mode',parameters.get('material.style','HYBRID')),
-                'dimensions':dimensions,'capabilities':document['capabilities']},binding=binding,seed=component.get('seed',0))
+                'dimensions':dimensions,'capabilities':[*document['capabilities'],*SUPPORTED_CAPABILITIES]},binding=binding,seed=component.get('seed',0))
             if not resolution.ok:
                 raise ValueError('Asset resolution failed: '+','.join(resolution.reasons))
-            asset=resolution.asset.to_dict()
-            geometry=copy.deepcopy(asset.get('extensions',{}).get('org.buildingcreator.geometry'))
-            if geometry is None:
-                geometry=copy.deepcopy(self.asset_realizations.get((asset['asset_id'],asset['version'])))
-                if geometry and 'error' in geometry:
-                    raise ValueError('Asset source unavailable: '+geometry['error'])
-            if geometry is None:
-                raise ValueError('Asset source requires a registered realization provider')
+            source_key=(resolution.binding['asset_id'],resolution.binding['asset_version'])
+            if source_key not in asset_documents:asset_documents[source_key]=resolution.asset.to_dict()
+            asset=asset_documents[source_key]
+            if source_key not in source_geometries:
+                original_geometry=asset.get('extensions',{}).get('org.buildingcreator.geometry')
+                if original_geometry is None:original_geometry=realizations.get(source_key)
+                if original_geometry and 'error' in original_geometry:raise ValueError('Asset source unavailable: '+original_geometry['error'])
+                if original_geometry is None:raise ValueError('Asset source requires a registered realization provider')
+                source_resources={}
+                if copied is not None:
+                    source_record=next(r for r in copied['records'] if (r['asset']['asset_id'],r['asset']['version'])==source_key)
+                    source_resources=source_record.get('resources',{})
+                    copied_records[source_key]=source_record
+                else:copied_records[source_key]=(asset,original_geometry)
+                if original_geometry.get('material_resources'):
+                    normalized,_,used=geometry_resources(asset,original_geometry,source_resources)
+                else:normalized,used=original_geometry,set()
+                source_geometries[source_key]=(normalized,used)
+            normalized,used_resources=source_geometries[source_key];geometry=copy.deepcopy(normalized)
+            static_materials=static_materials or bool(used_resources)
+            chosen_bindings[cid]=resolution.binding
             geometry['asset_binding']=resolution.binding
             adapter=asset.get('adapter_transform') or Transform(space='ASSET').to_dict()
             if geometry.get('kind')=='MESH':
                 geometry['vertices']=[transform_point(v,adapter) for v in geometry['vertices']]
+                if 'corner_normals' in geometry:
+                    geometry['corner_normals']=[[transform_normal(n,adapter) for n in face] for face in geometry['corner_normals']]
+                if math.prod(adapter['scale'])<0:
+                    for key in ('faces','corner_uvs','corner_normals'):
+                        if key in geometry:geometry[key]=[list(reversed(face)) for face in geometry[key]]
+                    for name,values in geometry.get('uv_maps',{}).items():geometry['uv_maps'][name]=[list(reversed(face)) for face in values]
+                    lengths=list(map(len,geometry['faces']))
+                    for attr in geometry.get('attributes',[]):
+                        if attr['domain']=='CORNER':
+                            start=0;values=[]
+                            for length in lengths:values.extend(reversed(attr['values'][start:start+length]));start+=length
+                            attr['values']=values
             geometries[cid]=geometry
             if (component['state']['generation']=='DETACHED' or component['state']['lock']=='LOCKED' or
                     component['state']['override']!='NONE'):
@@ -175,6 +264,7 @@ class BuildingService:
                         if length<1e-12:
                             raise ValueError('Asset adapter collapses port direction')
                         item['direction']=[v/length for v in direction]
+                _retain_matching_ids(metadata.get(cid,component).get(target,[]),values,id_key)
                 if target=='ports':
                     for old in component['ports']:
                         matches=[p for p in values if p['type']==old['type']]
@@ -187,15 +277,17 @@ class BuildingService:
                     old=component['parameters'].get(key)
                     if old in port_remap:
                         component['parameters'][key]=port_remap[old]
-        return BuildingBlueprint(document),geometries
+        result=BuildingBlueprint(document)
+        if static_materials and copied is None:
+            records=[village_assets.record(asset,geometry) for asset,geometry in copied_records.values()]
+            frozen=village_assets.attach(result,records,chosen_bindings)
+            return self.resolve_assets(frozen)
+        return result,geometries
 
     @staticmethod
     def compose_asset_transform(adapter,local):
-        a,b=adapter['rotation_quaternion'],local['rotation_quaternion']
-        w,x,y,z=a; W,X,Y,Z=b
-        rotation=[w*W-x*X-y*Y-z*Z,w*X+x*W+y*Z-z*Y,w*Y-x*Z+y*W+z*X,w*Z+x*Y-y*X+z*W]
-        return Transform(tuple(transform_point(local['position'],adapter)),tuple(rotation),
-                         tuple(local['scale']),space='LOCAL').to_dict()
+        from building_creator.core.semantic.spatial import compose_asset_transform
+        return compose_asset_transform(adapter,local)
 
     def generate(self,blueprint,previous=None,cancelled=lambda:False):
         ctx=self.diagnostics.operation(blueprint.building_id)

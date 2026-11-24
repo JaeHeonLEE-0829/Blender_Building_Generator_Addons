@@ -16,6 +16,8 @@ class BCCitySettings(bpy.types.PropertyGroup):
     rotation_step: FloatProperty(name='회전 간격 (°)',default=15,min=1,max=90)
     plane_z: FloatProperty(name='배치 평면 높이 (m)',default=0)
     ground: PointerProperty(name='배치 지면',type=bpy.types.Object,poll=ground_poll)
+    follow_terrain: BoolProperty(name='이동할 때 지형을 따라 높이 변경',default=False,
+        description='끄면 확정된 건물 대지 높이를 유지합니다. 켜면 선택한 건물만 다시 접지합니다')
     block_overlap: BoolProperty(name='겹치는 위치 배치 막기',default=True)
     message: StringProperty(name='상태')
     active: BoolProperty(default=False,options={'SKIP_SAVE'})

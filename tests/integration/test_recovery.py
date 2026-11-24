@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
@@ -77,24 +78,21 @@ class RecoveryTests(unittest.TestCase):
         runtime.lifecycle()
         self.assertIn(bid, runtime._pending, 'Persisted Blueprint must recover the candidate ID')
         seen = []
-        original = runtime.service
-        def observing_service(scene=None):
-            service = original(scene)
-            health = service.health
-            def observe(*args):
-                issues = health(*args)
-                seen.extend(issues)
-                return issues
-            service.health = observe
-            return service
-        runtime.service = observing_service
+        diag=runtime.diagnostics();original=diag.report
+        def observe(code,context,**kwargs):
+            seen.append((code,context.component_id))
+            return original(code,context,**kwargs)
+        diag.report=observe
         try:
-            runtime.inspect_pending()
+            for _ in range(2000):
+                runtime.inspect_pending()
+                if not runtime._pending and not runtime._pending_cities and runtime._inspection is None:break
+            else:self.fail('Deferred checks did not drain')
         finally:
-            runtime.service = original
+            diag.report=original
         self.assertEqual(set(plan.by_id), {issue[1] for issue in seen if issue[0] == 'BC.BINDING.MISSING'})
         self.assertEqual(blueprint.hash, load_blueprint(bid).hash)
-        self.assertFalse(original().adapter.bindings(bid), 'Observation must not silently recreate objects')
+        self.assertFalse(runtime.service().adapter.bindings(bid), 'Observation must not silently recreate objects')
 
     def test_partial_apply_removes_new_managed_modifier_and_rigidbody(self):
         blueprint, plan, _ = self.build()
@@ -127,6 +125,22 @@ class RecoveryTests(unittest.TestCase):
         self.assertIsNone(bpy.context.scene.rigidbody_world)
         self.assertEqual(collection_ids, {c.as_pointer() for c in bpy.data.collections})
         self.assertEqual([], service.health(blueprint, plan))
+
+    def test_deferred_observation_is_interrupted_at_lifecycle_boundary(self):
+        bp,plan,_=self.build();bid=bp.building_id
+        runtime.lifecycle()
+        with patch.object(runtime,'service',side_effect=AssertionError('Health must not snapshot generation assets')):
+            runtime.inspect_pending()
+            self.assertIsNotNone(runtime._inspection)
+            runtime.before_load()
+            self.assertIsNone(runtime._inspection)
+            runtime.lifecycle()
+            for _ in range(2000):
+                runtime.inspect_pending()
+                if runtime._inspection is None and not runtime._pending:break
+            else:self.fail('Observation requeued its own depsgraph updates')
+        self.assertEqual(bp.hash,load_blueprint(bid).hash)
+        self.assertEqual(plan.hash,load_plan(bid).hash)
 
 
 if __name__ == '__main__':

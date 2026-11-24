@@ -7,6 +7,8 @@ from building_creator.core.contracts.generation import GenerationPlan,PlannedCom
 
 FORMAT='org.buildingcreator.city'
 VERSION='1.0.0'
+LINKED_VERSION='1.1.0'
+VILLAGE_VERSION='1.2.0'
 
 
 class CityDocument:
@@ -14,7 +16,7 @@ class CityDocument:
         self.data=deepcopy(document) if document is not None else {
             'format':FORMAT,'version':VERSION,'city_id':new_id('city'),'revision':0,
             'designs':{},'placements':{},'extensions':{}}
-        self.read_only=self.data.get('format')!=FORMAT or self.data.get('version')!=VERSION
+        self.read_only=self.data.get('format')!=FORMAT or self.data.get('version') not in (VERSION,LINKED_VERSION,VILLAGE_VERSION)
         if not self.read_only:
             self.validate()
 
@@ -53,6 +55,7 @@ class CityDocument:
         return CityDocument(value)
 
     def validate(self):
+        canonical_json(self.data)
         validate_id(self.building_id,'city')
         if type(self.data['revision']) is not int or self.data['revision']<0:
             raise ValueError('Invalid city revision')
@@ -69,8 +72,30 @@ class CityDocument:
                 raise ValueError('Invalid placement transform')
             if p['clearance']<0:
                 raise ValueError('Placement clearance must not be negative')
+            if 'site_id' in p:
+                if self.data['version'] not in (LINKED_VERSION,VILLAGE_VERSION):
+                    raise ValueError('Ground binding requires an explicit City 1.1 transition')
+                validate_id(p['site_id'],'site')
+                validate_id(p['environment_id'],'env')
+            if self.data['version']==VILLAGE_VERSION:
+                validate_id(p.get('frame_id'),'frame')
+                validate_id(p.get('environment_id'),'env')
+                if p.get('owner_id') != p['environment_id']:
+                    validate_id(p.get('owner_id'),'vlg')
+                if p.get('parcel_id'):validate_id(p['parcel_id'],'parcel')
 
-    def plan(self):
+    def connect_site(self,placement_id,environment_id,site_id):
+        """Explicit migration only; merely opening a 1.0 city never changes it."""
+        def connect(d):
+            if d['version']!=VILLAGE_VERSION:d['version']=LINKED_VERSION
+            d['placements'][placement_id].update(environment_id=environment_id,site_id=site_id)
+        return self.edited(connect)
+
+    def world_placements(self,frames=None):
+        from building_creator.core.frames import placement_in_world
+        return {pid:placement_in_world(p,frames) for pid,p in self.data['placements'].items()}
+
+    def plan(self,frames=None):
         if self.read_only:
             raise ValueError('Newer city format cannot be realized')
         components=[]
@@ -79,11 +104,14 @@ class CityDocument:
             components.append(PlannedComponent.create(
                 {'component_id':cid,'state':{'generation':'GENERATED'}},
                 {'kind':'CITY_DESIGN',**design}))
-        for pid,p in sorted(self.data['placements'].items()):
+        world=self.world_placements(frames)
+        for pid,p in sorted(world.items()):
             components.append(PlannedComponent.create(
                 {'component_id':stable_id('cmp',self.building_id,'placement',pid),'state':{'generation':'GENERATED'}},
                 {'kind':'CITY_PLACEMENT',**p}))
-        return GenerationPlan(self.building_id,self.hash,tuple(components))
+        frame_keys={p['frame_id'] for p in self.data['placements'].values() if p.get('frame_id')}
+        inputs=digest([self.hash,{k:frames[k] for k in sorted(frame_keys)}]) if frame_keys else self.hash
+        return GenerationPlan(self.building_id,inputs,tuple(components))
 
 
 def placement(design_id,position=(0,0,0),yaw=0,clearance=.5,placement_id=None):

@@ -11,6 +11,24 @@ def transform_point(point,transform):
     return [p[i]+2*(w*cross[i]+cross2[i])+transform['position'][i] for i in range(3)]
 
 
+def transform_normal(normal,transform):
+    """Inverse-transpose of existing scale/rotation; zero keeps auto-normal intent."""
+    scale=transform['scale']
+    if any(abs(value)<1e-12 for value in scale):raise ValueError('Asset normal transform is singular')
+    rotated=transform_point([normal[i]/scale[i] for i in range(3)],
+        {**transform,'position':[0,0,0],'scale':[1,1,1]})
+    length=math.sqrt(sum(value*value for value in rotated))
+    return [value/length for value in rotated] if length else [0,0,0]
+
+
+def compose_asset_transform(adapter,local):
+    """Existing Asset-to-component metadata projection, shared with inspection."""
+    from building_creator.core.values import Transform
+    w,x,y,z=adapter['rotation_quaternion'];W,X,Y,Z=local['rotation_quaternion']
+    rotation=[w*W-x*X-y*Y-z*Z,w*X+x*W+y*Z-z*Y,w*Y-x*Z+y*W+z*X,w*Z+x*Y-y*X+z*W]
+    return Transform(tuple(transform_point(local['position'],adapter)),tuple(rotation),tuple(local['scale']),space='LOCAL').to_dict()
+
+
 def clearance_bounds(component,clearance):
     dimensions=clearance['dimensions']; points=[]
     for x in (-.5,.5):

@@ -24,6 +24,53 @@ class FailingSink:
 
 
 class DiagnosticRuntimeTests(unittest.TestCase):
+    def test_slow_disk_yields_before_mutation_and_preserves_journal_order(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from time import sleep,monotonic
+        from building_creator.application.services.transaction import BuildingTransaction
+        from building_creator.core.contracts.generation import GenerationPlan,PlannedComponent,PlanDiffService
+        gate=Event();written=[]
+        class Sink:
+            def append(self,record):
+                if record.get('state')=='BEGIN':gate.wait(2)
+                written.append(record)
+        class Adapter:
+            begun=False
+            def snapshot(self,owner):return None
+            def begin(self,context):
+                assert any(r.get('state')=='BEGIN' for r in written)
+                self.begun=True
+            def apply(self,*args):pass
+            def bindings(self,owner):return [{'component_id':part.component_id,'plan_hash':part.hash,'actual_hash':'x','realized_hash':'x'}]
+            def persist(self,*args):pass
+            def commit(self,*args):pass
+        diag=Diagnostics(sink=Sink(),asynchronous_io=True);adapter=Adapter()
+        document=SimpleNamespace(building_id=new_id('bldg'),hash=digest('source'))
+        part=PlannedComponent.create({'component_id':new_id('cmp'),'state':{'generation':'GENERATED'}},{'kind':'TEST'})
+        plan=GenerationPlan(document.building_id,document.hash,(part,));before=plan.hash
+        steps=BuildingTransaction(adapter,diag).execute_steps(document,None,plan,PlanDiffService().diff(None,plan),diag.operation())
+        try:
+            for _ in range(20):
+                item=next(steps)
+                if item['stage']=='JOURNAL':break
+            self.assertFalse(adapter.begun)
+            start=monotonic();diag.trace('UI.RESPONSIVE',diag.operation());self.assertLess(monotonic()-start,.2)
+            gate.set()
+            while True:
+                try:next(steps);sleep(.001)
+                except StopIteration:break
+        finally:gate.set();diag.close()
+        self.assertTrue(adapter.begun)
+        self.assertEqual(['BEGIN','COMMIT'],[r['state'] for r in written if r['record_type']=='TXN_JOURNAL'])
+        self.assertEqual(before,plan.hash)
+
+    def test_asynchronous_storage_failure_remains_observational(self):
+        diag=Diagnostics(sink=FailingSink(),asynchronous_io=True)
+        diag.trace('TEST',diag.operation());diag.close()
+        self.assertGreater(diag.sink_failures,0)
+        self.assertEqual('DEGRADED',diag.status['health'])
+
     def test_explicit_transfer_to_worker_and_main_thread(self):
         diagnostics = Diagnostics()
         operation = diagnostics.operation(new_id('bldg'))

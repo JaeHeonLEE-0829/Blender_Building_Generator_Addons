@@ -20,6 +20,12 @@ class BC_PT_building(bpy.types.Panel):
     bl_region_type='UI'
     bl_category='Building Creator'
 
+    @classmethod
+    def poll(cls,context):
+        # Blender 5.2 can crash while wrapping child panels in wm.call_panel.
+        # This panel is a sidebar, not a popover; use its actual UI region.
+        return context.region is not None and context.region.type=='UI'
+
     def draw(self,context):
         from building_creator.ui.panels.tasks import draw_summary
         from building_creator.operators.jobs import generation_running
@@ -40,6 +46,7 @@ class BC_PT_building(bpy.types.Panel):
         create=row.operator('building_creator.generate',text='새 건물' if ko else 'New',icon='ADD')
         create.new_building=True
         create.create_profile=settings.new_profile
+        layout.operator('building_creator.clear_scene',text='현재 장면 전체 초기화' if ko else 'Clear generated buildings in this scene',icon='TRASH')
         blueprint=load_blueprint(bid) if bid else None
         if blueprint is None:
             layout.label(text='유형별 기본 건물을 먼저 생성하세요.' if ko else 'Create a building from a profile first.')
@@ -49,24 +56,22 @@ class BC_PT_building(bpy.types.Panel):
             layout.label(text='미리보기 장면 · 편집 장면으로 돌아가세요' if ko else 'Preview scene · return to edit',icon='INFO')
             layout.operator('building_creator.action',text='편집 장면으로 돌아가기' if ko else 'Return to authoring').action='RETURN_SOURCE'
             return
-        from building_creator.blender.adapters.city import load_city
-        city=load_city(context.scene)
-        if city and bid in city.data.get('designs',{}):
-            from building_creator.operators.city import selected
-            root=selected(context)
-            edit=city.data['placements'].get(context.scene.bc_city.editing_placement)
-            if (not edit or edit['design_id']!=bid or
-                    (root and root['bc_city_placement_id']!=context.scene.bc_city.editing_placement)):
-                layout.label(text='도시 패널에서 건물을 선택하고 수정 범위를 지정하세요.',icon='INFO')
-                return
-            layout.label(text='수정 범위: '+('이 건물만' if context.scene.bc_city.edit_scope=='ONE' else '같은 설계 전체'),icon='LINKED')
-        elif context.scene.get('bc_city_design_id'):
-            layout.label(text='공유 설계 원본 · 모든 연결 배치에 반영됩니다.',icon='LINKED')
+        from building_creator.blender.design_edit_scope import require
+        try:scope=require(context,bid)
+        except ValueError as exc:
+            layout.label(text='도시 패널에서 건물 수정 범위를 먼저 선택하세요.' if ko else 'Choose the building edit scope in City layout first.',icon='LOCKED')
+            for line in textwrap.wrap(str(exc),34):layout.label(text=line)
+            return
+        if scope['placements']:
+            name=('이 건물만' if ko else 'This building') if scope['scope']=='ONE' else ('공유 설계 전체' if ko else 'All shared placements')
+            layout.label(text=name+' · '+str(len(scope['placements'])),icon='LINKED')
+            for row in scope['placements'][:4]:layout.label(text=row['placement_id'])
+            if len(scope['placements'])>4:layout.label(text=('외 ' if ko else 'Plus ')+str(len(scope['placements'])-4))
         if settings.building_id!=bid:
             layout.operator('building_creator.design_load',text='선택 건물 설정 불러오기' if ko else 'Load selected building settings',icon='IMPORT')
             return
-        doc=blueprint.to_dict()
-        omitted=doc.get('extensions',{}).get('org.buildingcreator.architecture',{}).get('omitted',[])
+        doc=blueprint.project('metadata','parameters','stage_graph')
+        omitted=blueprint.extension('org.buildingcreator.architecture',{}).get('omitted',[])
         if omitted:
             box=layout.box()
             box.label(text=f'공간 부족으로 생략한 부품: {len(omitted)} / Clearance omissions',icon='INFO')
@@ -81,9 +86,14 @@ class BC_PT_building(bpy.types.Panel):
         if settings.architectural_style!='LEGACY':
             from building_creator.profiles.architecture import STYLES
             layout.label(text=STYLES[settings.architectural_style]['scope'])
+            if settings.kit_version<2:
+                layout.operator('building_creator.design_preset',text='용도별 새 조립 규칙 사용 · 적용 전 검토',icon='FILE_REFRESH').preset='UPGRADE_ARCHITECTURE'
+            elif settings.profile=='HOUSE' and settings.architectural_style=='TOKYO_SHOWA':
+                layout.label(text='쇼와 주택: 주거 현관·목재 창호·경사지붕')
             if settings.profile not in ('APARTMENT','HOUSE','CUSTOM'):
                 layout.label(text='이 양식은 주거·상가 복합 용도만 지원합니다.',icon='ERROR')
         box=layout.box()
+        box.operator('building_creator.preset_browser',text='이미지로 전체 프리셋 선택',icon='ASSET_MANAGER').mode='DESIGN'
         row=box.row(align=True)
         row.prop(settings,'building_preset',text='')
         transition=row.operator('building_creator.design_transition',text='적용' if ko else 'Apply',icon='FILE_REFRESH')
@@ -114,13 +124,26 @@ class BC_PT_building(bpy.types.Panel):
             choices=(('SURFACE_BRICK','벽돌','Brick'),('SURFACE_PLASTER','미장','Plaster'),
                      ('SURFACE_CONCRETE','콘크리트','Concrete'),('SURFACE_WOOD','목재','Wood')) if tab=='SURFACE' else (
                 ('ROOF_RESIDENTIAL','주거형 평옥상','Residential'),('ROOF_SERVICE','설비형 평옥상','Service')) if tab=='ROOF' else (
-                ('PAINTERLY','회화형 조경','Painterly'),('STREET','도시 가로변','Urban street')) if tab=='LANDSCAPE' else (
+                ('FOLIAGE_PAINTERLY','회화형 잎·수풀','Painterly leaves'),('FOLIAGE_SOLID','둥근 수관','Solid canopy')) if tab=='LANDSCAPE' else (
                 ('ENTRANCE','유형별 상세 출입구','Detailed entrance'),)
             for preset,korean,english in choices:
                 row.operator('building_creator.design_preset',text=korean if ko else english).preset=preset
+            if tab=='LANDSCAPE':
+                layout.label(text='잎 표현만 변경 · 배치와 크기는 유지' if ko else 'Appearance only · keeps layout and dimensions',icon='INFO')
         groups=(('Search results','검색 결과',tuple(search_fields(settings.search))),) if settings.search else (
             () if kit_handled else GROUPS[tab])
         for english,korean,fields in groups:
+            if not settings.search and tab=='LANDSCAPE':
+                classic=settings.vegetation_style=='CLASSIC'
+                fields=tuple(f for f in fields if not (
+                    (classic and f in ('vegetation_kind','vegetation_tree_weight','vegetation_shrub_weight','vegetation_grass_weight','vegetation_scale','vegetation_variation','vegetation_tree_height','vegetation_tree_width','vegetation_shrub_scale','vegetation_grass_scale','vegetation_planters','vegetation_planter_height','vegetation_palette','vegetation_quality','vegetation_seed')) or
+                    (f.endswith('_weight') and settings.vegetation_kind!='MIXED') or
+                    (f in ('vegetation_density','vegetation_wind') and settings.vegetation_style!='PAINTERLY') or
+                    (f=='vegetation_planter_height' and not settings.vegetation_planters) or
+                    (f in ('vegetation_tree_height','vegetation_tree_width') and settings.vegetation_kind not in ('MIXED','TREE')) or
+                    (f=='vegetation_shrub_scale' and settings.vegetation_kind not in ('MIXED','SHRUB')) or
+                    (f=='vegetation_grass_scale' and settings.vegetation_kind not in ('MIXED','GRASS'))))
+                if not fields:continue
             if not settings.search and tab=='SURFACE':
                 if english=='Image channels' and (settings.surface_version<2 or settings.wall_texture not in ('IMAGE','TRIM')):
                     continue
@@ -159,7 +182,9 @@ class BC_PT_building(bpy.types.Panel):
                     row.enabled=settings.wall_texture=='TRIM'
                 if field in ('vegetation_scale','vegetation_variation','vegetation_palette','vegetation_quality'):
                     row.enabled=settings.vegetation_style in ('URBAN','PAINTERLY')
-                if field in ('vegetation_density','vegetation_wind','vegetation_planters'):
+                if field=='vegetation_planters':
+                    row.enabled=settings.vegetation_style in ('URBAN','PAINTERLY')
+                if field in ('vegetation_density','vegetation_wind'):
                     row.enabled=settings.vegetation_style=='PAINTERLY'
                 row.prop(settings,field,text=label(field,settings.language))
             if settings.show_control_help and fields:
@@ -167,7 +192,7 @@ class BC_PT_building(bpy.types.Panel):
                 for line in textwrap.wrap(message,32 if ko else 46):
                     box.label(text=line)
         if not settings.search:
-            authoring=doc.get('extensions',{}).get('org.buildingcreator.authoring',{})
+            authoring=blueprint.extension('org.buildingcreator.authoring',{})
             if tab=='ROOF':
                 info=authoring.get('roof_layout',{})
                 if settings.slope and settings.roof_design!='MINIMAL':
@@ -176,10 +201,14 @@ class BC_PT_building(bpy.types.Panel):
                     layout.label(text=(f"저장 결과: 공간 부족 {len(info['omitted'])}개 제외" if ko else
                                       f"Saved result: {len(info['omitted'])} modules did not fit"),icon='INFO')
             if tab=='LANDSCAPE':
+                if settings.vegetation==0:
+                    layout.label(text='조경 구역 수를 늘린 뒤 변경 적용을 누르세요.' if ko else 'Increase planting groups, then Apply changes.',icon='INFO')
                 info=authoring.get('vegetation_placement',{}).get('metrics',{})
                 if info:
                     layout.label(text=(f"저장 결과: {info['accepted']} / {info['requested']} 구역" if ko else
                                       f"Saved placement: {info['accepted']} / {info['requested']} groups"))
+                    if info['accepted']<info['requested']:
+                        layout.label(text='공간 부족: 식재 띠를 넓히거나 식물 크기를 줄이세요.' if ko else 'More band width or smaller plants will fit more groups.',icon='INFO')
                 layout.label(text='출입구와 수관 여유 공간을 자동 확보합니다.' if ko else 'Reserves entrance and canopy clearance.')
             if tab in ('SURFACE','FINISH') and settings.wall_texture!='SMOOTH':
                 for line in textwrap.wrap('절차 무늬는 Blender용입니다. 엔진용 텍스처는 별도 베이크가 필요합니다.' if ko else
@@ -216,7 +245,7 @@ class BC_PT_workflow(bpy.types.Panel):
     @classmethod
     def poll(cls,context):
         from building_creator.operators.jobs import generation_running
-        return not generation_running()
+        return context.region is not None and context.region.type=='UI' and not generation_running()
 
     def draw(self,context):
         from building_creator.operators.building import authoring_scene, selected_id
@@ -224,6 +253,19 @@ class BC_PT_workflow(bpy.types.Panel):
         if context.scene.get('bc_preview'):
             banner=layout.box(); banner.label(text='Preview scene (read-only) / 미리보기 장면 (읽기 전용)',icon='INFO')
             banner.operator('building_creator.action',text='Return to authoring scene / 편집 장면으로 돌아가기').action='RETURN_SOURCE'
+            return
+        bid=selected_id(context)
+        if bid:
+            from building_creator.blender.design_edit_scope import require
+            try:scope=require(context,bid)
+            except ValueError as exc:
+                layout.label(text='도시 패널에서 건물 수정 범위를 먼저 선택하세요.',icon='LOCKED')
+                for line in textwrap.wrap(str(exc),34):layout.label(text=line)
+                return
+            if scope['placements']:
+                layout.label(text=('이 건물만 · ' if scope['scope']=='ONE' else '공유 설계 전체 · ')+str(len(scope['placements']))+'개 배치',icon='LINKED')
+                for row in scope['placements'][:4]:layout.label(text=row['placement_id'])
+                if len(scope['placements'])>4:layout.label(text='외 '+str(len(scope['placements'])-4)+'개 연결 배치')
         packs=layout.box()
         packs.prop(settings,'pack_directory')
         row=packs.row()
@@ -317,7 +359,7 @@ class BC_PT_workflow(bpy.types.Panel):
         from building_creator.ui.help.content import stage_help
         from building_creator.blender.adapters.execution import load_blueprint
         blueprint=load_blueprint(selected_id(context))
-        document=blueprint.to_dict() if blueprint else {}
+        document=blueprint.project('stage_graph') if blueprint else {}
         stages=document.get('stage_graph',{}).get('nodes',{})
         current_stage=next((node for node in stages.values() if node['stage_type']==stage),None)
         if blueprint:
@@ -370,9 +412,12 @@ class BC_PT_workflow(bpy.types.Panel):
         rule_row.operator('building_creator.edit_json',text='Edit rules / 규칙 편집').target='RULES'
         rule_row.operator('building_creator.edit_json',text='Edit distributions / 분포 편집').target='DISTRIBUTIONS'
         selected=context.active_object
-        component=document.get('components',{}).get(selected.get('bc_component_id')) if selected else None
+        component=blueprint.component(selected.get('bc_component_id')) if blueprint and selected else None
         if component is not None:
             box.operator('building_creator.edit_json',text='Edit selected component / 선택 구성 요소 편집').target='COMPONENT'
+            component_locked=component['state']['lock']=='LOCKED'
+            box.operator('building_creator.action',text='Unlock selected component / 선택 부품 전체 잠금 해제' if component_locked else
+                         'Lock selected component / 선택 부품 전체 잠금',icon='LOCKED' if component_locked else 'UNLOCKED').action='COMPONENT_LOCK'
             seed_locked=component.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('seed_locked',False)
             box.label(text=('Component seed / 구성 요소 시드: '+str(component.get('seed',''))))
             box.operator('building_creator.action',text='Unlock component seed / 구성 요소 시드 잠금 해제' if seed_locked else

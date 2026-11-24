@@ -1,0 +1,10 @@
+{
+  "recipe": "hillside",
+  "size_m": 100,
+  "seed": 42,
+  "renderer": "5.2.2 LTS",
+  "images": {
+    "HILLSIDE.png": "756658e3e0535439877f32921cf238eb3c26f53f58fd0d44a2dc80b32b78bc6d",
+    "SINGLE.png": "050aaca69138b93b79f0c4325334bf52bddd4ad190cf101e70af97408919c0c4"
+  }
+}

@@ -1,6 +1,5 @@
-# Optional checks
+# Development checks
 
-Choose checks for the changed behavior; no prescribed sequence or full-suite gate.
 From the repository root, for example:
 
 ```sh

@@ -2,11 +2,21 @@
 import json
 import threading
 import time
+from collections import OrderedDict
 import bpy
 from mathutils import Matrix,Vector,Quaternion
 from building_creator.core.values import canonical_json, digest
 from building_creator.core.blueprint.model import BuildingBlueprint
 from building_creator.core.contracts.generation import GenerationPlan, PlannedComponent
+from building_creator.blender.observation import fingerprint, facts as observed_facts, VERSION as OBSERVATION_VERSION
+from building_creator.blender.resource_ownership import created,ResourceOwner,owned_method
+
+_saved_documents=OrderedDict()
+
+def _remember(key,value):
+    _saved_documents[key]=value;_saved_documents.move_to_end(key)
+    while len(_saved_documents)>16:_saved_documents.popitem(last=False)
+    return value
 
 
 def main_thread():
@@ -28,10 +38,25 @@ def rna_values(value):
     return result
 
 
+def material_identity(role,appearance):
+    """Same role/content identity used for realization and legacy source lookup."""
+    from building_creator.generators.surfaces import TRIM_ROLES
+    surface_v2=appearance.get('material.surface_version',1)==2
+    if surface_v2 and appearance.get('material.wall_texture')=='TRIM' and role in TRIM_ROLES and not appearance.get('material.override_all'):role='trim'
+    return role,digest([role,appearance,2]) if surface_v2 or role in ('leaf_card','grass_card') else digest([role,appearance])
+
+
 def material_facts(material):
     if material is None:
         return None
     result={'color':list(material.diffuse_color),'nodes':[],'links':[]}
+    if material.get('bc_static_material_graph_v1'):
+        from building_creator.blender.material_resources import capture
+        from building_creator.application.commands.material_resources import semantic_hash
+        try:state={'sha256':semantic_hash(capture(material))}
+        except (ValueError,RuntimeError) as exc:state={'invalid_static_resource':str(exc)}
+        result['static_material']={'receipt':material['bc_static_material_graph_v1'],**state}
+        return result
     if material.get('bc_brush_card_version') in (1,2):
         result['card_settings']={key:getattr(material,key) for key in
             ('surface_render_method','use_backface_culling') if hasattr(material,key)}
@@ -65,7 +90,35 @@ def material_facts(material):
     return result
 
 
-def object_facts(obj):
+def material_fingerprint(material,cache=None):
+    version=material.get('bc_material_observation_version',1)
+    if version not in (1,2,3):raise ValueError('Newer material observation version is read-only')
+    if version in (2,3):
+        from building_creator.blender.observation import material_signature
+        cache=cache if cache is not None else {}
+        actual=material_signature(material,cache,canonical_paths=version==3)
+        if version==2 and actual!=material.get('bc_material_fingerprint'):
+            absolute=material_signature(material,cache,canonical_paths=True)
+            if absolute==material.get('bc_material_fingerprint'):return absolute
+        return actual
+    return digest(material_facts(material))
+
+
+def stamp_material(material):
+    material['bc_material_observation_version']=3
+    material['bc_material_fingerprint']=material_fingerprint(material)
+
+
+def object_facts(obj, *, materials=None):
+    # A caller may share this map only within one synchronous observation slice.
+    # Clear it before yielding: edits to nodes/images must be visible next frame.
+    def observe_material(material):
+        if materials is None or material is None:
+            return material_facts(material)
+        key=material.as_pointer()
+        if key not in materials:
+            materials[key]=material_facts(material)
+        return materials[key]
     # Blender decomposes transforms through float32; observe at micrometer precision.
     data={'matrix':[[round(v,6) for v in row] for row in obj.matrix_world], 'type':obj.type,
           'visible':[obj.hide_viewport,obj.hide_render],
@@ -103,7 +156,7 @@ def object_facts(obj):
         data.update(vertices=[list(v.co) for v in obj.data.vertices],
                     faces=[list(p.vertices) for p in obj.data.polygons],
                     material_indices=[p.material_index for p in obj.data.polygons],
-                    materials=[material_facts(m) for m in obj.data.materials])
+                    materials=[observe_material(m) for m in obj.data.materials])
         data['uv_layers']=[[list(item.uv) for item in layer.data] for layer in obj.data.uv_layers]
         if obj.data.get('bc_surface_contract')==2:
             attribute=obj.data.attributes.get('bc_trim_row')
@@ -133,15 +186,33 @@ def text_for(building_id, role):
 
 def load_blueprint(building_id):
     text=text_for(building_id,'blueprint')
-    return BuildingBlueprint.loads(text.as_string()) if text else None
+    if not text:return None
+    raw=text.as_string();key=('blueprint',building_id,raw)
+    return _saved_documents.get(key) or _remember(key,BuildingBlueprint.loads(raw))
 
 
 def load_plan(building_id):
     text=text_for(building_id,'plan')
     if not text:
         return None
-    data=json.loads(text.as_string())
-    return GenerationPlan(building_id,data['input_hash'],tuple(PlannedComponent(c['component_id'],c['payload_json']) for c in data['components']))
+    raw=text.as_string();key=('plan',building_id,raw)
+    if key in _saved_documents:return _saved_documents[key]
+    if raw.startswith('{"plan_storage":2,\n'):
+        rows=raw.splitlines();input_hash=json.loads('{'+rows[1].rstrip(',')+'}')['input_hash'];components=[]
+        decoder=json.JSONDecoder();prefix='{"component":'
+        for row in rows[3:-1]:
+            if not row.strip():continue
+            payload=row[:-1] if row.endswith(',') else row
+            if not payload.startswith(prefix):raise ValueError('Invalid canonical plan entry')
+            component,_=decoder.raw_decode(payload,len(prefix))
+            entry=PlannedComponent(component['component_id'],payload)
+            import hashlib
+            object.__setattr__(entry,'canonical_payload',payload)
+            object.__setattr__(entry,'hash',hashlib.sha256(payload.encode('utf8')).hexdigest())
+            components.append(entry)
+        return _remember(key,GenerationPlan(building_id,input_hash,tuple(components)))
+    data=json.loads(raw)
+    return _remember(key,GenerationPlan(building_id,data['input_hash'],tuple(PlannedComponent(c['component_id'],c['payload_json']) for c in data['components'])))
 
 
 class BlenderExecutionAdapter:
@@ -153,6 +224,75 @@ class BlenderExecutionAdapter:
         self.restore_ids=set()
         self._instance_meshes={}
         self._touched={}
+        self._owned_data=set()
+        self._apply_observations=None
+        self._apply_objects={}
+        self._overlay=None
+        self._overlay_header={}
+        self._snapshot_filter=None
+        self._created_texts=[]
+        self._static_graph_pool={}
+        self._created_resources=ResourceOwner()
+
+    def configure_blueprint(self,blueprint):
+        from building_creator.application.commands import village_assets
+        copied=blueprint.to_dict().get('extensions',{}).get(village_assets.KEY)
+        self._static_graph_pool=village_assets.material_pool(copied['records']) if copied else {}
+
+    def geometry_material(self,role,geometry):
+        refs=geometry.get('material_resources',{})
+        if role not in refs:return self.material(role,geometry.get('appearance',{}))
+        from building_creator.blender.material_resources import capture,realize,MATERIAL_RECEIPT
+        from building_creator.application.commands.material_resources import semantic_hash
+        key=refs[role];record=self._static_graph_pool.get(key)
+        if record is None:raise ValueError('Static material resource has no authoritative Blueprint input: '+str(key))
+        cache=self._apply_observations;token=('static-material',key)
+        if cache is not None and token in cache:return cache[token]
+        found=None
+        for material in bpy.data.materials:
+            if material.get(MATERIAL_RECEIPT)!=key:continue
+            try:
+                if semantic_hash(capture(material))==semantic_hash(record):found=material;break
+            except (ValueError,RuntimeError):pass
+        if found is None:found=realize(record)
+        if cache is not None:cache[token]=found
+        return found
+
+    def observation_slice(self):
+        self._apply_observations={}
+        self._apply_objects={}
+
+    def configure_changes(self,changes):
+        self._overlay=None
+        objects={o.get('bc_component_id'):o for o in self.objects(changes.building_id)}
+        self._snapshot_filter={c.component_id for c in changes.changes if not (
+            c.before and c.after and c.component_id in objects and objects[c.component_id].get('bc_binding_id') and
+            objects[c.component_id].get('bc_observation_version') in (2,3) and self.metadata_only(c))}
+
+    @classmethod
+    def metadata_only(cls,change):
+        if not change.before or not change.after:return False
+        after=change.after
+        if getattr(after,'appearance_source_hash',None)==change.before.hash:
+            if after.appearance_changed_keys-{'material.color'}:return False
+            kind,roles,raw=after.appearance_info;p=json.loads(raw)
+            return not p.get('material.override_all') and 'wall' not in roles and p.get('material.wall_texture')!='TRIM'
+        return cls._color_metadata_only(change.before.payload,change.after.payload)
+
+    def overlay(self,bid):
+        if self._overlay is None:
+            text=text_for(bid,'binding_overlay')
+            document=json.loads(text.as_string()) if text else {'version':1,'components':{}}
+            if document.get('version')!=1:raise ValueError('Newer realization binding overlay is read-only')
+            self._overlay_header={k:v for k,v in document.items() if k!='components'}
+            self._overlay=document['components']
+        return self._overlay
+
+    def binding_hash(self,obj):
+        item=self.overlay(obj['bc_building_id']).get(obj['bc_component_id'])
+        if item and item['binding_id']==obj.get('bc_binding_id') and item['before_hash']==obj.get('bc_plan_hash'):
+            return item['after_hash']
+        return obj.get('bc_plan_hash')
 
     def objects(self,bid):
         from building_creator.blender.adapters.city import source_scene
@@ -170,7 +310,8 @@ class BlenderExecutionAdapter:
                 return done.value
 
     def bindings_steps(self,bid,time_budget=.012):
-        result=[]; clock=time.monotonic()
+        if not self.mutating:self._overlay=None
+        result=[]; clock=time.monotonic(); materials={}
         objects=[o for o in self.objects(bid) if 'bc_component_id' in o]
         # Any inactive Scene (including a design library or comparison scene)
         # can retain stale matrix_world values after reopening. Evaluate saved
@@ -178,11 +319,12 @@ class BlenderExecutionAdapter:
         main_thread(); self.scene.view_layers[0].update()
         yield 0,len(objects)
         for index,o in enumerate(objects):
-            result.append({'component_id':o['bc_component_id'],'plan_hash':o.get('bc_plan_hash'),
-                 'realized_hash':o.get('bc_realized_hash'),'actual_hash':digest(object_facts(o)),
+            result.append({'component_id':o['bc_component_id'],'plan_hash':self.binding_hash(o),
+                 'realized_hash':o.get('bc_realized_hash'),'actual_hash':fingerprint(o,materials),
                  'detached':bool(o.get('bc_detached'))})
             if time.monotonic()-clock>=time_budget:
                 yield index+1,len(objects)
+                materials.clear()
                 clock=time.monotonic()
         return result
 
@@ -198,31 +340,40 @@ class BlenderExecutionAdapter:
                 return done.value
 
     @staticmethod
-    def _signature_item(obj):
+    def _signature_item(obj,materials=None):
         # Transaction-local fingerprints, never persistent plan/Blueprint hashes.
         # Hash one object's facts at a time instead of normalizing the whole scene twice.
-        return (obj.get('bc_component_id'),digest(object_facts(obj)),obj.get('bc_plan_hash'),
+        return (obj.get('bc_component_id'),fingerprint(obj,materials),obj.get('bc_plan_hash'),
                 bool(obj.get('bc_detached')))
 
     def snapshot_steps(self,bid,time_budget=.012):
-        main_thread()
-        snapshot={'building_id':bid,'objects':[], 'texts':{},'rigid_world':self.scene.rigidbody_world is not None,
+        main_thread();self._created_texts=[]
+        snapshot={'building_id':bid,'objects':[], 'texts':{},'text_states':[],'retained_texts':{},'rigid_world':self.scene.rigidbody_world is not None,
                   'collections':set(c.name for c in bpy.data.collections)}
         self._snapshot=snapshot
-        items=[]; objects=self.objects(bid); clock=time.monotonic()
+        items=[]; all_objects=self.objects(bid)
+        snapshot['original_ids']={o.get('bc_component_id') for o in all_objects}
+        objects=[o for o in all_objects if self._snapshot_filter is None or o.get('bc_component_id') in self._snapshot_filter]
+        clock=time.monotonic(); materials={}
+        self._owned_data={o.data for o in objects if o.data is not None and o.data.get('bc_owned')}
         try:
             for index,obj in enumerate(objects):
                 if obj.library or (obj.data and obj.data.library):
                     raise ValueError('Linked data is read-only; create a local derivative explicitly')
                 backup=obj.copy()
                 snapshot['objects'].append((obj.name,backup,[c.name for c in obj.users_collection]))
-                items.append(self._signature_item(obj))
+                items.append(self._signature_item(obj,materials))
                 if time.monotonic()-clock>=time_budget:
                     yield index+1,len(objects)
+                    materials.clear()
                     clock=time.monotonic()
             for text in bpy.data.texts:
                 if text.get('bc_building_id')==bid:
+                    from building_creator.blender.adapters.restoration import value
+                    snapshot['text_states'].append((text,text.session_uid,text.as_string(),{k:value(v) for k,v in text.items()},text.use_fake_user))
                     snapshot['texts'][text['bc_role']]=text.as_string()
+                    if text.get('bc_scene_clear_retained'):
+                        snapshot['retained_texts'][text['bc_role']]=True
             snapshot['signature']=digest({'objects':sorted(items),'texts':snapshot['texts']})
             return snapshot
         except BaseException:
@@ -233,20 +384,24 @@ class BlenderExecutionAdapter:
         return self._drain(self.snapshot_signature_steps(bid))
 
     def snapshot_signature_steps(self,bid,time_budget=.012):
-        main_thread(); items=[]; objects=self.objects(bid); clock=time.monotonic()
+        main_thread(); items=[]; objects=self.objects(bid); clock=time.monotonic(); materials={}
+        if self._snapshot_filter is not None:objects=[o for o in objects if o.get('bc_component_id') in self._snapshot_filter]
         for index,obj in enumerate(objects):
-            items.append(self._signature_item(obj))
+            items.append(self._signature_item(obj,materials))
             if time.monotonic()-clock>=time_budget:
                 yield index+1,len(objects)
+                materials.clear()
                 clock=time.monotonic()
         return digest({'objects':sorted(items),
                        'texts':{t['bc_role']:t.as_string() for t in bpy.data.texts if t.get('bc_building_id')==bid}})
 
     def signature(self,snapshot):
+        self._snapshot_filter=None
         return snapshot['signature']
 
     def begin(self,context):
-        main_thread(); self.mutating=True; self._instance_meshes={}; self._touched={}
+        main_thread(); self.mutating=True; self._instance_meshes={}; self._touched={};self._apply_objects={};self._created_texts=[]
+        self._created_resources=ResourceOwner()
 
     def flush(self):
         for _ in self.flush_steps():
@@ -270,20 +425,40 @@ class BlenderExecutionAdapter:
                     clock=time.monotonic()
         self._touched.clear()
 
+    @owned_method
     def apply(self,change,context):
         main_thread()
         bid=context.building_id
-        matches=[o for o in self.objects(bid) if o.get('bc_component_id')==change.component_id]
+        # One synchronous slice shares an identity index, never an index across
+        # Undo/load boundaries. The postcondition still enumerates real objects.
+        if bid not in self._apply_objects:
+            lookup={}
+            for item in self.objects(bid):lookup.setdefault(item.get('bc_component_id'),[]).append(item)
+            self._apply_objects[bid]=lookup
+        matches=self._apply_objects[bid].get(change.component_id,[])
         if len(matches)>1:
             raise ValueError('Duplicate component binding')
         obj=matches[0] if matches else None
         if obj and obj.get('bc_detached'):
             raise ValueError('Detached binding is immutable to generators')
         if change.kind=='DELETE':
+            self.overlay(bid).pop(change.component_id,None)
             if obj:
                 self.pending_delete.append(obj)
             return
+        if obj and self.metadata_only(change):
+            if change.component_id not in self.restore_ids and fingerprint(obj,self._apply_observations)!=obj.get('bc_realized_hash'):
+                raise ValueError('External modification requires accept, detach or restore')
+            from building_creator.core.values import new_id
+            if not obj.get('bc_binding_id'):obj['bc_binding_id']=new_id('bind')
+            rows=self.overlay(bid)
+            rows[change.component_id]={**rows.get(change.component_id,{}),'binding_id':obj['bc_binding_id'],
+                'before_hash':obj.get('bc_plan_hash'),'after_hash':change.after.hash}
+            if obj.get('bc_observation_version') not in (2,3):
+                obj['bc_observation_version']=OBSERVATION_VERSION;obj['bc_realized_hash']=fingerprint(obj,self._apply_observations)
+            return
         payload=change.after.payload; c=payload['component']; geometry=payload['geometry']
+        before=change.before.payload if change.before else None
         if self.scene.get('bc_city_design_id') and c['state']['generation']=='DETACHED':
             # Detached user objects stay in their original scene, outside instances.
             return
@@ -292,27 +467,62 @@ class BlenderExecutionAdapter:
             obj['bc_plan_hash']=change.after.hash
             obj['bc_payload']=change.after.payload_json
             return
-        if obj and change.component_id not in self.restore_ids and digest(object_facts(obj))!=obj.get('bc_realized_hash'):
-            raise ValueError('External modification requires accept, detach or restore')
+        current_facts=None
+        if obj and obj.get('bc_observation_version') in (2,3):
+            current_facts=observed_facts(obj,self._apply_observations)
+        if obj and change.component_id not in self.restore_ids:
+            actual=digest(current_facts) if current_facts is not None else fingerprint(obj,self._apply_observations)
+            if actual!=obj.get('bc_realized_hash'):
+                raise ValueError('External modification requires accept, detach or restore')
+        if obj and before and self._color_metadata_only(before,payload):
+            # Wall color is carried in every historical plan's appearance map,
+            # including lights/windows/plants that do not consume it. Update
+            # their manifest without copying meshes, changing nodes or provoking
+            # dependency-graph reevaluation. The ordinary pre/post checks remain.
+            from building_creator.core.values import new_id
+            if not obj.get('bc_binding_id'):obj['bc_binding_id']=new_id('bind')
+            rows=self.overlay(bid)
+            rows[change.component_id]={**rows.get(change.component_id,{}),'binding_id':obj['bc_binding_id'],
+                'before_hash':obj.get('bc_plan_hash'),'after_hash':change.after.hash}
+            if current_facts is None:
+                obj['bc_observation_version']=OBSERVATION_VERSION
+                obj['bc_realized_hash']=fingerprint(obj,self._apply_observations)
+            return
+        if (obj and obj.type=='MESH' and before and payload['component']==before['component'] and
+                {k:v for k,v in before['geometry'].items() if k!='appearance'}==
+                {k:v for k,v in geometry.items() if k!='appearance'}):
+            # Bind materials on the object, leaving shared geometry untouched.
+            # Snapshot object copies retain these slots for transactional rollback.
+            materials=[self.geometry_material(role,geometry) for role in geometry['materials']]
+            if len(obj.material_slots)!=len(materials):
+                raise ValueError('Material slot layout changed outside the design')
+            for slot,material in zip(obj.material_slots,materials):
+                slot.link='OBJECT';slot.material=material
+            self.overlay(bid).pop(change.component_id,None)
+            obj['bc_plan_hash']=change.after.hash;obj['bc_payload']=change.after.payload_json
+            obj['bc_observation_version']=OBSERVATION_VERSION
+            current_facts=observed_facts(obj,self._apply_observations)
+            obj['bc_realized_hash']=digest(current_facts)
+            return
         if geometry['kind']=='LIGHT':
-            data=bpy.data.lights.new(c['semantic'],'POINT')
+            data=created('lights',bpy.data.lights.new(c['semantic'],'POINT'))
             data.energy=geometry['energy']; data.color=geometry['color']; data.shadow_soft_size=geometry['radius']
         elif (obj and obj.type=='MESH' and change.before and
               {k:v for k,v in change.before.payload['geometry'].items() if k!='appearance'}==
               {k:v for k,v in geometry.items() if k!='appearance'}):
             # Material-only edits retain topology, UVs and mesh attributes. Copy
             # before changing slots: the rollback snapshot may share the old mesh.
-            data=obj.data.copy()
+            data=created('meshes' if isinstance(obj.data,bpy.types.Mesh) else 'lights',obj.data.copy())
             data.materials.clear()
             for name in geometry['materials']:
-                data.materials.append(self.material(name,geometry.get('appearance',{})))
+                data.materials.append(self.geometry_material(name,geometry))
             for face,material in zip(data.polygons,geometry['face_materials']):
                 face.material_index=material
         else:
-            data=bpy.data.meshes.new(c['semantic'])
-            data.from_pydata(geometry['vertices'],[],geometry['faces']); data.update()
+            data=created('meshes',bpy.data.meshes.new(c['semantic']))
+            data.from_pydata(geometry['vertices'],geometry.get('edges',[]),geometry['faces']); data.update()
             for name in geometry['materials']:
-                data.materials.append(self.material(name,geometry.get('appearance',{})))
+                data.materials.append(self.geometry_material(name,geometry))
             for face,material in zip(data.polygons,geometry['face_materials']):
                 face.material_index=material
             if 'smooth_faces' in geometry:
@@ -330,6 +540,12 @@ class BlenderExecutionAdapter:
                 for face,values in zip(data.polygons,geometry['corner_uvs']):
                     for loop_index,value in zip(face.loop_indices,values):
                         uv.data[loop_index].uv=value
+            if 'uv_maps' in geometry or 'attributes' in geometry:
+                from building_creator.blender.mesh_layers import apply
+                # The generated projection is unnecessary when the source has
+                # actual maps. Keep map names/active rendering semantics exact.
+                if 'uv_maps' in geometry:data.uv_layers.remove(uv)
+                apply(data,geometry)
             if 'corner_normals' in geometry:
                 data.normals_split_custom_set([v for face in geometry['corner_normals'] for v in face])
                 data['bc_corner_normals_contract']=1
@@ -359,13 +575,17 @@ class BlenderExecutionAdapter:
             else:
                 self._instance_meshes[key]=data
         data['bc_owned']=True
+        self._owned_data.add(data)
         if obj is None:
-            obj=bpy.data.objects.new(c['semantic'],data)
+            obj=created('objects',bpy.data.objects.new(c['semantic'],data))
             from building_creator.blender.adapters.city import source_collection
             collection=source_collection(bid) if self.scene.get('bc_city_design_id') else self.scene.collection
             collection.objects.link(obj)
         else:
             obj.data=data
+        # Geometry replacement consumes the new plan's DATA bindings. Previous
+        # appearance-only OBJECT overrides must not shadow the new materials.
+        for slot in obj.material_slots:slot.link='DATA'
         transform=c['transform']
         if transform['space'] not in ('BUILDING','WORLD'):
             raise ValueError('Resolve local coordinate space before realization')
@@ -373,6 +593,9 @@ class BlenderExecutionAdapter:
         obj.rotation_quaternion=transform['rotation_quaternion']; obj.scale=transform['scale']
         obj.matrix_world=Matrix.LocRotScale(Vector(transform['position']),Quaternion(transform['rotation_quaternion']),Vector(transform['scale']))
         obj['bc_building_id']=bid; obj['bc_component_id']=c['component_id']; obj['bc_semantic']=c['semantic']
+        from building_creator.core.values import new_id
+        if not obj.get('bc_binding_id'):obj['bc_binding_id']=new_id('bind')
+        self.overlay(bid).pop(c['component_id'],None)
         obj['bc_component_id_map']=canonical_json({'0':c['component_id']})
         obj['bc_plan_hash']=change.after.hash; obj['bc_payload']=change.after.payload_json
         obj['bc_detached']=c['state']['generation']=='DETACHED'
@@ -401,12 +624,30 @@ class BlenderExecutionAdapter:
             if 'foliage_wind' in geometry or c['component_id']+':wind' in owners:
                 from building_creator.blender.geometry_nodes.foliage import ensure_wind
                 ensure_wind(obj,c['component_id'],geometry.get('foliage_wind',0.))
-        facts=object_facts(obj)
+        obj['bc_observation_version']=OBSERVATION_VERSION
+        facts=observed_facts(obj,self._apply_observations)
         obj['bc_realized_hash']=digest(facts)
         self._touched[(bid,c['component_id'])]=(facts,
             [list(obj.location),list(obj.rotation_quaternion),list(obj.scale)])
 
-    def material(self,role,appearance):
+    @staticmethod
+    def _color_metadata_only(before,after):
+        if before['component']!=after['component']:
+            return False
+        a,b=before['geometry'],after['geometry']
+        if {k:v for k,v in a.items() if k!='appearance'}!={k:v for k,v in b.items() if k!='appearance'}:
+            return False
+        old,new=a.get('appearance',{}),b.get('appearance',{})
+        if {k:v for k,v in old.items() if k!='material.color'}!={k:v for k,v in new.items() if k!='material.color'}:
+            return False
+        if new.get('material.override_all') or 'wall' in b.get('materials',[]):
+            return False
+        # Trim atlases can resolve a structural role into the wall surface.
+        if new.get('material.wall_texture')=='TRIM':
+            return False
+        return True
+
+    def material(self,role,appearance,*,reuse=True):
         from building_creator.generators.surfaces import validate_surface,TRIM_ROLES
         validate_surface(appearance)
         surface_v2=appearance.get('material.surface_version',1)==2
@@ -420,9 +661,13 @@ class BlenderExecutionAdapter:
         if (surface_v2 and mode=='NPR' and appearance.get('material.toon_lighting')=='SCENE'
                 and 'EEVEE' not in self.scene.render.engine):
             raise ValueError('Scene toon lighting requires Eevee; select Art lighting for Cycles / 장면 툰 조명은 Eevee 전용입니다')
-        key=digest([role,appearance,2]) if surface_v2 or role in ('leaf_card','grass_card') else digest([role,appearance])
+        role,key=material_identity(role,appearance)
+        cache=self._apply_observations
+        resolved=('resolved-material',key)
+        if reuse and cache is not None and resolved in cache:return cache[resolved]
         found=next((m for m in bpy.data.materials if m.get('bc_material_key')==key),None)
-        if found and found.get('bc_material_fingerprint')==digest(material_facts(found)):
+        if reuse and found and found.get('bc_material_fingerprint')==material_fingerprint(found,cache):
+            if cache is not None:cache[resolved]=found
             return found
         palette={'wall':appearance.get('material.color',[.62,.64,.67,1]),'glass':[.08,.17,.23,1],
                  'frame':[.16,.18,.2,1],'roof':[.25,.2,.18,1],'metal':[.3,.32,.34,1],
@@ -442,14 +687,15 @@ class BlenderExecutionAdapter:
         color=appearance.get('material.'+role+'_color',color)
         if appearance.get('material.override_all'):
             color=appearance.get('material.color',color)
-        material=bpy.data.materials.new('BC '+role); material['bc_material_key']=key
+        material=created('materials',bpy.data.materials.new('BC '+role)); material['bc_material_key']=key;material['bc_material_role']=role
         material.diffuse_color=color; material.use_nodes=True
         if role in ('leaf_card','grass_card'):
             from building_creator.blender.adapters.foliage import brush_material
             colors=foliage_palettes[appearance.get('material.foliage_palette','GARDEN')]
             brush_material(material,colors,grass=role=='grass_card')
             material.diffuse_color=colors[1]
-            material['bc_material_fingerprint']=digest(material_facts(material))
+            stamp_material(material)
+            if cache is not None:cache[resolved]=material
             return material
         tree=material.node_tree; shader=next(n for n in tree.nodes if n.type=='BSDF_PRINCIPLED')
         shader.inputs['Base Color'].default_value=color
@@ -508,7 +754,7 @@ class BlenderExecutionAdapter:
                 bump.inputs['Distance'].default_value=.025
                 tree.links.new(mask,bump.inputs['Height'])
                 tree.links.new(bump.outputs['Normal'],shader.inputs['Normal'])
-        if surface_v2 and role in ('wall','trim') and not appearance.get('material.override_all'):
+        if surface_v2 and ((role in ('wall','trim') and not appearance.get('material.override_all')) or appearance.get('material.asset_texture_contract')==1):
             from building_creator.blender.adapters.surface import layered_surface
             layered_surface(material,shader,appearance,color)
         elif not surface_v2 and role=='wall' and appearance.get('material.wall_texture','SMOOTH')!='SMOOTH':
@@ -517,7 +763,8 @@ class BlenderExecutionAdapter:
         if surface_v2 and role not in ('glass','interior','paper','frosted'):
             from building_creator.blender.adapters.surface import stylized_output
             stylized_output(material,shader,appearance)
-        material['bc_material_fingerprint']=digest(material_facts(material))
+        stamp_material(material)
+        if cache is not None:cache[resolved]=material
         return material
 
     def persist(self,blueprint,plan):
@@ -529,24 +776,34 @@ class BlenderExecutionAdapter:
         # Blender's Text datablock is very slow with megabyte-long single lines,
         # even with from_string(). JSON whitespace leaves hashes and the wire
         # structure unchanged while bounding each line to one component payload.
-        values={'blueprint':json.dumps(blueprint.to_dict(),ensure_ascii=False,indent=1),
-                'plan':json.dumps({'input_hash':plan.input_hash,
-                'components':[{'component_id':c.component_id,'payload_json':c.payload_json} for c in plan.components]},
-                ensure_ascii=False,indent=1),
+        saved_plan='{"plan_storage":2,\n"input_hash":'+json.dumps(plan.input_hash)+',\n"components":[\n'+',\n'.join(c.canonical_payload for c in plan.components)+'\n]}\n'
+        values={'blueprint':blueprint.pretty_dumps(),
+                'plan':saved_plan,
                 'manifest':json.dumps(plan.manifest(),ensure_ascii=False,indent=1)}
+        if self._overlay is not None:values['binding_overlay']=json.dumps({**self._overlay_header,'version':1,'components':self._overlay},ensure_ascii=False,indent=1)
         for index,(role,value) in enumerate(values.items()):
             text=text_for(blueprint.building_id,role)
             if not text:
-                text=bpy.data.texts.new('BC '+role)
+                from building_creator.blender.resource_ownership import created
+                text=created('texts',bpy.data.texts.new('BC '+role));self._created_texts.append((text,text.session_uid))
                 text['bc_building_id']=blueprint.building_id; text['bc_role']=role
             text.from_string(value)
+            if role in ('blueprint','plan'):_remember((role,blueprint.building_id,value),blueprint if role=='blueprint' else plan)
+            if 'bc_scene_clear_retained' in text:del text['bc_scene_clear_retained']
             yield index+1,len(values)
 
     def commit(self,context):
         self._drain(self.commit_steps(context))
 
+    def record_committed(self,changes):
+        from building_creator.blender.undo_scope import record
+        record(self.scene,changes)
+
     def commit_steps(self,context,time_budget=.012):
         main_thread()
+        # Failures while pruning unused new resources remain reversible: keep
+        # original objects and snapshot IDs alive until this succeeds.
+        yield from self._prune_created_steps(time_budget)
         clock=time.monotonic()
         for obj in self.pending_delete:
             bpy.data.objects.remove(obj,do_unlink=True)
@@ -554,7 +811,8 @@ class BlenderExecutionAdapter:
                 yield
                 clock=time.monotonic()
         self.pending_delete=[]
-        yield from self._release_snapshot_steps(time_budget)
+        yield from self._release_snapshot_steps(time_budget,pruned=True)
+        self._snapshot_filter=None
         self.mutating=False
         if self.scene.get('bc_city_design_id'):
             from building_creator.blender import city_catalog
@@ -569,7 +827,7 @@ class BlenderExecutionAdapter:
         saved={backup.get('bc_component_id') for _,backup,_ in snapshot['objects']}
         existing={}
         for obj in self.objects(bid):
-            if obj.get('bc_component_id') not in saved:
+            if obj.get('bc_component_id') not in snapshot.get('original_ids',saved):
                 bpy.data.objects.remove(obj,do_unlink=True)
             else:
                 existing.setdefault(obj.get('bc_component_id'),[]).append(obj)
@@ -581,6 +839,17 @@ class BlenderExecutionAdapter:
             obj=candidates[0] if len(candidates)==1 else next((o for o in candidates if o.name==original_name),None)
             if obj:
                 obj.data=backup.data
+                for slot,saved_slot in zip(obj.material_slots,backup.material_slots):
+                    saved_link=saved_slot.link
+                    # DATA hides, but does not release, an OBJECT override.
+                    # Read its original value from our private snapshot copy,
+                    # restore that exact reference, then restore the link mode.
+                    # Clearing all overrides would discard dormant user data.
+                    try:
+                        saved_slot.link='OBJECT';slot.link='OBJECT'
+                        slot.material=saved_slot.material
+                    finally:
+                        saved_slot.link=saved_link;slot.link=saved_link
                 obj.location=backup.location; obj.rotation_mode=backup.rotation_mode
                 obj.rotation_quaternion=backup.rotation_quaternion; obj.rotation_euler=backup.rotation_euler
                 obj.scale=backup.scale
@@ -623,12 +892,19 @@ class BlenderExecutionAdapter:
             if time.monotonic()-clock>=time_budget:
                 yield
                 clock=time.monotonic()
-        for text in list(bpy.data.texts):
-            if text.get('bc_building_id')==bid:
-                bpy.data.texts.remove(text)
-        for role,value in snapshot['texts'].items():
-            text=bpy.data.texts.new('BC '+role); text['bc_building_id']=bid; text['bc_role']=role; text.from_string(value)
+        for text,uid in self._created_texts:
+            try:
+                if text.session_uid==uid:bpy.data.texts.remove(text)
+            except ReferenceError:pass
+        self._created_texts=[]
+        from building_creator.blender.adapters.restoration import properties
+        for text,uid,raw,props,fake_user in snapshot['text_states']:
+            if text.session_uid!=uid:raise RuntimeError('복원할 원본 Text ID가 변경됐습니다. 다른 문서로 대체하지 않습니다.')
+            if text.as_string()!=raw:text.from_string(raw)
+            properties(text,props)
+            if text.use_fake_user!=fake_user:text.use_fake_user=fake_user
             yield
+        self._overlay=None
         self.scene.view_layers[0].update()
         yield
         if not snapshot['rigid_world'] and self.scene.rigidbody_world:
@@ -643,20 +919,34 @@ class BlenderExecutionAdapter:
     def _release_snapshot(self):
         self._drain(self._release_snapshot_steps())
 
-    def _release_snapshot_steps(self,time_budget=.012):
+    def _prune_created_steps(self,time_budget=.012):
+        garbage=[]
+        for data in self._owned_data:
+            if data.get('bc_owned') and data.users==0:garbage.append(data)
+        self._owned_data.clear()
+        for start in range(0,len(garbage),32):
+            bpy.data.batch_remove(garbage[start:start+32]);yield
+        # Use only exact allocation receipts. Users may have linked one of our
+        # resources during a modal yield; those references and fake users win.
+        while True:
+            removed=False
+            for kind in ('objects','meshes','lights','curves','materials','node_groups','images','collections'):
+                if kind not in self._created_resources.ids:continue
+                values=[v for v in getattr(bpy.data,kind) if self._created_resources.owns(kind,v) and v.users==0 and not v.use_fake_user]
+                for start in range(0,len(values),32):
+                    bpy.data.batch_remove(values[start:start+32]);removed=True;yield
+            if not removed:break
+
+    def _release_snapshot_steps(self,time_budget=.012,*,pruned=False):
         self._instance_meshes.clear()
         self._touched.clear()
         clock=time.monotonic()
+        if not pruned:yield from self._prune_created_steps(time_budget)
         if self._snapshot:
-            for _,backup,_ in self._snapshot['objects']:
-                bpy.data.objects.remove(backup,do_unlink=True)
-                if time.monotonic()-clock>=time_budget:
-                    yield
-                    clock=time.monotonic()
-            self._snapshot=None
-        for data in list(bpy.data.meshes)+list(bpy.data.lights):
-            if data.get('bc_owned') and data.users==0:
-                (bpy.data.meshes if isinstance(data,bpy.types.Mesh) else bpy.data.lights).remove(data)
-            if time.monotonic()-clock>=time_budget:
+            backups=[backup for _,backup,_ in self._snapshot['objects']]
+            for start in range(0,len(backups),32):
+                bpy.data.batch_remove(backups[start:start+32])
                 yield
-                clock=time.monotonic()
+            self._snapshot=None
+        self._created_texts.clear()
+        self._created_resources=ResourceOwner()

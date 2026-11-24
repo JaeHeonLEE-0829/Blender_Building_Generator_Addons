@@ -7,11 +7,14 @@ from building_creator.core.values import Transform, stable_id, seed_for
 
 def assemble(doc, style, add):
     p=doc['parameters']; levels=layout(p)
+    revision=style.get('revision',1)
+    from building_creator.profiles import architectural_details as details
+    use=details.ground_use(p) if revision>=2 else None
     detail=p.get('architecture.detail','DETAILED')
     if detail not in ('BLOCKOUT','DETAILED'):
         raise ValueError('Choose BLOCKOUT or DETAILED.')
-    if p.get('vegetation.count',0) or p.get('destruction.enabled',False):
-        raise ValueError('Kit v1 does not assemble landscaping or destruction; use separate scene objects.')
+    if p.get('destruction.enabled',False):
+        raise ValueError('Kit v1 does not assemble destruction; use separate scene objects.')
     if p.get('facade.regions') or not p.get('facade.linked',True):
         raise ValueError('Kit v1 uses per-part overrides; legacy facade cell maps are not compatible.')
     bay_width=number(p,'architecture.bay_width',style['bay'],1.5,6)
@@ -57,12 +60,18 @@ def assemble(doc, style, add):
         if exposed:
             roof=slab(f'kit.roof.{floor:02}','ROOF','ROOF.TERRACE' if upper else 'ROOF.FLAT',
                       'ROOF',mass,exposed,top,0,.12,'roof')
+            pitched=revision>=2 and style['roof']=='GABLE' and not upper
+            if pitched:
+                add(f'kit.pitched.{floor:02}','ROOF','ROOF.RESIDENTIAL.GABLE','ROOF',roof,
+                    pos=(0,0,top+.12),params={'kit_kind':'PITCHED_CAP','polygon':poly,
+                    'pitch_deg':number(p,'architecture.roof_pitch',28,10,45),'seams':detail=='DETAILED'})
             if not upper:
                 slab(f'kit.cap.{floor:02}','MASSING','MASSING.CAP','MASSING',mass,[poly],top,
                      detail_volume=True)
             # Perimeter guards only on exposed boundaries, never across the U void
             # or inside the upper volume. Tiled intersection keeps lower-wing seams open.
             for edge in edges(poly,level['edge_ids']):
+                if pitched:continue
                 a,b=edge['a'],edge['b']; angle=edge['angle']
                 nx,ny=-math.sin(angle),math.cos(angle)
                 t=.16 if style['roof']=='FLAT' else .12
@@ -77,7 +86,7 @@ def assemble(doc, style, add):
                     add(f'kit.guard.{floor:02}.{edge["id"]}.{j}','RAILING','ROOF.PARAPET','ROOF',
                         roof,pos=(0,0,top+.12),params={'kit_kind':'PARAPET','polygon':tile,
                         'height_m':number(p,'roof.parapet',style['parapet'],.2,1.8)})
-            if detail=='DETAILED' and not upper and p.get('architecture.rooftop',True):
+            if detail=='DETAILED' and not upper and not pitched and p.get('architecture.rooftop',True):
                 # Stair-head sits inside the solid front bar, never at polygon centroid.
                 a,b=poly[:2]; centre=[(a[i]+b[i])/2 for i in (0,1)]
                 centre[1]+=1.25
@@ -107,6 +116,15 @@ def assemble(doc, style, add):
             # Trim and corner modules use fixed cross-sections and deliberate end gaps.
             block(slot+'.band','FACADE.BAND',wall,position(0,h-style['band']/2),
                   (max(.1,w-.04),style['cornice']+.04,style['band']),angle,'slab')
+            if revision>=2:
+                details.facade(add,block,slot,wall,position,angle,edge,floor,h,p,style)
+                if style['roof']=='GABLE' and not upper and abs(edge['a'][1]-edge['b'][1])<1e-8:
+                    # Horizontal eaves follow the roof height at this boundary.
+                    ys=[v[1] for v in poly];rise=min(origin[1]-min(ys),max(ys)-origin[1])*math.tan(math.radians(p.get('architecture.roof_pitch',28)))
+                    depth=min(.45,number(p,'architecture.eave',.48,0,.8))
+                    if depth and projection_clear(poly,origin,angle,max(.1,w-.3),depth):
+                        add(slot+'.roof-eave','EXTERIOR_STRUCTURE','ROOF.RESIDENTIAL.EAVE','ROOF',wall,
+                            position(0,h+.24+rise),angle,{'kit_kind':'AWNING','width_m':max(.1,w-.08),'depth_m':depth})
             if style['window']=='DEEP':
                 for j,u in enumerate((-w/2+.3,w/2-.3)):
                     if w>1.4:
@@ -133,7 +151,7 @@ def assemble(doc, style, add):
             for bay in range(count):
                 u=-w/2+left+(bay+.5)*pitch
                 is_door=floor==1 and eid==entrance and bay==door_index
-                is_shop=floor==1 and eid in ('front',entrance) and p['building.type']!='HOUSE'
+                is_shop=floor==1 and eid in ('front',entrance) and (use=='SHOP' if revision>=2 else p['building.type']!='HOUSE')
                 module='DOOR' if is_door else 'SHOP' if is_shop else p.get('architecture.window_module',style['window'])
                 if module=='STYLE': module=style['window']
                 if module not in MODULES:
@@ -150,24 +168,34 @@ def assemble(doc, style, add):
                 v=oh/2 if is_door else oh/2+.18 if is_shop else max(oh/2+.5,h*.52)
                 rect=[u-ow/2,v-oh/2,u+ow/2,v+oh/2]
                 opening_slot=slot+f'.bay.{bay+1:02}.opening'
+                opening_params={'kit_kind':'OPENING','module':module,'width_m':ow,'height_m':oh,
+                         'reveal_m':style['reveal'],'frame_m':p.get('window.frame',.065),
+                         'facade_rect':rect,'edge_id':eid,'floor':floor}
+                if revision>=2 and is_door and use=='RESIDENTIAL' and style['key']=='TOKYO_SHOWA':
+                    opening_params['door_panel']='TIMBER'
                 oid=add(opening_slot,'OPENING','OPENING.DOOR.MAIN' if is_door else
                         'OPENING.WINDOW.SHOP' if is_shop else 'OPENING.WINDOW.'+module,
                         'DOORS' if is_door else 'OPENINGS',wall,position(u,v),angle,
-                        {'kit_kind':'OPENING','module':module,'width_m':ow,'height_m':oh,
-                         'reveal_m':style['reveal'],'frame_m':p.get('window.frame',.065),
-                         'facade_rect':rect,'edge_id':eid,'floor':floor})
+                        opening_params)
                 if is_door or is_shop:
                     depth=.8 if style['roof']=='KANBAN' else .55 if style['window']=='SLIDING' else 1.1
                     add(opening_slot+'.awning','EXTERIOR_STRUCTURE','EXTERIOR.AWNING','EXTERIOR',oid,
                         position(u,min(h-.3,oh+.3)),angle,
                         {'kit_kind':'AWNING','width_m':min(ow+.12,pitch-.06),'depth_m':depth})
-                    if is_shop or is_door:
+                    if revision<2 or use=='SHOP':
                         block(opening_slot+'.sign','EXTERIOR.SIGNBOARD',oid,
                               position(u,h-.48,.12),(min(pitch-.12,ow+.2),.10,.36),angle,'frame')
+                if revision>=2:
+                    details.opening(add,block,opening_slot,oid,position,angle,u,v,ow,oh,pitch,floor,eid,p,style,is_door,is_shop)
                 if floor>1 and p.get('balcony.enabled') and style['balcony']!='NONE':
                     # Deterministic whole-bay decisions, never random per vertex.
                     selected=(style['balcony']=='SOLID' or seed_for(p['building.seed'],eid,bay)%3==0)
                     bw=min(pitch-.24,ow+.3); bd=style['balcony_depth']
+                    # A recessed storey already opens onto its lower roof terrace.
+                    # A second projecting balcony would intersect that perimeter guard.
+                    if revision>=2 and index and any(contains(position(u+offset,0,.03)[:2],
+                            levels[index-1]['polygon']) for offset in (-bw/2,0,bw/2)):
+                        continue
                     if selected and not projection_clear(poly,position(u,0)[:2],angle,bw,bd):
                         omitted.append({'face':eid,'floor':floor,'bay':bay+1,'reason':'OPPOSING_BALCONY_CLEARANCE'})
                         continue
@@ -220,6 +248,8 @@ def validate_edits(doc, components, old):
                 'architecture.wing_width','architecture.bar_depth','architecture.wing_drop',
                 'architecture.setback_floors','architecture.setback','architecture.detail',
                 'building.floor_height','architecture.ground_height','building.style')
+    if doc['parameters'].get('architecture.version',1)>=2:
+        structural+=('architecture.version','building.type','architecture.ground_use','architecture.roof_pitch')
     prior=doc['extensions']['org.buildingcreator.architecture'].get('structural_parameters')
     current={key:doc['parameters'].get(key) for key in structural}
     protected=[c for c in old.values() if preserve_population(c,doc)]

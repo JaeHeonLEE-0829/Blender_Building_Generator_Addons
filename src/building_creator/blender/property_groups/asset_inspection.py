@@ -1,0 +1,28 @@
+import bpy
+from bpy.props import StringProperty,EnumProperty,BoolProperty,FloatVectorProperty,IntProperty
+
+class BCAssetInspectionSettings(bpy.types.PropertyGroup):
+    profile:EnumProperty(name='공간 계약 기본형',items=[(k,v,'명시적으로 기본값을 만들 때만 입력을 변경합니다') for k,v in (('PROP','일반 소품'),('BOUNDARY.PANEL','선형 담장 패널'),('BOUNDARY.CORNER','담장 코너'),('BOUNDARY.POST','담장 기둥'),('BOUNDARY.END','담장 마감'),('BOUNDARY.SWING','여닫이 대문'),('BOUNDARY.SLIDE','미닫이 대문'),('LIVING.VENDING_DRINK','자판기'),('LIVING.STREETLIGHT','가로등'),('LIVING.POLE_KR','한국 전신주'),('LIVING.POLE_JP','일본 전신주'),('LIVING.SIGN_STOP','정지 표지'),('LIVING.SIGN_DIRECTION','방향 표지'),('LIVING.SIGN_CROSSING','횡단 표지'),('LIVING.SIGN_SPEED','속도 표지'))])
+    semantic:StringProperty(name='용도',default='FIXTURE.CUSTOM')
+    anchors:StringProperty(name='앵커',default='[]')
+    ports:StringProperty(name='연결 포트',default='[]')
+    pole_channels:StringProperty(name='전선 채널 → 포트 ID',default='{}')
+    gate_left_group:StringProperty(name='왼쪽 문짝 정점 그룹')
+    gate_right_group:StringProperty(name='오른쪽 문짝 정점 그룹')
+    gate_slide_group:StringProperty(name='미닫이 문짝 정점 그룹')
+    sign_rule:EnumProperty(name='실제 표기의 기반 시설 규칙',items=[('KR','한국',''),('JP','일본','')])
+    sign_speed:IntProperty(name='실제 속도 표기',default=30,min=10,max=80,step=10)
+    sign_arrow:EnumProperty(name='실제 화살표 표기',items=[('STRAIGHT','직진',''),('LEFT','좌회전',''),('RIGHT','우회전','')])
+    clearances:StringProperty(name='여유 공간',default='[]')
+    minimum:FloatVectorProperty(name='최소 치수 XYZ',size=3,default=(1,1,1),min=0)
+    maximum:FloatVectorProperty(name='최대 치수 XYZ',size=3,default=(1,1,1),min=0)
+    replace_template:BoolProperty(name='작성한 입력을 기본형으로 바꾸기',default=False,options={'SKIP_SAVE'})
+    details:BoolProperty(name='앵커·포트·여유 JSON 직접 편집',default=False)
+    include_materials:BoolProperty(name='정적 재질·UV·이미지 포함',default=True)
+    adapter_mode:EnumProperty(name='등록 복사본의 좌표',items=[('SOURCE','원본 회전·배율 사용','원본의 위치는 복사하지 않습니다'),('CUSTOM','명시적인 복사본 변환','원본은 유지하며 에셋의 어댑터 변환만 지정합니다')])
+    adapter_position:FloatVectorProperty(name='복사본 원점 보정',size=3)
+    adapter_rotation:FloatVectorProperty(name='복사본 회전',size=3,subtype='EULER')
+    adapter_scale:FloatVectorProperty(name='복사본 배율',size=3,default=(1,1,1))
+    acknowledged:BoolProperty(name='방향·치수·포트·통과 여유를 확인했습니다',default=False,options={'SKIP_SAVE'})
+    draft_id:StringProperty(options={'HIDDEN','SKIP_SAVE'})
+    message:StringProperty(options={'SKIP_SAVE'})

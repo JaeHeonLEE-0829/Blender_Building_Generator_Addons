@@ -36,6 +36,8 @@ def selected_id(context):
 
 def authoring_scene(context,bid=None):
     scene=context.scene
+    if bid and scene.get('bc_city_design_id')==bid:
+        return scene
     from building_creator.blender.adapters.city import load_city
     city=load_city(scene)
     if city and bid in city.data.get('designs',{}):
@@ -143,6 +145,13 @@ def manual_component_edit(blueprint,component_id,values):
     return blueprint.edited(update)
 
 
+def submit_edit(original,candidate):
+    """The existing modal generator owns cancel, linked plots and native Undo."""
+    result=bpy.ops.building_creator.generate(new_building=False,target_building=original.building_id,
+        expected_hash=original.hash,edit_payload=candidate.dumps())
+    return {'FINISHED'} if result=={'RUNNING_MODAL'} else result
+
+
 class BC_OT_action(bpy.types.Operator):
     bl_idname='building_creator.action'
     bl_label='Building Creator'
@@ -210,11 +219,12 @@ class BC_OT_action(bpy.types.Operator):
                     blueprint=load_blueprint(bid); previous=load_plan(bid)
                     if blueprint is None or previous is None:
                         raise ValueError('Authoritative Blueprint or saved plan is missing')
+                    if self.action not in ('HEALTH','BOOKMARK'):
+                        from building_creator.blender.design_edit_scope import require
+                        require(context,bid)
                     svc=runtime.service(work_scene)
                     if self.action=='REGENERATE':
-                        blueprint=blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters'])))
-                        blueprint,plan,receipt=svc.generate(blueprint,previous)
-                        synchronize(settings,blueprint)
+                        return submit_edit(blueprint,blueprint.edited(lambda d:d['parameters'].update(parameter_values(settings,d['parameters']))))
                     elif self.action=='APPLY_PROFILE':
                         from building_creator.application.services.extensions import profile_documents
                         candidates=[p for p in profile_documents() if p['profile_id']==settings.pack_profile_id]
@@ -228,8 +238,7 @@ class BC_OT_action(bpy.types.Operator):
                                          'enabled':True,'priority':profile.get('priority',100)})
                             # Explicit user application chooses this layer's values over current controls.
                             document['parameters'].update(profile.get('parameters',{}))
-                        blueprint,_,_=svc.generate(blueprint.edited(apply_profile),previous)
-                        synchronize(settings,blueprint)
+                        return submit_edit(blueprint,blueprint.edited(apply_profile))
                     elif self.action=='HEALTH':
                         issues=svc.health(blueprint,previous)
                         settings.last_message=f'{len(issues)} issue(s)'
@@ -240,8 +249,7 @@ class BC_OT_action(bpy.types.Operator):
                         def toggle(d):
                             stage=next(s for s in d['stage_graph']['nodes'].values() if s['stage_type']==settings.stage)
                             stage['state']='CONFIGURED' if stage['state']=='LOCKED' else 'LOCKED'
-                        blueprint=blueprint.edited(toggle)
-                        svc.generate(blueprint,previous)
+                        return submit_edit(blueprint,blueprint.edited(toggle))
                     elif self.action=='BOOKMARK':
                         values=json.loads(settings.bookmarks)
                         if settings.stage in values:
@@ -249,6 +257,15 @@ class BC_OT_action(bpy.types.Operator):
                         else:
                             values.append(settings.stage)
                         settings.bookmarks=canonical_json(values)
+                    elif self.action=='COMPONENT_LOCK':
+                        from building_creator.application.commands.editing import set_component_lock
+                        obj=selected_component_object(context,bid,work_scene)
+                        if obj is None or obj.get('bc_building_id')!=bid:
+                            raise ValueError('Select a managed component')
+                        cid=obj.get('bc_component_id');component=blueprint.component(cid)
+                        if component is None:raise ValueError('Selected component has no authoritative identity')
+                        candidate=set_component_lock(blueprint,cid,component['state']['lock']!='LOCKED')
+                        return submit_edit(blueprint,candidate)
                     elif self.action in ('SNAP','SEED_LOCK'):
                         obj=selected_component_object(context,bid,work_scene)
                         if obj is None or obj.get('bc_building_id')!=bid:
@@ -256,8 +273,7 @@ class BC_OT_action(bpy.types.Operator):
                         candidate=component_edit(blueprint,obj.get('bc_component_id'),self.action,
                             roles=[role.strip() for role in settings.snap_roles.split(',') if role.strip()],
                             max_distance=settings.snap_distance)
-                        blueprint,plan,receipt=svc.generate(candidate,previous)
-                        synchronize(settings,blueprint)
+                        return submit_edit(blueprint,candidate)
                     elif self.action=='ASSIGN_ASSET':
                         from building_creator.blender.adapters.assets import registry
                         obj=settings.asset_target or selected_component_object(context,bid,work_scene)
@@ -273,9 +289,13 @@ class BC_OT_action(bpy.types.Operator):
                         aid,version=settings.asset_choice.split('@',1)
                         asset=registry().get(aid,version).to_dict()
                         binding={'asset_id':aid,'asset_version':version,'content_hash':asset['content_hash'],'binding_mode':'EXACT'}
-                        candidate=blueprint.edited(lambda value:value['asset_bindings'].update({cid:binding}))
-                        blueprint,plan,receipt=svc.generate(candidate,previous)
-                        synchronize(settings,blueprint)
+                        from building_creator.application.commands import village_assets
+                        if village_assets.KEY in blueprint.to_dict().get('extensions',{}):
+                            geometry=asset.get('extensions',{}).get('org.buildingcreator.geometry') or svc.asset_realizations.get((aid,version))
+                            if geometry is None or 'error' in geometry:raise ValueError('새 에셋의 독립 원본을 읽을 수 없습니다. 기존 복사본을 유지합니다.')
+                            candidate=village_assets.assignment(blueprint,cid,asset,geometry)
+                        else:candidate=blueprint.edited(lambda value:value['asset_bindings'].update({cid:binding}))
+                        return submit_edit(blueprint,candidate)
                     elif self.action=='CAPTURE_SITE':
                         from building_creator.blender.adapters.site import capture_site_boundary
                         if blueprint.to_dict()['parameters'].get('authoring.mode') in ('MANUAL','EXACT'):
@@ -290,12 +310,10 @@ class BC_OT_action(bpy.types.Operator):
                             value['parameters'].update({'site.polygon':captured['polygon'],'site.width':captured['width'],
                                                         'site.depth':captured['depth'],'site.orientation':0})
                             value['extensions']['org.buildingcreator.site_source']=captured['source']
-                        blueprint,plan,receipt=svc.generate(blueprint.edited(update_site),previous)
-                        synchronize(settings,blueprint)
-                        settings.last_message='Boundary projected to building ground / 경계선을 건물 지면에 투영했습니다'
+                        return submit_edit(blueprint,blueprint.edited(update_site))
                     elif self.action=='SNAPSHOT':
                         from building_creator.application.commands.editing import snapshot
-                        svc.generate(snapshot(blueprint),previous)
+                        return submit_edit(blueprint,snapshot(blueprint))
                     elif self.action=='FINALIZE':
                         from building_creator.application.commands.editing import snapshot
                         from building_creator.validation.plans import validate_plan
@@ -309,16 +327,14 @@ class BC_OT_action(bpy.types.Operator):
                                   'vertices':metrics['vertices'],'snapshot_id':finished.to_dict()['snapshots'][-1]['snapshot_id'],
                                   'editable':True}
                         finished=finished.edited(lambda d:d['extensions'].update({'org.buildingcreator.finalization':manifest}))
-                        blueprint,plan,receipt=svc.generate(finished,previous)
-                        synchronize(settings,blueprint)
-                        settings.last_message='Finalized with editable snapshot / 편집 가능한 스냅샷으로 마무리했습니다'
+                        return submit_edit(blueprint,finished)
                     elif self.action=='SIMULATION':
                         from building_creator.application.commands.destruction import build_simulation
                         obj=selected_component_object(context,bid,work_scene)
                         if not obj or obj.get('bc_building_id')!=bid:
                             raise ValueError('Select a managed mesh component')
                         edited=build_simulation(blueprint,previous,obj['bc_component_id'])
-                        svc.generate(edited,previous)
+                        return submit_edit(blueprint,edited)
                     elif self.action in ('DETACH','ACCEPT','RESTORE'):
                         from building_creator.blender.adapters.editing import resolve_edit
                         blueprint,plan=resolve_edit(work_scene,selected_component_object(context,bid,work_scene),blueprint,previous,self.action,diag)
@@ -379,16 +395,15 @@ class BC_OT_json(bpy.types.Operator):
             original=load_blueprint(bid)
             if original is None:
                 raise ValueError('Authoritative Blueprint is missing')
+            from building_creator.blender.design_edit_scope import require
+            require(context,bid)
             if self.target=='COMPONENT':
                 obj=context.active_object
                 cid=self.component_id or (obj.get('bc_component_id') if obj and obj.get('bc_building_id')==bid else None)
                 blueprint=manual_component_edit(original,cid,values)
             else:
                 blueprint=original.edited(update)
-            work_scene=authoring_scene(context,bid)
-            with runtime.MutationGuard():
-                blueprint,_,_=runtime.service(work_scene).generate(blueprint,load_plan(bid))
-            synchronize(work_scene.bc_settings,blueprint)
+            return submit_edit(original,blueprint)
         except (ValueError,RuntimeError,TypeError,KeyError) as exc:
             self.report({'ERROR'},str(exc)); return {'CANCELLED'}
         return {'FINISHED'}
@@ -407,7 +422,7 @@ class BC_OT_bundle(bpy.types.Operator):
             bid=selected_id(context); plan=load_plan(bid) if bid else None
             runtime.diagnostics().export(self.filepath,manifests={'plan':plan.manifest() if plan else {}},
                                          environment={'blender_version':bpy.app.version_string},
-                                         blender_version=bpy.app.version_string,addon_version='0.7.5')
+                                         blender_version=bpy.app.version_string,addon_version='0.7.8')
             self.report({'INFO'},'Diagnostic ZIP exported; attach the ZIP directly / 진단 ZIP을 내보냈습니다. 메모장으로 열지 말고 ZIP 그대로 첨부하세요')
         except (OSError,ValueError) as exc:
             self.report({'ERROR'},str(exc)); return {'CANCELLED'}

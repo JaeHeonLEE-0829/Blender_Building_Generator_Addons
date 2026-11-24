@@ -1,0 +1,865 @@
+{
+  "source_sha256": "b8983659ca795ed0f598ad569d2c5d7747b042943fc3c6d32a6be9125fc479c3",
+  "resource_version": 5,
+  "immutable_asset_version": "1.0.0",
+  "records": [
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "BROADLEAF",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_80ac4cf5-dfb2-5da9-9bea-33693e0a07d7",
+        "asset_version": "1.0.0",
+        "content_hash": "e4bc6bf4d25fd5252d298561ed8f3c7f55013b484009822e3264055f0987717f",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "BROADLEAF",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_a91505ea-ad15-5237-95de-01edbbea5c51",
+        "asset_version": "1.0.0",
+        "content_hash": "e1e2dfaed39dc51947b25a25a476c311902130c9a0e7d884866515d0b4f31046",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "BROADLEAF",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_bd422914-6874-59dc-a3bf-28384b94aa28",
+        "asset_version": "1.0.0",
+        "content_hash": "f8c0b1ed3ef9fc8bf279e1b654a4c1466782b9dc028b56984d6b4441a7fefc72",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "CONIFER",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_8bc71a4d-74d1-5ebc-a1bc-86c14c519c16",
+        "asset_version": "1.0.0",
+        "content_hash": "d9349695da1289b229773421993491fba7130fa8cb711bcf055fd335c87d185b",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "CONIFER",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_05420636-9574-5fab-955c-2a399ffd27be",
+        "asset_version": "1.0.0",
+        "content_hash": "42329098c063be47f9d2060836f93320f29ca2428155b9f1296d3cc48d1dcff9",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "CONIFER",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_f2723b15-1094-5dac-9aa4-a60622cd2a73",
+        "asset_version": "1.0.0",
+        "content_hash": "abc55147096bacd479ba77d0f8da9d2fd5ed76b86442d4b84c9824a7ff4cc5ed",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "MULTISTEM",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_879761f3-6ca2-5228-97a6-64e30555866d",
+        "asset_version": "1.0.0",
+        "content_hash": "f9f8c74da654eb3e05fa664395a121fd79f95ee4af340f363545fa0ee916922b",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "MULTISTEM",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_1edce455-9e7e-55cc-9baf-2bf6838b39ce",
+        "asset_version": "1.0.0",
+        "content_hash": "1465a33131c71cf005da8b9c3c331c84d264fdf762f6f9836dfb2c4623ce7dbf",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "ANIME",
+      "family": "MULTISTEM",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_29511f3b-bd35-5272-8c30-913c73df6768",
+        "asset_version": "1.0.0",
+        "content_hash": "1001ba81958f2d826c8d1230f25fe53844ae4f92f8f94f0d378da542e02efb84",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "ANIME",
+      "family": "ROUND",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_117f8aab-7f41-5104-b13e-2c7ca1d3f6a4",
+        "asset_version": "1.0.0",
+        "content_hash": "80c35c8b068460907aec39884b449062be9f1cb1d737de3c0378c7d72370cf39",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "ANIME",
+      "family": "ROUND",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_f9aa9c7b-9328-5306-9373-17410c1e319a",
+        "asset_version": "1.0.0",
+        "content_hash": "c3817b4a98c481f85ba544bfe09f047583ddb061ba72ed2d08c9cbfcfd7e5759",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "ANIME",
+      "family": "ROUND",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_c3b4e153-ddda-5d66-950f-057edd60cc7f",
+        "asset_version": "1.0.0",
+        "content_hash": "644e8b5518b39ad57de3c2fce7892d14ff7240f917e8c793a9d7e6827fae43cc",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "ANIME",
+      "family": "HEDGE",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_d7318f32-1db0-52ba-b0ce-85a57d4d2179",
+        "asset_version": "1.0.0",
+        "content_hash": "ab3a06876a1ee5927612c849caefc295c8d0057630d70a1065dd2ee473968b60",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "ANIME",
+      "family": "HEDGE",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_88ae5384-1ecd-5bfc-b13a-8ebc783936d8",
+        "asset_version": "1.0.0",
+        "content_hash": "f938483cc28dde6929a1443ed88cb05262977021d4b17fd3e5bd2e4a09b107aa",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "ANIME",
+      "family": "HEDGE",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_c54fdb77-3a75-53e0-aa83-e565dd49a27e",
+        "asset_version": "1.0.0",
+        "content_hash": "9bf5250472a86d616e90ab7a19e7ffc44a0f3f6febadc877048d21ecc2e4c800",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "ANIME",
+      "family": "TUFT",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_42628396-d18c-592b-ad25-9be64751d4d0",
+        "asset_version": "1.0.0",
+        "content_hash": "5cf956f3737b96c666e8be9b6541efc4bf507914e41db32af725ad937ad644e3",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "ANIME",
+      "family": "TUFT",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_ffe2bac8-cb05-5df4-979b-28dbc485a733",
+        "asset_version": "1.0.0",
+        "content_hash": "2ce31ca81f471b980eb8d787d8699a07ccacdffe031c42fdb347e3d99ea599d0",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "ANIME",
+      "family": "TUFT",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_b3d501c4-22ec-5cb4-a186-11b5d64ae4af",
+        "asset_version": "1.0.0",
+        "content_hash": "ae9de4ebe4aceefedbc916cecdc020ef75cee37c74cb6bf55ebf779027ceb9d0",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "ANIME",
+      "family": "REED",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_22813a6b-0827-5797-ac61-600e62442e69",
+        "asset_version": "1.0.0",
+        "content_hash": "9086c9f68fa743d8dbe52e93fb6d14e5fc4c509a650a4a76f261b620b1b6ce34",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "ANIME",
+      "family": "REED",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_11d98331-b32d-5543-9784-4f0323375949",
+        "asset_version": "1.0.0",
+        "content_hash": "a5f534027f4d32909e8f495fec2d6a0e02e3255c7f9180d2dab1940b1df8d39e",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "ANIME",
+      "family": "REED",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_8ae42ea8-ca71-5b6e-84cc-62448179ec22",
+        "asset_version": "1.0.0",
+        "content_hash": "b367111de0eee0926e6cb24dc784ed31da179aa6a978f46b49fabfe9b7f74989",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "BOULDER",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_4728b648-a8f5-5f09-8ecb-b66541263cb2",
+        "asset_version": "1.0.0",
+        "content_hash": "63cab8e90c650e25d05ccfbb063bd81f3a1e882beb7a376a546b38a987a409dd",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "BOULDER",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_f839593a-8b60-57e0-9b36-a101638e6a57",
+        "asset_version": "1.0.0",
+        "content_hash": "4945f203646e1749e2c22b512263a8a30d331ed43c1cb872979302037a3d9f2e",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "BOULDER",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_06a46601-c117-54fc-abf5-5e22dae54f6f",
+        "asset_version": "1.0.0",
+        "content_hash": "0630ec4f551bf6d72ea7c07870a4de6e0585e7ee973b5d7729184a340e810aab",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "SLAB",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_cec7acca-a8a9-513e-b4ba-adc58b0dd235",
+        "asset_version": "1.0.0",
+        "content_hash": "bf310c0a504f9d064f48ea399d3937cbd221297e55294dbf4c8499ac63da4f72",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "SLAB",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_8d009ced-372c-5787-90ab-364f72b7a4c1",
+        "asset_version": "1.0.0",
+        "content_hash": "d7793d2bf5b8644f29a0bd6fb226d9115f7021ad6dafbcb2dbd61798642c345f",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "SLAB",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_de2f5a1e-8eb3-57fc-b7bc-daf7316855bd",
+        "asset_version": "1.0.0",
+        "content_hash": "3dfcebe8dcd727f65970b19f075f354bd5b4e4023f09e4612ef2c98a505b83cb",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "BLADE",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_d551a90d-4015-5aa4-9bef-1f8c46f23ffb",
+        "asset_version": "1.0.0",
+        "content_hash": "566a556c0e512b52be3bc880de5a537d2c7f777dcc3409dbe73e93547b5745ce",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "BLADE",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_b8667eb8-5d66-55f6-8af5-6e1cd24a7e35",
+        "asset_version": "1.0.0",
+        "content_hash": "ed70471ffaf3af1fac0c99d6f874e9af999408d57c263d7b83041e5272575a77",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "BLADE",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_1b0fd6d1-a059-576e-9bf6-673a946f30cc",
+        "asset_version": "1.0.0",
+        "content_hash": "82475a22b052242bf410ea2ac99937d53c2c2a56439d00b8129aa198410e5e3c",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "CLUSTER",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_d2d624cf-ab09-580f-94e3-9d9817eae01a",
+        "asset_version": "1.0.0",
+        "content_hash": "71c2a7f97402c7083c2c714db5337821825a24e2a9a9502eaed134b5e43cea3e",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "CLUSTER",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_5bff7207-8d80-54e1-91eb-eeca9aabccf9",
+        "asset_version": "1.0.0",
+        "content_hash": "130a692f7c357760de9cc70ea7663c4e062d0a93b2df752004e4d8390b7b3ab4",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "ANIME",
+      "family": "CLUSTER",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_3fa7d574-7175-5428-89aa-176ed7209464",
+        "asset_version": "1.0.0",
+        "content_hash": "c4f01d8a338e4ba6b91eaeb186256b42b1f9237d0e714ffcb77434afa05ee0d2",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "BROADLEAF",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_ac5f6d14-e18b-5926-8fcc-d4269e8d7b25",
+        "asset_version": "1.0.0",
+        "content_hash": "366fcb9fa96a2a83fbc9b313e86547801ed6da6b67703b964a35dd4ab44171e6",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "BROADLEAF",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_5b370676-73e3-5a57-b365-0bc3efd86993",
+        "asset_version": "1.0.0",
+        "content_hash": "13b4102bf393466bbb92c24d9dc1bbccb139edc54d188cb59ca0f10492429edb",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "BROADLEAF",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_9afe727c-a094-573b-af52-dbc9052ec3df",
+        "asset_version": "1.0.0",
+        "content_hash": "7e11294039ce778b3eea6d85dd4d7f2158fabe2630f281e6cc28d54dc19a03c5",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "CONIFER",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_6a905fae-464d-5f6c-9675-62f084331ac4",
+        "asset_version": "1.0.0",
+        "content_hash": "777918cfa5ae359f22df8ff182e3e9fdae606606e576fabb3e93f8574041f869",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "CONIFER",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_f9eb1d10-6a83-5778-ad41-960a5ed1b489",
+        "asset_version": "1.0.0",
+        "content_hash": "5f3c3a1179a325bdbf977e35c9888be31d072ba23d34e16f5ca29489265abcdf",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "CONIFER",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_6dd24606-37d7-58e4-a1cf-651718812e00",
+        "asset_version": "1.0.0",
+        "content_hash": "d99be6eb0a5f8537a27dd139903e4ed73d46477b6182380e53d69b6d76b6f078",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "MULTISTEM",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_667403a4-a4c4-5775-8443-9a94d6a3c86d",
+        "asset_version": "1.0.0",
+        "content_hash": "02ac8d33c1ec936e09fb6b8b4b17dc565dae4a6e2bba7bebdd9b4754998bce5b",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "MULTISTEM",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_97af615e-b009-58cd-a092-6d1068b05af4",
+        "asset_version": "1.0.0",
+        "content_hash": "4a122c869ae0018cef63084132e8d4e8354d4ed844c5b8807f0888f7bef3fdcc",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "TREE",
+      "expression": "REALISTIC",
+      "family": "MULTISTEM",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_7dc5222c-bed1-5455-96d0-54c46e34414c",
+        "asset_version": "1.0.0",
+        "content_hash": "1f84fe0a628f9e246cd39b7cee692175ffd485c6c2372fcc6e74ca74c9ba28c7",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "REALISTIC",
+      "family": "ROUND",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_435876c6-6dcb-5792-88fc-75b33137bf10",
+        "asset_version": "1.0.0",
+        "content_hash": "914eb28e170db042ec3b268befe2022b91eb57206c3c389dd319070adf9ced99",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "REALISTIC",
+      "family": "ROUND",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_19775f8d-a619-5475-b2e6-cc67e5f6c64a",
+        "asset_version": "1.0.0",
+        "content_hash": "d9f879baa74d7c51aeb31f087ed467891939af7cb69f0414d02868d7e995920a",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "REALISTIC",
+      "family": "ROUND",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_9715696f-e6a6-51e5-ab68-e7ca5d1b179c",
+        "asset_version": "1.0.0",
+        "content_hash": "789d6e10238e82eeda998589f5578fc0bd5c57e710201c1f2686c489b8cdc947",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "REALISTIC",
+      "family": "HEDGE",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_6feee663-5d10-56c9-b3f9-0fe978a9b588",
+        "asset_version": "1.0.0",
+        "content_hash": "e8826bf49e2aa92fc590f40cd62dcd71a824c41826a91b71b721a4cea2793ef7",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "REALISTIC",
+      "family": "HEDGE",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_46adbc9b-3da2-5b41-b435-acdb6168a56e",
+        "asset_version": "1.0.0",
+        "content_hash": "a6ea1df0a5c3c3e5ec5e6d67c07afcf961d9b0f845b2e7acd956e2697ffd8ed3",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "SHRUB",
+      "expression": "REALISTIC",
+      "family": "HEDGE",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_3445ed96-e380-52ab-9266-7e85180f7c87",
+        "asset_version": "1.0.0",
+        "content_hash": "b5f2859b5df80126cf158ed0d9452042b866da0d176e4dcc4167aff6c7cbdf73",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "REALISTIC",
+      "family": "TUFT",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_90968d27-c023-5808-aa3c-29ea6e5f4958",
+        "asset_version": "1.0.0",
+        "content_hash": "ecd0aa05c9da9af47dd57a2631ea5b90fb2506644cccaeb558859ae1546c8dd6",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "REALISTIC",
+      "family": "TUFT",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_1076c02d-9864-5dc9-b7fd-7b1159bcf724",
+        "asset_version": "1.0.0",
+        "content_hash": "5fe475fedf76dd9b1d187e9f66607c44312e5e811a8432d0239885942674c548",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "REALISTIC",
+      "family": "TUFT",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_b17ed5bd-b575-5c93-a4fe-78769f6d86e5",
+        "asset_version": "1.0.0",
+        "content_hash": "2fc5519b0989191c3f1f0eda986c3fbc7881a4ade16a4d9e4478eed303ebb09b",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "REALISTIC",
+      "family": "REED",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_36b8d8ed-27ad-525b-8498-83f4e491d2de",
+        "asset_version": "1.0.0",
+        "content_hash": "15d482365277c8375916e7ed55d61f8807ad3fce8f7f6cd48c49072cd8aba3f9",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "REALISTIC",
+      "family": "REED",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_7b8b998a-2f5d-525c-a24c-b754e7b2db10",
+        "asset_version": "1.0.0",
+        "content_hash": "c97bd262688303df0396bca40431f10d3000fee0c503606aee7984fbffbbd067",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "GRASS",
+      "expression": "REALISTIC",
+      "family": "REED",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_9d472f27-9c62-540c-be9f-7412f1732790",
+        "asset_version": "1.0.0",
+        "content_hash": "71d8ef51ba18d8695ae14ba0eec6737f30b99be953304abc91df94800759afa3",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "BOULDER",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_6cc4f610-c5f3-5451-9550-ef15f7faa457",
+        "asset_version": "1.0.0",
+        "content_hash": "606d9412c617db6492d47f4c2b0ffcd9037e2c524682150509d9b152e126261e",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "BOULDER",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_84444018-edfa-5c9f-bb3a-f9b05c71aa51",
+        "asset_version": "1.0.0",
+        "content_hash": "238dd1091b1c0502809f08ec2c38565e63bd85fb625b9bf9073ab2c9f2a90317",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "BOULDER",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_fb76e3b9-6832-53a1-bba5-808b2214d2cd",
+        "asset_version": "1.0.0",
+        "content_hash": "bb1efe3e4c2c880e17e270deacbad89169338cf47466a207fc7bbe21fbca883d",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "SLAB",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_729e1819-4e23-570a-9c27-68bb8169291b",
+        "asset_version": "1.0.0",
+        "content_hash": "087cf08f31ecff57cf4ee434e22104d8f508dbfab7927de9b7bd5edf923fcd86",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "SLAB",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_274f9a7d-b474-54fa-97ea-964f8aa6e147",
+        "asset_version": "1.0.0",
+        "content_hash": "4a4ba93ad66e54cbc2cdaaf6b45b937b1f33e7c5332e29c254a852fbab1de4c0",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "SLAB",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_b313d0a1-e291-558b-824f-e291a952a7fc",
+        "asset_version": "1.0.0",
+        "content_hash": "63741249e8e85e06baed6e4ac0353d10c0c7beee2d710cd788743c3652044c62",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "BLADE",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_31164f4b-b33b-58e4-931a-92c66bbd6211",
+        "asset_version": "1.0.0",
+        "content_hash": "ef3df93f22c4f018d1b04cf7dea1433b3c929dad3cdadb28c0cf8ac71004b684",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "BLADE",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_6dcb7ec4-6d79-5ccb-bf11-ed9abac090a4",
+        "asset_version": "1.0.0",
+        "content_hash": "664e16b750f8ed39e9848ed4970b1addaac49e513b3d7399435b19cbff5b93cf",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "BLADE",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_06680345-fdd6-54a2-bd4c-a069705e588a",
+        "asset_version": "1.0.0",
+        "content_hash": "2bf8dfa0dc12b274cb520d769a2411c4c7b855f52941e6201b0c2bd164338810",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "CLUSTER",
+      "variant": 0,
+      "asset_binding": {
+        "asset_id": "ast_ee03d0f9-99ac-5825-8947-700aeecdd060",
+        "asset_version": "1.0.0",
+        "content_hash": "840b1a3b4b3648da5e257f2edaa5027190bfc0092d286ac4981720fde20d2875",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "CLUSTER",
+      "variant": 1,
+      "asset_binding": {
+        "asset_id": "ast_0f69ae7d-ea98-58d2-909b-d99aecab6cd7",
+        "asset_version": "1.0.0",
+        "content_hash": "dd174cb248e882d6619a33d4de9eab51a718dc81fd03ebaf5f7f5c666314bf9a",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    },
+    {
+      "kind": "ROCK",
+      "expression": "REALISTIC",
+      "family": "CLUSTER",
+      "variant": 2,
+      "asset_binding": {
+        "asset_id": "ast_fee3cc46-bb7e-5432-a965-dc495dde1691",
+        "asset_version": "1.0.0",
+        "content_hash": "95ca653b40b3df3af0b7b1cb7196e0a9dc57cbfb5c6c32e6ce9cd3e62740783e",
+        "binding_mode": "EXACT",
+        "resolver_score": 100
+      }
+    }
+  ]
+}

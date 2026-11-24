@@ -87,7 +87,8 @@ class RuntimeDiagnosticSink:
         with self._lock:
             folder = self.root / 'sessions' / session
             folder.mkdir(parents=True, exist_ok=True)
-            if not (folder / 'session.json').exists():
+            new_session=not (folder/'session.json').exists()
+            if new_session:
                 self._atomic(folder / 'session.json', {'session_id': session, 'format_version': '1.0.0'})
             sanitized = sanitize(record)
             payload = (canonical_json(sanitized) + '\n').encode('utf-8')
@@ -106,15 +107,17 @@ class RuntimeDiagnosticSink:
             with path.open('ab') as handle:
                 handle.write(payload)
                 handle.flush()
-                if journal or record.get('severity') in {'ERROR', 'CRITICAL'}:
+                # BEGIN is already durable in pending.json before this append.
+                # The next terminal journal fsync also flushes this buffered row.
+                if (journal and record['state']!='BEGIN') or record.get('severity') in {'ERROR', 'CRITICAL'}:
                     os.fsync(handle.fileno())
             if journal:
                 if record['state'] in {'COMMIT', 'ROLLBACK_COMPLETE'}:
                     pending.pop(record['transaction_id'], None)
                 elif record['state'] in {'ROLLBACK_BEGIN', 'ROLLBACK_FAILED'}:
                     pending[record['transaction_id']] = sanitized
-                self._atomic(folder / 'pending.json', pending)
-            self._prune(folder)
+                if record['state']!='BEGIN':self._atomic(folder / 'pending.json', pending)
+            if new_session:self._prune(folder)
 
     def recover(self):
         """Unfinished transactions only; observation never attempts scene rollback."""

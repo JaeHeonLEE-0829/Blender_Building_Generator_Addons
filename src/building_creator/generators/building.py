@@ -360,6 +360,15 @@ class BuildingGenerator:
         blueprint = context.blueprint
         if blueprint.read_only:
             raise ValueError('Future Blueprint cannot be regenerated')
+        from building_creator.core.design_identity import KEY,rebase,mapping,visit
+        origin=blueprint.to_dict().get('extensions',{}).get(KEY,{})
+        if blueprint.to_dict()['generator'].get('generator_api_version') in (2,3,4,5) and origin['building_id']!=blueprint.building_id:
+            from building_creator.core.contracts.generation import GenerationContext
+            from building_creator.core.values import canonical_json
+            ids=mapping(blueprint.to_dict(),origin['building_id']);projected=rebase(blueprint,origin['building_id'])
+            assets=tuple((ids.get(cid,cid),canonical_json(visit(json.loads(raw),ids))) for cid,raw in context.asset_geometry)
+            plan=self.generate(GenerationContext(projected,context.profile_parameters,assets))
+            return rebase(projected,blueprint.building_id,plan,restore={v:k for k,v in ids.items()})[1]
         doc = blueprint.to_dict()
         # Rule/distribution results are derived views; canonical inputs remain untouched.
         suppressed=set()
@@ -415,6 +424,8 @@ class BuildingGenerator:
                                  for k,c in components.items()},priority=priorities)
         planned = []; collision_regions=[]
         asset_geometry={cid:json.loads(payload) for cid,payload in getattr(context,'asset_geometry',())}
+        from building_creator.core.asset_image_aliases import aliases
+        asset_aliases=aliases(doc)
         for key in graph.order:
             component = components[key]
             generator = component.get('generator') or {}
@@ -451,8 +462,19 @@ class BuildingGenerator:
             if component['component_type']=='VEGETATION' and component['parameters'].get('style') in ('URBAN','PAINTERLY'):
                 geometry['appearance']['material.foliage_palette']=doc['parameters'].get('vegetation.palette','CITY')
             if key in asset_geometry and asset_geometry[key].get('kind')=='MATERIAL':
+                static=asset_geometry[key].get('material_resources',{})
+                if static:
+                    if set(static)!={'asset'}:raise ValueError('Static material Asset needs one explicit material resource')
+                    geometry['material_resources']={role:static['asset'] for role in geometry['materials']}
                 geometry['appearance'].update(asset_geometry[key]['appearance'])
+                for field,value in geometry['appearance'].items():
+                    if field in ('material.texture_color_image','material.texture_roughness_image','material.texture_normal_image','material.texture_height_image') and value in asset_aliases:
+                        geometry['appearance'][field]=asset_aliases[value]
                 geometry['appearance']['material.override_all']=True
+                if geometry['appearance'].get('material.surface_version')==2 and geometry['appearance'].get('material.wall_texture') in ('IMAGE','TRIM'):
+                    # Explicit plan marker makes older unaffected realizations
+                    # reconcile as a real change before image application.
+                    geometry['appearance']['material.asset_texture_contract']=1
                 geometry['appearance']['material.mode']=asset_geometry[key]['appearance'].get('material.style','PBR')
                 geometry['appearance']['aging.strength']=0
             if component.get('extensions',{}).get('org.buildingcreator.simulation',{}).get('hidden'):
@@ -791,13 +813,14 @@ class BuildingGenerator:
             evidence={'route_graph':graph,'supports':supports,
                       'collision_region_count':len(collision_regions),'port_apertures':apertures}
         elif typ=='VEGETATION':
+            from building_creator.generators.vegetation.controls import reshape
             if p.get('style')=='PAINTERLY':
                 from building_creator.generators.vegetation.painterly import geometry as painterly_geometry
-                return painterly_geometry(p['plant_kind'],p['variant'],p.get('quality','STANDARD'),
-                                          p.get('density',1.),p.get('wind',0.),p.get('planters',True))
+                return reshape(painterly_geometry(p['plant_kind'],p['variant'],p.get('quality','STANDARD'),
+                                           p.get('density',1.),p.get('wind',0.),p.get('planters',True)),p)
             if p.get('style')=='URBAN':
                 from building_creator.generators.vegetation.urban import geometry as urban_geometry
-                return urban_geometry(p['plant_kind'],p['variant'],p.get('quality','STANDARD'))
+                return reshape(urban_geometry(p['plant_kind'],p['variant'],p.get('quality','STANDARD'),p.get('planters',True)),p)
             parts.append(tube([[0,0,0],[0,0,p.get('height_m',2)]],.06,'bark'))
             parts.append(box((1.1,1.1,1.5),(0,0,1.7),'foliage'))
         elif typ=='LIGHT':

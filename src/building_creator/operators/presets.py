@@ -1,6 +1,6 @@
 """Whole-preset library and deferred profile-switch confirmation."""
 import bpy
-from bpy.props import StringProperty,EnumProperty
+from bpy.props import StringProperty,EnumProperty,BoolProperty
 from building_creator.application.commands.designs import capture_preset
 from building_creator.blender.adapters.execution import load_blueprint
 from building_creator.blender.persistence import presets
@@ -11,9 +11,31 @@ _synchronizing=0
 _requests={}
 
 
-def save_design(blueprint,name):
+def save_design(blueprint,name,*,include_textures=False,include_assets=False):
     """Shared save/discard/cancel flow for profile and city editor transitions."""
-    return presets.save(capture_preset(blueprint,name))
+    if include_assets and blueprint.to_dict()['asset_bindings']:
+        from building_creator.blender.adapters.city import source_scene
+        from building_creator.blender.adapters.execution import load_plan,BlenderExecutionAdapter
+        from building_creator.validation.reconciliation import reconcile
+        source=source_scene(blueprint.building_id)
+        if source is None:
+            candidates=[scene for scene in bpy.data.scenes if any(o.get('bc_building_id')==blueprint.building_id for o in scene.objects)]
+            if len(candidates)!=1:raise ValueError('에셋을 복사할 건물 원본 장면을 명확히 식별할 수 없습니다.')
+            source=candidates[0]
+        previous=load_plan(blueprint.building_id)
+        if previous is None or reconcile(previous,BlenderExecutionAdapter(source).bindings(blueprint.building_id)):
+            raise ValueError('건물의 직접 편집·누락을 먼저 보존하거나 명시적으로 반영하세요. 사용자 에셋을 추측해 복사하지 않습니다.')
+        from building_creator.blender.village_assets import capture as capture_assets
+        blueprint=capture_assets({blueprint.building_id:blueprint})[blueprint.building_id]
+    if include_textures:
+        from building_creator.blender.persistence.village_textures import capture
+        document=capture_preset(blueprint,name,images=capture({blueprint.building_id:blueprint}))
+    else:document=capture_preset(blueprint,name)
+    path=presets.save(document)
+    from building_creator.blender import thumbnail_jobs
+    thumbnail_jobs.preset(path)
+    presets.invalidate()
+    return path
 
 
 def set_profile(settings,value):
@@ -80,6 +102,8 @@ class BC_OT_save_building_preset(bpy.types.Operator):
     bl_idname='building_creator.save_building_preset'
     bl_label='Save whole-building preset / 건물 전체 프리셋 저장'
     name: StringProperty(name='프리셋 이름 / Preset name',default='My building',maxlen=120)
+    include_textures: BoolProperty(name='표면 이미지의 독립 복사 포함',default=False,description='원본을 변경하지 않고 프리셋에 표면 이미지 바이트를 포함합니다')
+    include_assets: BoolProperty(name='사용자 에셋의 독립 복사 포함',default=False,description='실제 선택한 에셋 버전과 자원을 보존해 프리셋에 복사합니다')
 
     def invoke(self,context,event):
         try:
@@ -91,8 +115,11 @@ class BC_OT_save_building_preset(bpy.types.Operator):
 
     def draw(self,context):
         self.layout.prop(self,'name')
+        self.layout.prop(self,'include_assets')
+        self.layout.prop(self,'include_textures')
+        if self.include_textures:self.layout.label(text='이미지 복사 프리셋은 건물·필지·도시 편집에서 사용합니다.')
         self.layout.label(text='적용 전 설정·배치·규칙·오버라이드·잠금을 함께 저장합니다.')
-        self.layout.label(text='외부 에셋은 참조로 저장됩니다. 원본 에셋이 필요합니다.')
+        if not self.include_assets:self.layout.label(text='외부 에셋은 참조로 저장됩니다. 원본 에셋이 필요합니다.')
 
     def execute(self,context):
         from building_creator.operators.jobs import generation_running
@@ -100,7 +127,7 @@ class BC_OT_save_building_preset(bpy.types.Operator):
             return {'CANCELLED'}
         try:
             scene,_,bp=current(context)
-            path=presets.save(capture_preset(bp,self.name))
+            path=save_design(bp,self.name,include_textures=self.include_textures,include_assets=self.include_assets)
             scene.bc_settings.building_preset=path.name
             scene.bc_settings.last_message='전체 프리셋 저장: '+self.name
             return {'FINISHED'}

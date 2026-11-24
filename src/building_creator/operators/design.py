@@ -3,6 +3,7 @@ import bpy
 from bpy.props import EnumProperty
 
 PRESETS={
+    'UPGRADE_ARCHITECTURE':{'kit_version':2},
     'SURFACE_BRICK':{'surface_version':2,'wall_texture':'BRICK','texture_width':.6,'texture_height':.24,
                      'texture_grout':.012,'texture_contrast':.75,'texture_relief':.008,'texture_variation':.28},
     'SURFACE_PLASTER':{'surface_version':2,'wall_texture':'PLASTER','texture_width':1.,'texture_height':1.,
@@ -12,6 +13,9 @@ PRESETS={
     'SURFACE_WOOD':{'surface_version':2,'wall_texture':'WOOD','texture_width':.35,'texture_height':2.,
                     'texture_contrast':.8,'texture_relief':.006,'texture_variation':.3},
     'ENTRANCE':{'door_design':'PROFILE','entrance_canopy':True},
+    # Appearance-only choices never reset placement, dimensions or authored detail.
+    'FOLIAGE_PAINTERLY':{'vegetation_style':'PAINTERLY'},
+    'FOLIAGE_SOLID':{'vegetation_style':'URBAN'},
     'PAINTERLY':{'vegetation_style':'PAINTERLY','vegetation_layout':'STREET','vegetation':8,
                  'vegetation_scale':1.,'vegetation_variation':.24,'vegetation_palette':'CITY','vegetation_planters':True,
                  'vegetation_density':1.,'vegetation_wind':.06,'vegetation_spacing':3.5,
@@ -20,12 +24,9 @@ PRESETS={
                         'roof_equipment':3,'roof_screens':False,'roof_walkway':True},
     'ROOF_SERVICE':{'slope':0,'roof_design':'SERVICE','roof_access':True,'roof_tank':True,
                    'roof_equipment':6,'roof_screens':True,'roof_walkway':True},
-    'STREET':{'vegetation_style':'URBAN','vegetation_layout':'STREET','vegetation':8,
-              'vegetation_scale':1.,'vegetation_variation':.18,'vegetation_palette':'CITY',
-              'vegetation_spacing':3.5,'vegetation_setback':1.2},
-    'GARDEN':{'vegetation_style':'URBAN','vegetation_layout':'SCATTER','vegetation':10,
-              'vegetation_scale':.85,'vegetation_variation':.25,'vegetation_palette':'GARDEN',
-              'vegetation_spacing':2.8,'vegetation_setback':1.5},
+    # Layout shortcuts must not silently replace painterly trees with solid crowns.
+    'STREET':{'vegetation_layout':'STREET'},
+    'GARDEN':{'vegetation_layout':'SCATTER'},
 }
 
 

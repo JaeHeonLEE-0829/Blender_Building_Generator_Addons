@@ -61,4 +61,4 @@ The frozen v0.7-D2 observability design is in docs/architecture/diagnostics_obse
 
 ## Current scope
 
-The implementation is in src/building_creator. Schema/Golden development gates and frozen fixture documents have been removed; these layer notes do not prescribe an agent workflow.
+The implementation is in src/building_creator.

@@ -128,6 +128,10 @@ def draw_kit(layout,settings,tab,ko):
     if key=='LEGACY': return False
     if tab=='OPENINGS':
         box=layout.box()
+        if settings.kit_version>=2:
+            box.prop(settings,'kit_ground_use')
+            for field in ('kit_facade_detail','kit_services','kit_variation'):
+                box.prop(settings,field)
         for field in ('kit_bay_width','kit_window_module','window_width','window_height','frame',
                       'entrance_facade','entrance_bay','door_width','door_height'):
             box.prop(settings,field)
@@ -139,13 +143,17 @@ def draw_kit(layout,settings,tab,ko):
         box.label(text='부품 이동·교체는 아래 전문가 도구의 명시적 수정으로 저장',icon='INFO')
         return True
     if tab=='ROOF':
-        box=layout.box(); box.prop(settings,'roof_parapet'); box.prop(settings,'kit_rooftop')
+        box=layout.box()
+        if settings.kit_version>=2 and settings.profile=='HOUSE' and key=='TOKYO_SHOWA':
+            box.prop(settings,'kit_roof_pitch');box.prop(settings,'kit_eave')
+            box.label(text='평면을 따라 자른 단일 용마루 · L/U 안쪽 공간 유지')
+            return True
+        box.prop(settings,'roof_parapet'); box.prop(settings,'kit_rooftop')
         box.label(text='상층 후퇴·낮은 날개의 옥상과 난간은 자동 연결')
         box.label(text='교차 경사지붕·기존 외피 매스는 이 키트에서 미지원',icon='INFO')
         return True
     if tab=='LANDSCAPE':
-        layout.label(text='키트 v1: 조경은 별도 장면 오브젝트로 구성하세요.',icon='INFO')
-        return True
+        return False
     return False
 
 

@@ -54,7 +54,8 @@ def image_data(path,non_color=False):
     found=next((im for im in bpy.data.images if im.get('bc_surface_source')==key),None)
     if found is not None:
         return found
-    im=bpy.data.images.load(str(source),check_existing=False)
+    from building_creator.blender.resource_ownership import created
+    im=created('images',bpy.data.images.load(str(source),check_existing=False))
     im.colorspace_settings.name='Non-Color' if non_color else 'sRGB'
     im['bc_surface_source']=key
     return im

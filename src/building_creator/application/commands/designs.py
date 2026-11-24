@@ -7,9 +7,11 @@ from building_creator.profiles.authoring import create_blueprint, compile_bluepr
 
 PRESET_FORMAT='org.buildingcreator.building_preset'
 PRESET_VERSION='1.0.0'
+PRESET_TEXTURE_VERSION='1.1.0'
+PRESET_ASSET_IMAGE_VERSION='1.2.0'
 
 
-def capture_preset(blueprint,name):
+def capture_preset(blueprint,name,*,images=None):
     if blueprint.read_only:
         raise ValueError('Future Blueprint cannot be saved as an editable preset')
     name=name.strip()
@@ -17,13 +19,21 @@ def capture_preset(blueprint,name):
         raise ValueError('Preset name must contain 1–120 characters')
     document=blueprint.to_dict()
     document.pop('snapshots',None)
-    return {'format':PRESET_FORMAT,'version':PRESET_VERSION,'name':name,
+    result={'format':PRESET_FORMAT,'version':PRESET_VERSION,'name':name,
             'created_at':datetime.now(timezone.utc).isoformat(),'blueprint':document,
             'blueprint_hash':digest(document)}
+    if images is not None:
+        from building_creator.application.commands.village_textures import export
+        transport=export({'version':'1.0.0','payload':{'blueprints':{blueprint.building_id:document}}},images)
+        resources=transport['payload'].get('texture_resources')
+        if resources:
+            result['version']=PRESET_ASSET_IMAGE_VERSION if transport['version']=='1.6.0' else PRESET_TEXTURE_VERSION;result['blueprint']=transport['payload']['blueprints'][blueprint.building_id]
+            result['blueprint_hash']=digest(result['blueprint']);result['texture_resources']=resources
+    return result
 
 
 def validate_preset(preset):
-    if preset.get('format')!=PRESET_FORMAT or preset.get('version')!=PRESET_VERSION:
+    if preset.get('format')!=PRESET_FORMAT or preset.get('version') not in (PRESET_VERSION,PRESET_TEXTURE_VERSION,PRESET_ASSET_IMAGE_VERSION):
         raise ValueError('Unsupported preset format/version; file left unchanged')
     if not isinstance(preset.get('name'),str) or not 1<=len(preset['name'].strip())<=120:
         raise ValueError('Invalid preset name')
@@ -32,6 +42,11 @@ def validate_preset(preset):
     blueprint=BuildingBlueprint(preset['blueprint'])
     if blueprint.read_only:
         raise ValueError('Preset requires a newer generator')
+    if preset['version'] in (PRESET_TEXTURE_VERSION,PRESET_ASSET_IMAGE_VERSION):
+        from building_creator.application.commands.village_textures import validate
+        validate(preset.get('texture_resources'),{blueprint.building_id:blueprint})
+        if (preset['version']==PRESET_ASSET_IMAGE_VERSION)!=(blueprint.to_dict()['generator'].get('generator_api_version')==5):raise ValueError('Asset image transport requires its explicit preset version')
+    elif 'texture_resources' in preset:raise ValueError('Bundled textures require preset version 1.1.0')
     return blueprint
 
 
@@ -48,7 +63,11 @@ def switch_profile(blueprint,profile):
     """Replace the built-in base, retaining authored custom values and protections."""
     if profile not in PROFILES:
         raise ValueError('Unknown building profile')
+    from building_creator.profiles.architecture import STYLES,deactivate_style
+    if blueprint.to_dict()['parameters'].get('building.style') in STYLES and profile not in ('APARTMENT','HOUSE','CUSTOM'):
+        blueprint=blueprint.edited(deactivate_style)
     old=blueprint.to_dict()
+    kit=old['parameters'].get('building.style') in STYLES
     if old['parameters'].get('authoring.mode','AUTO')!='AUTO':
         raise ValueError('Switch to Auto editing mode before changing building type / 자동 제작 모드에서 전환하세요')
     source=old['parameters']['building.type']
@@ -64,14 +83,18 @@ def switch_profile(blueprint,profile):
     def change(d):
         params=d['parameters']
         for key,value in prior.items():
-            if key not in base['parameters'] and params.get(key)==value:
+            if not kit and key not in base['parameters'] and params.get(key)==value:
                 params.pop(key,None)
         for key,value in base['parameters'].items():
-            if key not in params or params[key]==prior.get(key):
+            if not kit and (key not in params or params[key]==prior.get(key)):
                 params[key]=deepcopy(value)
         if 'building.type' in d['overrides']:
             raise ValueError('Building type has an explicit override; release it before switching')
         params['building.type']=profile
+        if kit:
+            state=d['extensions'].get('org.buildingcreator.architecture',{})
+            state.setdefault('occupancy',source)
+            params['architecture.version']=2
         d['extensions']['org.buildingcreator.authoring']['profile']=profile
         d['extensions'].setdefault('org.buildingcreator.profiles',{})['documents']=[
             base,*[v for v in documents if v['profile_id']!=base_id]]
@@ -100,16 +123,21 @@ def _rebase(document,bid):
                 mapping[value[key]]=stable_id(prefix,mapping[cid],value[key])
     def visit(value):
         if isinstance(value,dict):
-            return {mapping.get(k,k):visit(v) for k,v in value.items()}
+            return {mapping.get(k,k):deepcopy(v) if k in ('org.buildingcreator.identity_rng','org.buildingcreator.asset_realizations','org.buildingcreator.asset_image_aliases') else visit(v) for k,v in value.items()}
         if isinstance(value,list):
             return [visit(v) for v in value]
         return mapping.get(value,value) if isinstance(value,str) else value
-    return visit(source)
+    result=visit(source)
+    from building_creator.core.design_identity import metadata
+    for cid,component in source['components'].items():
+        result['components'][mapping[cid]].update(metadata(component,mapping))
+    return result
 
 
 def apply_preset(target,preset):
     """Reuse a whole design on an existing identity without overwriting protected work."""
     source=validate_preset(preset)
+    if preset['version'] in (PRESET_TEXTURE_VERSION,PRESET_ASSET_IMAGE_VERSION):raise ValueError('이미지 복사 프리셋은 원본 복사와 함께 명시적으로 적용해야 합니다.')
     old=target.to_dict()
     incoming=_rebase(source.to_dict(),target.building_id)
     incoming['revision']=old['revision']
@@ -148,6 +176,28 @@ def apply_preset(target,preset):
         incoming['components'][cid]=old['components'][cid]
         if cid in old['asset_bindings']:
             incoming['asset_bindings'][cid]=old['asset_bindings'][cid]
+    # Retaining a protected binding also retains its already owned immutable
+    # inputs. Never reconstruct them from a live provider or drop old records.
+    from building_creator.application.commands import village_assets
+    from building_creator.application.commands.village_textures import ASSET_IMAGE_KEY,aliases,asset_slots
+    from building_creator.core.design_identity import KEY as RNG_KEY
+    existing_aliases=[aliases(document) for document in (incoming,old)]
+    copies=[d.get('extensions',{}).get(village_assets.KEY) for d in (incoming,old)]
+    copies=[v for v in copies if v is not None]
+    if copies:
+        records=village_assets.merge_records(*(v['records'] for v in copies))
+        extended=any(v['version']==village_assets.MATERIAL_VERSION for v in copies) or any(v['version']==village_assets.MATERIAL_VERSION for v in records)
+        incoming['extensions'][village_assets.KEY]={'version':village_assets.MATERIAL_VERSION if extended else village_assets.VERSION,'records':records}
+        paths={}
+        for item in existing_aliases:
+            for original,path in item.items():
+                if original in paths and paths[original]!=path:raise ValueError('같은 사용자 Asset 이미지 원본의 독립 복사본이 충돌합니다: '+original)
+                paths[original]=path
+        if paths:
+            for appearance,key in asset_slots(incoming):paths.setdefault(appearance[key],appearance[key])
+        if paths:incoming['extensions'][ASSET_IMAGE_KEY]={'version':'1.0.0','paths':paths}
+        incoming['generator']['generator_api_version']=5 if paths else 4 if extended else 3
+        incoming['extensions'].setdefault(RNG_KEY,{'version':'1.0.0','building_id':target.building_id})
     for cid,c in incoming['components'].items():
         previous=old['components'].get(cid,{})
         for key,value in previous.items():
@@ -157,4 +207,13 @@ def apply_preset(target,preset):
             if not key.startswith('org.buildingcreator.'):
                 c.setdefault('extensions',{})[key]=value
     candidate=target.edited(lambda d:(d.clear(),d.update(incoming)))
-    return compile_blueprint(candidate)
+    compiled=compile_blueprint(candidate)
+    # Legacy profile compilation can rebuild procedural metadata even when a
+    # preset explicitly keeps an exact Asset. Preserve those existing local
+    # references; the resolver still validates the actual immutable Asset.
+    result=compiled.to_dict()
+    for cid in protected:
+        if cid in result['components']:
+            for field in ('anchors','ports','clearances'):
+                result['components'][cid][field]=deepcopy(old['components'][cid][field])
+    return BuildingBlueprint(result)

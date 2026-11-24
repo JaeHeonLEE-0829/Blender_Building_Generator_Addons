@@ -10,7 +10,7 @@ def stage_overview(blueprint):
     """
     from building_creator.core.dependency.graph import DependencyGraph
     from building_creator.profiles.authoring import STAGES
-    document = blueprint.to_dict()
+    document = blueprint.project('stage_graph')
     nodes = document['stage_graph']['nodes']
     ranks = {name: index for index, name in enumerate(STAGES)}
     graph = DependencyGraph({key: node['depends_on'] for key, node in nodes.items()},

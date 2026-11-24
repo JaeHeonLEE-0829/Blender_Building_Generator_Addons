@@ -1,0 +1,7 @@
+# Explicit curved frontage reconnection — checkpoint 0.8.124
+
+The existing RECONNECT action now accepts a user-selected curved road segment and an explicit station along its adaptively sampled centerline. The chosen side, actual mitered sidewalk edge and road surface elevation determine the connection; the existing internal route, gate and building remain fixed and are validated by the existing protection and transaction path. Ambiguous curve projections and changed or locked references are blocked. The existing UI can load the station of a saved curved-edge entry without using a straight chord.
+
+The pure changed-path tests demonstrate a successful curved reconnect with the old access retained, explicit missing or out-of-range segment and manual access blocking, deterministic curve frontage, and existing straight reconnection and movement regressions. The first combined test run had a test import-path error; the affected straight suite was rerun with the correct path and passed. A private Blender operator check confirms loading the curved connection value and exercises the earlier parcel transaction, not an interactive reconnection commit.
+
+Whole-parcel movement with curved frontage remains explicitly blocked and is still to be implemented. Interactive UI reconnection, failure stages, save/reopen, undo/redo and actual MCP render remain unverified. This is a development checkpoint, not B1 or final gate acceptance.

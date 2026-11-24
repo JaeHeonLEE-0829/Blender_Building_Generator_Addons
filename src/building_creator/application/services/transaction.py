@@ -32,7 +32,7 @@ class BuildingTransaction:
                 return done.value
 
     def execute_steps(self, blueprint, previous, plan, changeset, context, cancelled=lambda:False,
-                      batch_size=8,*,time_budget=.012,progress=None):
+                      batch_size=8,*,time_budget=.012,progress=None,validate=None):
         """Yield bounded mutation batches for a modal/main-thread timer caller."""
         ctx=context.child(transaction_id=new_id('txn'))
         if plan.input_hash!=blueprint.hash or plan.building_id!=blueprint.building_id:
@@ -44,6 +44,13 @@ class BuildingTransaction:
         def status(stage,completed=None,total=None,label=''):
             observe(progress,stage,completed=completed,total=total,label=label)
             return {'stage':stage,'applied':applied,'requested':len(changeset.changes)}
+        def journal(state,details=None):
+            self.diagnostics.journal(state,ctx,details)
+            if hasattr(self.diagnostics,'flush_steps'):
+                for _ in self.diagnostics.flush_steps():yield status('JOURNAL',label=state)
+        if hasattr(self.adapter,'configure_blueprint'):self.adapter.configure_blueprint(blueprint)
+        if hasattr(self.adapter,'configure_changes'):self.adapter.configure_changes(changeset)
+        if validate:validate()
         yield status('SNAPSHOT')
         try:
             if cancelled():
@@ -70,15 +77,17 @@ class BuildingTransaction:
             receipt=self._receipt(ctx,started,clock,changeset,0,'CANCELLED',rollback,diagnostic_ids,0)
             self.diagnostics.emit(receipt)
             raise TransactionFailure(str(exc),receipt) from exc
-        self.diagnostics.journal('BEGIN',ctx,{'before_hash':previous.hash if previous else None,'after_hash':plan.hash})
+        yield from journal('BEGIN',{'before_hash':previous.hash if previous else None,'after_hash':plan.hash})
         try:
             if cancelled():
                 raise Cancelled('Operation cancelled before scene changes')
+            if validate:validate()
             if not changeset.changes and (previous.hash if previous else '')!=plan.hash:
                 diagnostic_ids.append(self.diagnostics.report('BC.DIFF.UNEXPECTED_EMPTY_CHANGESET',ctx))
                 raise ValueError('Unexpected empty ChangeSet')
             self.adapter.begin(ctx)
             yield status('APPLY',0,len(changeset.changes))
+            if hasattr(self.adapter,'observation_slice'):self.adapter.observation_slice()
             batch_clock=time.monotonic()
             for change in changeset.changes:
                 if cancelled():
@@ -88,6 +97,7 @@ class BuildingTransaction:
                 applied+=1
                 if applied%batch_size==0 or time.monotonic()-batch_clock>=time_budget:
                     yield status('APPLY',applied,len(changeset.changes))
+                    if hasattr(self.adapter,'observation_slice'):self.adapter.observation_slice()
                     batch_clock=time.monotonic()
             yield status('EVALUATE')
             if cancelled():
@@ -124,6 +134,7 @@ class BuildingTransaction:
                 raise ValueError('Realization postcondition failed')
             if cancelled():
                 raise Cancelled('Operation cancelled')
+            if validate:validate()
             yield status('PERSIST')
             if cancelled():
                 raise Cancelled('Operation cancelled')
@@ -137,6 +148,7 @@ class BuildingTransaction:
             yield status('COMMIT')
             if cancelled():
                 raise Cancelled('Operation cancelled')
+            if validate:validate()
             if hasattr(self.adapter,'commit_steps'):
                 # Commit is the point of no return. Finish cleanup even if another
                 # cancellation arrives after this point.
@@ -144,13 +156,15 @@ class BuildingTransaction:
                     yield status('COMMIT')
             else:
                 self.adapter.commit(ctx)
-            self.diagnostics.journal('COMMIT',ctx,{'plan_hash':plan.hash})
+            if hasattr(self.adapter,'record_committed'):
+                self.adapter.record_committed(changeset)
+            yield from journal('COMMIT',{'plan_hash':plan.hash})
         except Exception as exc:
             rollback['attempted']=True
             diagnostic_ids.append(self.diagnostics.report('BC.TXN.CANCELLED' if isinstance(exc,Cancelled) else 'BC.TXN.PARTIAL_APPLY',
                                                          ctx,actual=type(exc).__name__,severity='INFO' if isinstance(exc,Cancelled) else 'ERROR',
                                                          cause=diagnostic_ids[0] if diagnostic_ids else None))
-            self.diagnostics.journal('ROLLBACK_BEGIN',ctx)
+            yield from journal('ROLLBACK_BEGIN')
             yield status('ROLLBACK')
             try:
                 if hasattr(self.adapter,'restore_steps'):
@@ -173,12 +187,12 @@ class BuildingTransaction:
                     raise RuntimeError('Rollback residue')
                 rollback['succeeded']=True
                 outcome='CANCELLED' if isinstance(exc,Cancelled) else 'ROLLED_BACK'
-                self.diagnostics.journal('ROLLBACK_COMPLETE',ctx)
+                yield from journal('ROLLBACK_COMPLETE')
             except Exception as rollback_error:
                 rollback['succeeded']=False; outcome='FAILED'
                 diagnostic_ids.append(self.diagnostics.report('BC.TXN.ROLLBACK_FAILED',ctx,actual=type(rollback_error).__name__,
                                                              cause=diagnostic_ids[0]))
-                self.diagnostics.journal('ROLLBACK_FAILED',ctx)
+                yield from journal('ROLLBACK_FAILED')
             receipt=self._receipt(ctx,started,clock,changeset,applied,outcome,rollback,diagnostic_ids,attempted)
             self.diagnostics.emit(receipt)
             raise TransactionFailure(str(exc),receipt) from exc

@@ -17,7 +17,7 @@ LIMITS={
     'material.toon_shadow':(.05,1.,.48),
     'material.trim_padding':(0.,.1,.004),
 }
-IMAGE_KEYS=tuple('material.texture_'+channel for channel in ('color_image','roughness_image','normal_image','height_image'))
+from building_creator.core.asset_image_aliases import IMAGE_KEYS
 
 
 def validate_surface(p):
@@ -53,7 +53,7 @@ def validate_surface(p):
 def trim_rows(geometry,appearance):
     """Per-face strip identity travels in the plan; object names are irrelevant."""
     if (geometry.get('kind')!='MESH' or appearance.get('material.surface_version',1)!=2 or
-            appearance.get('material.wall_texture')!='TRIM' or appearance.get('material.override_all')):
+            appearance.get('material.wall_texture')!='TRIM' or (appearance.get('material.override_all') and appearance.get('material.asset_texture_contract')!=1)):
         return None
     if 'surface_trim_rows' in geometry:
         return list(geometry['surface_trim_rows'])

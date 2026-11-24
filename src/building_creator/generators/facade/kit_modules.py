@@ -127,6 +127,10 @@ def opening(p):
         parts.append(box((.035,.055,h-2*f),(-w/2+i*w/count,depth-.045,0),'frame'))
     if module=='DOOR':
         parts.append(box((.035,.08,.35),(w*.25,depth-.12,-.15),'metal'))
+        if p.get('door_panel')=='TIMBER':
+            parts.append(box((w-2*f,.045,h*.32),(0,depth-.03,-h*.32),'frame'))
+            for x in (-w*.23,0,w*.23):
+                parts.append(box((.028,.055,h*.52),(x,depth-.045,h*.15),'frame'))
     if module in ('SLIDING','LATTICE','SHOP'):
         z=-h*.13 if module=='SLIDING' else h*.26
         parts.append(box((w-2*f,.06,.045),(0,depth-.045,z),'frame'))
@@ -181,7 +185,8 @@ def _cached(serialized):
         return combine([prism(p['polygon'],0,p['height_m'],'roof')])
     if kind=='SLAB':
         return union_prisms(p['polygons'],p.get('bottom',-.2),p.get('top',0),p.get('material','slab'))
-    raise ValueError('Unknown kit module kind: '+kind)
+    from building_creator.generators.facade.detail_modules import geometry as detail_geometry
+    return detail_geometry(p)
 
 
 def geometry(component,doc):

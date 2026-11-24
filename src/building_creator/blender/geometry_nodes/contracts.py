@@ -192,7 +192,8 @@ def ensure_group(contract=SEMANTIC_CONTRACT, *, builder=None):
         if contract != SEMANTIC_CONTRACT:
             raise GNContractError('A graph builder is required for custom contracts')
         builder = _build_semantic_graph
-    group = bpy.data.node_groups.new('BC Semantic Geometry', 'GeometryNodeTree')
+    from building_creator.blender.resource_ownership import created
+    group = created('node_groups',bpy.data.node_groups.new('BC Semantic Geometry', 'GeometryNodeTree'))
     try:
         group.is_modifier = True
         mapping = {}

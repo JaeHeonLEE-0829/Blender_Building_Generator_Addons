@@ -13,6 +13,8 @@ from building_creator.assets import content_hash
 from building_creator.blender.adapters.execution import object_facts
 from building_creator.blender.adapters.thumbnails import render_thumbnail
 from building_creator.core.values import canonical_json, stable_id, Transform
+from building_creator.application.services.disk_cache import ManagedCache
+from building_creator.blender import cache_runtime
 
 
 def metadata(profile='PROP_3Q', mode='AUTO_STUDIO'):
@@ -58,7 +60,7 @@ class ThumbnailTests(unittest.TestCase):
                     document['extensions']['org.buildingcreator.thumbnail'].update(camera_position=[5, -5, 4], target=[2, 3, 1])
                 before = canonical_json(object_facts(self.source))
                 before_counts, active_scene = counts(), bpy.context.scene
-                with patch.dict('os.environ', {'LOCALAPPDATA': directory}):
+                with patch.object(cache_runtime,'store',return_value=ManagedCache(directory,reserve=0)):
                     output = render_thumbnail(self.source, document, Path(directory) / 'output.png')
                     data = output.read_bytes()
                     self.assertEqual((96, 96), struct.unpack('>II', data[16:24]))
@@ -69,7 +71,7 @@ class ThumbnailTests(unittest.TestCase):
                         self.assertGreater(max(image.pixels[3::4]), .1)
                     finally:
                         bpy.data.images.remove(image)
-                    cache = next((Path(directory) / 'BuildingCreator' / 'thumbnails').glob('*.png'))
+                    cache = next((Path(directory) / 'managed-v1' / 'thumbnail').glob('*.png'))
                     stamp = cache.stat().st_mtime_ns
                     second = render_thumbnail(self.source, document, Path(directory) / 'second.png')
                     self.assertEqual(data, second.read_bytes())

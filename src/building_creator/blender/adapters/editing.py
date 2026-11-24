@@ -14,6 +14,17 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
         raise ValueError('Selected component has no authoritative binding')
     if obj.get('bc_detached'):
         raise ValueError('Detached content cannot be regenerated')
+    document=blueprint.to_dict()
+    component=document['components'].get(cid)
+    if component is None:
+        raise ValueError('Selected component is absent from the authoritative Blueprint')
+    state=component['state']
+    if state['generation']=='DETACHED':
+        raise ValueError('Detached content cannot be regenerated')
+    stage=component.get('extensions',{}).get('org.buildingcreator.authoring',{}).get('stage')
+    if (state['lock']=='LOCKED' or state['override']=='LOCKED_OVERRIDE' or any(
+            node['stage_type']==stage and node['state']=='LOCKED' for node in document['stage_graph']['nodes'].values())):
+        raise ValueError('Unlock the component and its stage before resolving external edits / 잠금을 해제한 뒤 외부 수정을 처리하세요: '+cid)
     adapter=BlenderExecutionAdapter(scene)
     def edit(doc):
         c=doc['components'][cid]
@@ -80,7 +91,8 @@ def resolve_edit(scene,obj,blueprint,previous,action,diagnostics):
             if change.component_id!=cid:
                 return actual_apply(change,ctx)
             obj['bc_plan_hash']=new.hash; obj['bc_payload']=new.payload_json
-            obj['bc_realized_hash']=digest(object_facts(obj))
+            from building_creator.blender.observation import fingerprint
+            obj['bc_realized_hash']=fingerprint(obj)
         adapter.apply=accept
     BuildingTransaction(adapter,diagnostics).execute(compiled,previous,desired,changes,diagnostics.operation(blueprint.building_id))
     return compiled,desired

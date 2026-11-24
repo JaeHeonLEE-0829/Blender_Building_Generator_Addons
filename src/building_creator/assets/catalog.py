@@ -1,5 +1,7 @@
 """Versioned asset metadata and deterministic, constraint-first resolution."""
 from dataclasses import dataclass
+from functools import cached_property
+from copy import deepcopy
 import hashlib
 import json
 import math
@@ -43,6 +45,12 @@ class Asset:
     def to_dict(self):
         return json.loads(self.payload)
 
+    @cached_property
+    def _document(self):return json.loads(self.payload)
+
+    def project(self,*fields):
+        return {key:deepcopy(self._document[key]) for key in fields}
+
 
 class AssetRegistry:
     def __init__(self):
@@ -51,7 +59,7 @@ class AssetRegistry:
 
     def register(self, document, owner='builtin'):
         asset = Asset.from_dict(document.to_dict() if isinstance(document, Asset) else document)
-        data = asset.to_dict()
+        data = asset.project('asset_id','version')
         key = (data['asset_id'], data['version'])
         previous = self._assets.get(key)
         if previous is not None and (previous != asset or self._owners[key] != owner):
@@ -86,7 +94,7 @@ class Resolution:
 
 
 def incompatibilities(asset, request):
-    data = asset.to_dict()
+    data = asset.project('semantic','type','compatibility')
     reasons = []
     if request.get('semantic') and data['semantic'] != request['semantic']:
         reasons.append('semantic')
@@ -111,6 +119,12 @@ def incompatibilities(asset, request):
             reasons.append('maximum_size')
     elif compatibility.get('size_range', {}).get('min') or compatibility.get('size_range', {}).get('max'):
         reasons.append('dimensions_required')
+    # Spatial requirements are selection constraints, not a destructive data
+    # migration. Older/incomplete records remain readable and explain why they
+    # are excluded instead of becoming a silently selected replacement.
+    from building_creator.assets.spatial import inspect,kind,KEY
+    profile=request.get('spatial_contract') or kind(data['semantic'])
+    if profile or KEY in asset._document.get('extensions',{}):reasons.extend(inspect(asset._document,profile)['reasons'])
     return tuple(reasons)
 
 
@@ -126,7 +140,7 @@ class AssetResolver:
                 asset = self.registry.get(binding['asset_id'], binding['asset_version'])
             except ValueError:
                 return Resolution(None, None, ('exact_version_unavailable',))
-            data = asset.to_dict()
+            data = asset.project('asset_id','version','content_hash')
             if binding.get('content_hash') and binding['content_hash'].lower() != data['content_hash'].lower():
                 return Resolution(None, None, ('exact_content_hash_mismatch',))
             reasons = incompatibilities(asset, request)
@@ -141,7 +155,7 @@ class AssetResolver:
             if reasons:
                 rejected.update(reasons)
                 continue
-            data = asset.to_dict()
+            data = asset.project('asset_id','version','content_hash')
             score = preferences.get(data['asset_id'], 0)
             if not isinstance(score, (int, float)) or not math.isfinite(score):
                 raise ValueError('Asset preference score must be finite')
@@ -151,7 +165,7 @@ class AssetResolver:
         if not candidates:
             return Resolution(None, None, tuple(sorted(rejected)) or ('no_assets_registered',))
         negative_score, _, asset = min(candidates, key=lambda item: item[:2])
-        return Resolution(asset, self._binding(asset.to_dict(), 'AUTO', -negative_score))
+        return Resolution(asset, self._binding(asset.project('asset_id','version','content_hash'), 'AUTO', -negative_score))
 
     @staticmethod
     def _binding(data, mode, score):

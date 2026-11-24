@@ -51,12 +51,12 @@ def grass(center,seed,low=False):
     return parts
 
 
-def geometry(kind='TREE',variant=0,quality='STANDARD'):
+def geometry(kind='TREE',variant=0,quality='STANDARD',planters=True):
     if kind not in ('TREE','SHRUB','GRASS') or variant not in range(3):
         raise ValueError('Unknown urban planting module')
     if quality not in ('STANDARD','LOW'):
         raise ValueError('Unknown landscape detail level')
-    low=quality=='LOW'; parts=planter()
+    low=quality=='LOW'; parts=planter() if planters else []
     if kind=='TREE':
         stems=[[[0,0,.37],[.06,-.025,1.25],[-.06,.04,2.2]],
                [[0,0,.37],[-.08,0,1.3],[.05,.03,2.6]],
@@ -88,6 +88,8 @@ def geometry(kind='TREE',variant=0,quality='STANDARD'):
         for i in range(3):
             parts.append(crown((-.4+i*.4,.32,.63),(.2,.23,.22),variant*3+i,'foliage_light',True))
     result=combine(parts)
+    if not planters:
+        for v in result['vertices']:v[2]=max(0,v[2]-.38)
     result['smooth_faces']=[result['materials'][i].startswith('foliage') and kind!='GRASS'
                             for i in result['face_materials']]
     result['evidence']={'urban_planting_version':1,'plant_kind':kind,'variant':variant,'quality':quality,

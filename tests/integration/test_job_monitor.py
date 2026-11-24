@@ -152,6 +152,9 @@ class JobMonitorTests(unittest.TestCase):
             return original(adapter,bid,0)  # Force a boundary after each real backup.
         BlenderExecutionAdapter.snapshot_steps=slow_snapshot
         try:
+            # A no-change update legitimately snapshots no physical objects.
+            # Exercise cancellation after a real, partially copied change set.
+            self.scene.bc_settings.floors+=1
             bpy.ops.building_creator.generate(new_building=False)
             op=next(iter(jobs._active))
             for _ in range(10000):
@@ -221,8 +224,9 @@ class JobMonitorTests(unittest.TestCase):
         self.assertEqual(before,adapter.snapshot_signature(bid))
 
     def test_load_and_undo_boundary_cancels_before_blender_releases_objects(self):
-        for name in ('load_pre','undo_pre','redo_pre'):
-            self.assertIn(runtime.before_load,getattr(bpy.app.handlers,name))
+        self.assertIn(runtime.before_load,bpy.app.handlers.load_pre)
+        for name in ('undo_pre','redo_pre'):
+            self.assertIn(runtime.before_undo,getattr(bpy.app.handlers,name))
         task,_=self.run_job(cancel_stage='EVALUATE',boundary=True)
         self.assertEqual('CANCELLED',task['state'])
         self.assertFalse(jobs.generation_running())

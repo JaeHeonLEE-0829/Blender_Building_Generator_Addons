@@ -1,6 +1,7 @@
 """Lossless Blueprint model. Future documents remain read-only and round-trippable."""
 import copy
 import json
+from functools import cached_property
 from building_creator.core.values import canonical_json, digest, Transform, validate_id
 from building_creator.core.dependency.graph import DependencyGraph
 
@@ -10,14 +11,28 @@ class BuildingBlueprint:
         self._document = copy.deepcopy(document)
         versions=document.get('generator',{})
         self.read_only = (document.get('schema_version') != '1.0.0' or
-            versions.get('generator_api_version',1)!=1 or
+            versions.get('generator_api_version',1) not in (1,2,3,4,5) or
             versions.get('asset_schema_version','1.0.0')!='1.0.0' or
             versions.get('plugin_sdk_version','1.0.0').split('.')[0]!='1' or
             not versions.get('addon_version','0.7.0').startswith('0.7.') or
             any(c.get('generator') and c['generator'].get('api_version',1)!=1
                 for c in document.get('components',{}).values()))
         architecture=document.get('extensions',{}).get('org.buildingcreator.architecture')
-        if architecture and architecture.get('version')!=1:
+        rng=document.get('extensions',{}).get('org.buildingcreator.identity_rng')
+        if versions.get('generator_api_version',1) in (2,3,4,5):
+            if not isinstance(rng,dict) or rng.get('version')!='1.0.0':self.read_only=True
+            elif not self.read_only:validate_id(rng.get('building_id'),'bldg')
+        copied=document.get('extensions',{}).get('org.buildingcreator.asset_realizations')
+        if versions.get('generator_api_version',1) in (3,4,5) or copied is not None:
+            expected={3:('1.0.0',),4:('2.0.0',),5:('1.0.0','2.0.0')}.get(versions.get('generator_api_version'),())
+            if not isinstance(copied,dict) or set(copied)!={'version','records'} or copied.get('version') not in expected or not isinstance(copied.get('records'),list):self.read_only=True
+        if versions.get('generator_api_version',1)==5:
+            try:
+                from building_creator.core.asset_image_aliases import aliases
+                if not aliases(document):self.read_only=True
+            except (ValueError,TypeError,KeyError):self.read_only=True
+        elif 'org.buildingcreator.asset_image_aliases' in document.get('extensions',{}):self.read_only=True
+        if architecture and architecture.get('version') not in (1,2):
             self.read_only=True
         if not self.read_only:
             self.check_references()
@@ -41,15 +56,57 @@ class BuildingBlueprint:
     def revision(self):
         return self._document['revision']
 
-    @property
+    @cached_property
     def hash(self):
         return digest(self._document)
+
+    @property
+    def parameters(self):
+        return copy.deepcopy(self._document['parameters'])
+
+    def project(self,*fields):
+        return {key:copy.deepcopy(self._document[key]) for key in fields}
+
+    def extension(self,key,default=None):
+        """Read one defensive extension without copying unrelated resources."""
+        return copy.deepcopy(self._document.get('extensions',{}).get(key,default))
+
+    def component(self,component_id):
+        return copy.deepcopy(self._document['components'].get(component_id))
+
+    @property
+    def component_ids(self):
+        return frozenset(self._document['components'])
+
+    @property
+    def component_generators(self):
+        return tuple(c.get('generator',{}).get('id','') for c in self._document['components'].values() if c.get('generator'))
+
+    def with_generated_parameters(self,values,stage_inputs):
+        """Reuse immutable structure after a service proves geometry unchanged.
+
+        Public reads remain defensive copies. No source-owned container is
+        mutated; subsequent edited()/to_dict() calls also own their copies.
+        """
+        if self.read_only:raise ValueError('Future Blueprint is read-only')
+        canonical_json(values)
+        document=dict(self._document)
+        document['parameters']={**self._document['parameters'],**copy.deepcopy(values)}
+        document['stage_graph']=copy.deepcopy(self._document['stage_graph'])
+        for key,value in stage_inputs.items():document['stage_graph']['nodes'][key]['input_hash']=value
+        document['revision']=self.revision+1
+        result=object.__new__(type(self));result._document=document;result.read_only=False
+        result.check_references()
+        return result
 
     def to_dict(self):
         return copy.deepcopy(self._document)
 
     def dumps(self):
         return canonical_json(self._document)
+
+    def pretty_dumps(self):
+        return json.dumps(self._document,ensure_ascii=False,indent=1)
 
     def check_references(self):
         doc = self._document
