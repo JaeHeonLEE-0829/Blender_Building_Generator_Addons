@@ -41,7 +41,8 @@ def markings(road):
 
 
 def validate_document(document):
+    from building_creator.core.environment import version_at_least
     for rid,road in document.data['roads'].items():
         if KEY not in road.get('extensions',{}):continue
-        if document.data['version'] not in (ENVIRONMENT_VERSION,'1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0') and not document._local:raise ValueError('차로에는 명시적인 Environment1.22가 필요합니다: '+rid)
+        if not version_at_least(document.data['version'],ENVIRONMENT_VERSION) and not document._local:raise ValueError('차로에는 명시적인 Environment1.22가 필요합니다: '+rid)
         validate(road)

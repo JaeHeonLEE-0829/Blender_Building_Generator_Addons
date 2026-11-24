@@ -96,13 +96,13 @@ def finalize(scene,env,city,old,request,signature,settings,q):
     from building_creator.core.environment import bounds_of,intersects
     from building_creator.core.roads import influence_bounds
     if raw(scene)!=signature or inputs(scene)!=settings:raise ValueError('교량 준비 중 문서·입력이 변경됐습니다. 다시 미리보기하세요.')
-    r=q['report'];check={'road_id':'','after':{'region_id':request['region']},'references':[],'region_ids':[request['region']]};plan=q['plan'];changed={e.component_id for e in plan.components if e.component_id not in old.by_id or e.hash!=old.by_id[e.component_id].hash};removed=set(old.by_id)-set(plan.by_id)
+    r=q['report'];check={'road_id':'','after':{'region_id':request['region']},'references':[],'region_ids':[request['region']]};plan=q['plan'];changed={e.component_id for e in plan.components if e.component_id not in old.component_index or e.hash!=old.component_index[e.component_id].hash};removed=set(old.component_index)-set(plan.component_index)
     try:
         observed(scene,env,city,check)
         if q['blocked']:return q
         areas=[influence_bounds(road) for c in r.get('changed_roads',[]) for road in (c['before'],c['after'])];gid=env.data['regions'][request['region']]['ground_id']
         for cid in changed|removed:
-            e=plan.by_id.get(cid) or old.by_id[cid];g=e.payload['geometry'];semantic=e.component['semantic']
+            e=plan.component_index.get(cid) or old.component_index[cid];g=e.payload['geometry'];semantic=e.component['semantic']
             if g.get('bridge_id') in r['affected_bridge_ids'] or semantic in ['road:'+rid for rid in r['affected_road_ids']]:continue
             if semantic.startswith('terrain:'+gid+':') and areas and any(intersects(bounds_of(g['vertices']),box) for box in areas):continue
             raise ValueError('명시한 교량·공동 도로 영향 밖의 형상이 변경됩니다: '+cid)

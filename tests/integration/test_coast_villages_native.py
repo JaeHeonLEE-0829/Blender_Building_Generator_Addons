@@ -14,9 +14,12 @@ from building_creator.application.services.transaction import TransactionFailure
 E=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compositing-bundle')
 
 class CoastVillagesNative(unittest.TestCase):
+    def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
+
     def tearDown(self):
         from building_creator.operators import village
-        village.cancel_all();environment_runtime._development_regions=frozenset()
+        village.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def state(self,sc):
         e=load_environment(sc)

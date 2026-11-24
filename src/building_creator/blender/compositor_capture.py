@@ -5,7 +5,7 @@ a factory process against a checksum-bound copy. No name/proximity matching is
 used against live scene data, and cancellation never terminates another Blender.
 """
 from pathlib import Path
-import hashlib,json,os,subprocess,tempfile
+import hashlib,json,math,os,subprocess,tempfile
 import bpy
 
 from building_creator.blender.adapters.execution import main_thread
@@ -129,9 +129,41 @@ def source_facts(scene,collection,layer,*,compositor=None,_auxiliary=False,provi
             'output_color':[semantic_values(scene.view_settings),semantic_values(scene.display_settings),semantic_values(scene.sequencer_colorspace_settings)],'output_curves':color_curves(scene.view_settings.curve_mapping),'scene_animation':_animation(scene)})
 
 
+def response_ev(value):
+    """Explicit optional measurement request, never a slider-derived guess."""
+    if value is None:return None
+    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not -16<=value<=16 or value==0:
+        raise ValueError('배경 응답 캡처 EV는 0이 아닌 -16~16의 유한 수입니다.')
+    return float(value)
+
+
+def response_receipt(receipt):
+    """Bind the extra full RGBA plate to its native measurement contract."""
+    marker=receipt.get('background_response');plate=receipt.get('passes',{}).get('EXPOSED_FULL')
+    if receipt.get('capture_version') != '1.5.0':
+        if marker is not None or plate is not None:
+            raise ValueError('노출 응답이 포함된 캡처에는 형식 1.5가 필요합니다.')
+        return None
+    if not isinstance(marker,dict) or not isinstance(plate,dict):raise ValueError('배경 응답 영수증과 실제 EXPOSED_FULL 입력이 함께 필요합니다.')
+    ev=response_ev(marker.get('exposure_ev'))
+    if ev is None or marker.get('version')!=1 or marker.get('gain')!=2.**ev or marker.get('method')!='CAMERA_EMISSION_GAIN' or marker.get('illumination_preserved') is not True or marker.get('vfx_materials_preserved') is not True or marker.get('render_role')!='EXPOSED_FULL' or receipt.get('engine')!='BLENDER_EEVEE' or plate.get('layer')!=receipt.get('layer'):
+        raise ValueError('배경 응답의 실제 측정 계약·엔진·레이어가 다릅니다.')
+    return ev
+
+
+def response_reference(ref,receipt,ev):
+    item=receipt['passes']['EXPOSED_FULL']
+    if not isinstance(ref,dict) or response_ev(ref.get('background_response_ev'))!=ev or ref.get('sha256')!=item['sha256'] or ref.get('size')!=receipt['size'] or ref.get('space')!='SCENE_LINEAR' or ref.get('alpha')!='PREMULTIPLIED' or ref.get('channel')!='Combined' or ref.get('layer')!=receipt['layer']:
+        raise ValueError('EXPOSED_FULL 참조와 배경 응답 영수증이 다릅니다.')
+
+
 class Capture:
-    def __init__(self,scene,collection,layer,*,directory=None,isolated=False,tree_id=None,frame=None):
+    def __init__(self,scene,collection,layer,*,directory=None,isolated=False,tree_id=None,frame=None,background_response_ev=None):
         main_thread()
+        background_response_ev=response_ev(background_response_ev)
+        if background_response_ev is not None:
+            if frame is not None:raise ValueError('배경 응답 측정은 현재 고정 프레임 캡처만 지원합니다.')
+            if scene.render.engine!='BLENDER_EEVEE':raise ValueError('배경 응답 측정은 EEVEE 원본을 사용합니다.')
         if frame is not None:
             from building_creator.blender.compositor_capture_frames import requested_frame
             requested_frame(scene,frame)
@@ -160,6 +192,7 @@ class Capture:
              'prepare_tail':isolated,'tree_id':tree_id or new_id('ctail'),'original_tail_active':original(scene)[1]['use_compositing'],
              'tail_sources':[{'node_path':s['node_path'],'scene':s['scene'].name_full,'layer':s['layer'].name,'channels':s['channels']} for s in self.tail_sources]}
         if self.provider:job['provider']=self.provider
+        if background_response_ev is not None:job['background_response_ev']=background_response_ev
         if frame is not None:job['frame_override']=frame
         self.job=job
         jobfile=self.root/'capture-job.json';jobfile.write_text(json.dumps(job),encoding='utf8');self._record(jobfile)
@@ -217,15 +250,19 @@ class Capture:
         error=self.root/'capture-error.txt'
         if self.process.returncode or error.exists():raise ValueError(error.read_text(encoding='utf8') if error.exists() else '분리 렌더 프로세스가 실패했습니다. 원본은 유지됩니다.')
         path=self.root/'capture-result.json';receipt=json.loads(path.read_text(encoding='utf8'));self._record(path)
+        if response_receipt(receipt)!=self.job.get('background_response_ev'):raise ValueError('선택한 배경 응답 EV와 완료 측정이 다릅니다.')
         refs,receipt,images=read_completed(self.root,expected_sha256=self.files[path][0],tail_inputs=self.tail_inputs,prepared=self.prepared)
         self.images.extend(images)
-        if 'frame_override' in self.job:
-            from building_creator.blender.compositor_output import COLOR
-            from building_creator.blender.adapters.restoration import value
-            if receipt.get('frame')!=self.job['frame_override'] or receipt.get('subframe')!=0. or not isinstance(receipt.get('output_color'),dict) or not self.prepared or value(self.prepared['root'].get(COLOR))!=receipt['output_color']:raise ValueError('실제 프레임과 준비 입력의 평가 출력 색이 다릅니다.')
-        for item in receipt['passes'].values():self._record(self.root/item['file'])
-        for item in receipt.get('tail_sources',[]):self._record(self.root/item['file'])
-        if receipt.get('prepared_tail'):self._record(self.root/receipt['prepared_tail']['file'])
+        try:
+            if 'frame_override' in self.job:
+                from building_creator.blender.compositor_output import COLOR
+                from building_creator.blender.adapters.restoration import value
+                if receipt.get('frame')!=self.job['frame_override'] or receipt.get('subframe')!=0. or not isinstance(receipt.get('output_color'),dict) or not self.prepared or value(self.prepared['root'].get(COLOR))!=receipt['output_color']:raise ValueError('실제 프레임과 준비 입력의 평가 출력 색이 다릅니다.')
+            for item in receipt['passes'].values():self._record(self.root/item['file'])
+            for item in receipt.get('tail_sources',[]):self._record(self.root/item['file'])
+            if receipt.get('prepared_tail'):self._record(self.root/receipt['prepared_tail']['file'])
+        except BaseException:
+            self.discard_images();self.tail_inputs.clear();raise
         return refs,receipt
 
     def discard_images(self):
@@ -274,8 +311,9 @@ def read_completed(directory,*,expected_sha256,tail_inputs=None,prepared=None):
     root=Path(directory).resolve();raw=(root/'capture-result.json').read_bytes()
     if hashlib.sha256(raw).hexdigest()!=expected_sha256:raise ValueError('완료된 분리 캡처 기록이 변경됐습니다.')
     receipt=json.loads(raw)
-    if receipt.get('capture_version') not in ('1.0.0','1.1.0','1.2.0','1.3.0','1.4.0'):raise ValueError('미지원 분리 캡처 기록은 보존합니다.')
-    if receipt['capture_version'] in ('1.1.0','1.2.0','1.3.0','1.4.0'):
+    measured_ev=response_receipt(receipt)
+    if receipt.get('capture_version') not in ('1.0.0','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0'):raise ValueError('미지원 분리 캡처 기록은 보존합니다.')
+    if receipt['capture_version'] in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0'):
         probe=receipt.get('probe_contract',{})
         if probe.get('version')!=2 or probe.get('emission')!='original black minus emission-muted black' or probe.get('transmission')!='emission-muted white minus black' or probe.get('original_closure_coverage_preserved') is not True or 'EMISSION' not in receipt.get('passes',{}):
             raise ValueError('분리 캡처의 실제 투과/발광 계약이 누락됐습니다.')
@@ -290,6 +328,8 @@ def read_completed(directory,*,expected_sha256,tail_inputs=None,prepared=None):
         source,groups,images=compositor_prepared.load(path,transport)
         try:
             refs=receipt['prepared_inputs']
+            if measured_ev is not None:response_reference(refs.get('EXPOSED_FULL'),receipt,measured_ev)
+            elif 'EXPOSED_FULL' in refs:raise ValueError('배경 응답 영수증이 없는 준비 입력입니다.')
             for ref in [*refs.values(),*transport['reference']['inputs'].values()]:
                 matches=[im for im in bpy.data.images if im.get('bc_compositor_image_id')==ref['image_id']]
                 if not matches:
@@ -297,6 +337,10 @@ def read_completed(directory,*,expected_sha256,tail_inputs=None,prepared=None):
                     # Recover unused BG/guide roles from the same verified receipt,
                     # with the exact declared ID; never guess a replacement pass.
                     files={item['file']:item for item in receipt['passes'].values() if item['sha256']==ref['sha256']}
+                    if measured_ev is not None and ref is refs.get('EXPOSED_FULL'):
+                        # Equal pixels (for example a black response) do not
+                        # make the explicitly measured role ambiguous.
+                        item=receipt['passes']['EXPOSED_FULL'];files={item['file']:item}
                     if len(files)!=1:raise ValueError('준비된 입력의 정확한 파생 파일 대응이 없습니다.')
                     item=next(iter(files.values()));images.append(compositor_inputs.load(root/item['file'],expected_sha256=ref['sha256'],size=ref['size'],image_id=ref['image_id']))
                 compositor_inputs.resolve(ref)
@@ -321,8 +365,10 @@ def read_completed(directory,*,expected_sha256,tail_inputs=None,prepared=None):
             if len(data)!=item['bytes'] or hashlib.sha256(data).hexdigest()!=item['sha256']:raise ValueError('캡처 출력 바이트가 변경됐습니다.')
             if role in ('WHITE','BLACK','EMISSION_SOURCE'):continue
             image=compositor_inputs.load(path,expected_sha256=item['sha256'],size=receipt['size']);images.append(image)
-            ref={'image_id':image['bc_compositor_image_id'],'sha256':item['sha256'],'size':receipt['size'],'space':'SCENE_LINEAR','alpha':'PREMULTIPLIED' if role in ('FULL','BACKGROUND','EMISSION') else 'DATA','channel':'Combined' if 'layer' in item else 'Image'}
+            ref={'image_id':image['bc_compositor_image_id'],'sha256':item['sha256'],'size':receipt['size'],'space':'SCENE_LINEAR','alpha':'PREMULTIPLIED' if role in ('FULL','BACKGROUND','EMISSION','EXPOSED_FULL') else 'DATA','channel':'Combined' if 'layer' in item else 'Image'}
             if 'layer' in item:ref['layer']=item['layer']
+            if role=='EXPOSED_FULL':
+                ref['background_response_ev']=measured_ev;response_reference(ref,receipt,measured_ev)
             refs[role]=ref
         for item in receipt.get('tail_sources',[]):
             path=root/item['file']

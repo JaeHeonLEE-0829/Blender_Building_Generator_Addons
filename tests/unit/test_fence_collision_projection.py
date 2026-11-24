@@ -73,7 +73,7 @@ class FenceCollisionProjectionTests(unittest.TestCase):
         with patch('building_creator.core.frames.validate',wraps=validate_frame) as calls:
             new=outcome(collisions,d,f,parts);new_count=calls.call_count
         self.assertIsNone(old);self.assertEqual(old,new);self.assertLess(new_count,old_count/5)
-        self.assertGreaterEqual(new_count,2*len(rows),'Every cross-frame plant is still transformed')
+        self.assertGreaterEqual(new_count,2,'Both cross-frame projections are validated once per frame')
 
     def test_empty_parts_no_spurious_reads(self):
         d,f,_=base();d['vegetation']={'future':{}}

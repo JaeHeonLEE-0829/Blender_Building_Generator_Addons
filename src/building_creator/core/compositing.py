@@ -11,7 +11,8 @@ import math
 from building_creator.core.values import canonical_json,validate_id
 
 VERSION='1.5.0'
-SUPPORTED_VERSIONS=('1.0.0','1.1.0','1.2.0','1.3.0','1.4.0',VERSION)
+EXPOSURE_VERSION='1.6.0'
+SUPPORTED_VERSIONS=('1.0.0','1.1.0','1.2.0','1.3.0','1.4.0',VERSION,EXPOSURE_VERSION)
 PRESETS=('NEUTRAL','ANIME_CLEAR','PAINTERLY_BACKGROUND','REALISTIC_DAY','REALISTIC_NIGHT')
 ROLES=('FULL','BACKGROUND','TRANSMITTANCE','BG_DEPTH','BG_NORMAL','BG_MASK','FULL_DEPTH','FULL_NORMAL','FULL_MASK','EMISSION')
 
@@ -76,8 +77,47 @@ def active(value):
     return any(value['color'][k]!=v for k,v in base['color'].items()) or any(value[k]['enabled'] and (k!='paint' or value[k]['mix']>0) for k in ('fog','outline','paint','glow'))
 
 
+def uses_exposure_response(config):
+    """The extra native frame is valid for one measured background correction."""
+    if config.get('composition_version') != EXPOSURE_VERSION or config['mode'] != 'SEPARATED':
+        return False
+    ref = config.get('inputs', {}).get('EXPOSED_FULL')
+    if not ref:
+        return False
+    background = config['background']
+    color = background['color']
+    measured = ref.get('background_response_ev')
+    ev = color.get('ev')
+    if type(measured) not in (int, float) or type(ev) not in (int, float) or not math.isclose(ev, measured, rel_tol=0.0, abs_tol=1e-5):
+        return False
+    neutral = effects()['color']
+    return (all(color[key] == value for key, value in neutral.items() if key != 'ev')
+            and not any(background[key]['enabled'] for key in ('fog', 'outline', 'paint', 'glow')))
+
+
+def validate_exposure_response(config):
+    inputs = config.get('inputs', {})
+    if not isinstance(inputs, dict):
+        raise ValueError('합성 입력 목록을 확인하세요.')
+    ref = inputs.get('EXPOSED_FULL')
+    if config['composition_version'] != EXPOSURE_VERSION:
+        if 'EXPOSED_FULL' in inputs and config.get('enabled'):
+            raise ValueError('노출 응답 입력에는 합성 형식 1.6이 필요합니다.')
+        return
+    capture = config.get('capture', {})
+    if (not isinstance(ref, dict) or not isinstance(capture, dict) or capture.get('mode') != 'FIXED_FRAME'
+            or capture.get('engine') != 'BLENDER_EEVEE' or config.get('sequence')
+            or 'sequence_frame' in capture):
+        raise ValueError('노출 응답에는 실제 Eevee 단일 프레임 캡처가 필요합니다.')
+    _number(ref, 'background_response_ev', -16., 16.)
+    if (ref['background_response_ev'] == 0 or ref.get('channel') != 'Combined'
+            or ref.get('layer') != capture.get('layer') or ref.get('alpha') != 'PREMULTIPLIED'):
+        raise ValueError('노출 응답의 EV·레이어·RGBA 입력이 캡처와 다릅니다.')
+
+
 def required_inputs(config):
     roles={'FULL'}
+    if uses_exposure_response(config):roles.add('EXPOSED_FULL')
     if config['mode']=='SEPARATED':roles.update(('BACKGROUND','TRANSMITTANCE'))
     elif active(config['background']):raise ValueError('배경 전용 보정에는 실제 분리 배경 입력이 필요합니다. 전체 화면으로 대체하지 않습니다.')
     for scope in ('background','global'):
@@ -93,13 +133,14 @@ def required_inputs(config):
 def validate(config,*,require_inputs=True):
     canonical_json(config)
     if config.get('composition_version') not in SUPPORTED_VERSIONS:raise ValueError('미지원 합성 기록은 원본을 보존합니다.')
+    validate_exposure_response(config)
     if config['composition_version']=='1.5.0':
         if not isinstance(config.get('sequence',{}),dict):raise ValueError('명시적 시퀀스 기록이 잘못됐습니다.')
         if config.get('sequence'):
             from building_creator.core.compositor_sequence import validate_sequence
             validate_sequence(config,require_inputs=require_inputs);return
     tails=config.get('tail_inputs',[])
-    if not isinstance(tails,list) or tails and config['composition_version'] not in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0'):raise ValueError('보조 합성 입력에는 새 공개 형식이 필요합니다.')
+    if not isinstance(tails,list) or tails and config['composition_version'] not in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0',EXPOSURE_VERSION):raise ValueError('보조 합성 입력에는 새 공개 형식이 필요합니다.')
     ids=set();paths=set()
     for item in tails:
         validate_id(item.get('source_id'),'csrc');path=item.get('node_path');channels=item.get('inputs')
@@ -120,7 +161,7 @@ def validate(config,*,require_inputs=True):
         if c.get('engine') not in ('BLENDER_EEVEE','CYCLES') or not isinstance(c.get('layer'),str) or not c['layer'] or type(c.get('frame')) is not int:raise ValueError('캡처의 실제 엔진·레이어·프레임을 명시하세요.')
         _number(c,'subframe',0.,1.)
         if c['version']==2:
-            if config['composition_version'] not in ('1.2.0','1.3.0','1.4.0','1.5.0') or c.get('output')!='ISOLATED':raise ValueError('독립 결과 장면에는 새 합성 형식과 명시적 출력 선택이 필요합니다.')
+            if config['composition_version'] not in ('1.2.0','1.3.0','1.4.0','1.5.0',EXPOSURE_VERSION) or c.get('output')!='ISOLATED':raise ValueError('독립 결과 장면에는 새 합성 형식과 명시적 출력 선택이 필요합니다.')
             validate_id(c.get('output_scene_id'),'cscene')
             size=c.get('size')
             if not isinstance(size,list) or len(size)!=2 or any(type(v) is not int or not 1<=v<=32768 for v in size):raise ValueError('독립 결과 장면의 실제 영역이 필요합니다.')
@@ -133,9 +174,9 @@ def validate(config,*,require_inputs=True):
     prepared=config.get('prepared_tail',{})
     if not isinstance(prepared,dict):raise ValueError('준비된 합성 입력 기록이 잘못됐습니다.')
     if prepared:
-        if config['composition_version'] not in ('1.2.0','1.3.0','1.4.0','1.5.0') or config.get('capture',{}).get('version')!=2 or tails:raise ValueError('준비된 꼬리는 명시적 독립 결과 경로로만 사용합니다.')
-        if prepared.get('version')==2 and config['composition_version'] not in ('1.3.0','1.4.0','1.5.0'):raise ValueError('제공자 출력 기본 설정에는 새 공개 합성 형식이 필요합니다.')
-        if prepared.get('version')==3 and config['composition_version'] not in ('1.4.0','1.5.0'):raise ValueError('캡처한 출력 색 관리에는 새 공개 합성 형식이 필요합니다.')
+        if config['composition_version'] not in ('1.2.0','1.3.0','1.4.0','1.5.0',EXPOSURE_VERSION) or config.get('capture',{}).get('version')!=2 or tails:raise ValueError('준비된 꼬리는 명시적 독립 결과 경로로만 사용합니다.')
+        if prepared.get('version')==2 and config['composition_version'] not in ('1.3.0','1.4.0','1.5.0',EXPOSURE_VERSION):raise ValueError('제공자 출력 기본 설정에는 새 공개 합성 형식이 필요합니다.')
+        if prepared.get('version')==3 and config['composition_version'] not in ('1.4.0','1.5.0',EXPOSURE_VERSION):raise ValueError('캡처한 출력 색 관리에는 새 공개 합성 형식이 필요합니다.')
         validate_id(prepared.get('tree_id'),'ctail')
         if prepared.get('version') not in (1,2,3) or not isinstance(prepared.get('sha256'),str) or len(prepared['sha256'])!=64 or any(c not in '0123456789abcdef' for c in prepared['sha256']) or not isinstance(prepared.get('inputs'),dict):raise ValueError('준비된 합성의 실제 내용 참조가 필요합니다.')
     elif config.get('capture',{}).get('version')==2:raise ValueError('독립 결과 장면의 준비된 실제 꼬리가 없습니다.')
@@ -149,14 +190,15 @@ def validate(config,*,require_inputs=True):
     all_inputs=list(inputs.items())+[(item['source_id']+'/'+channel,ref) for item in tails for channel,ref in item['inputs'].items()]+[('PREPARED/'+key,ref) for key,ref in prepared.get('inputs',{}).items()]
     for role,ref in all_inputs:
         auxiliary='/' in role
-        if not auxiliary and role not in ROLES:raise ValueError('미지원 입력의 의미를 추측하지 않습니다: '+role)
+        measured_exposure = role == 'EXPOSED_FULL' and config['composition_version'] == EXPOSURE_VERSION
+        if not auxiliary and role not in ROLES and not measured_exposure:raise ValueError('미지원 입력의 의미를 추측하지 않습니다: '+role)
         validate_id(ref.get('image_id'),'cimg')
         if not isinstance(ref.get('sha256'),str) or len(ref['sha256'])!=64 or any(c not in '0123456789abcdef' for c in ref['sha256']):raise ValueError('합성 입력의 실제 내용 확인값이 필요합니다: '+role)
         size=ref.get('size')
         if not isinstance(size,list) or len(size)!=2 or any(type(v) is not int or not 1<=v<=32768 for v in size):raise ValueError('합성 입력 해상도가 잘못됐습니다: '+role)
         if ref.get('space')!='SCENE_LINEAR' or ref.get('alpha') not in ('PREMULTIPLIED','DATA'):raise ValueError('합성 입력의 선형 색/알파 계약이 다릅니다: '+role)
-        if not auxiliary and ref['alpha']!=('PREMULTIPLIED' if role in ('FULL','BACKGROUND','EMISSION') else 'DATA'):raise ValueError('합성 역할의 알파 의미가 다릅니다: '+role)
-        if role in needed or auxiliary:
+        if not auxiliary and ref['alpha']!=('PREMULTIPLIED' if role in ('FULL','BACKGROUND','EMISSION','EXPOSED_FULL') else 'DATA'):raise ValueError('합성 역할의 알파 의미가 다릅니다: '+role)
+        if role in needed or role=='EXPOSED_FULL' or auxiliary:
             if domain is not None and domain!=size:raise ValueError('합성 입력의 해상도/영역이 다릅니다: '+role)
             domain=size
     if config.get('capture',{}).get('version')==2 and domain!=config['capture']['size']:raise ValueError('독립 결과 장면과 실제 입력의 해상도/영역이 다릅니다.')

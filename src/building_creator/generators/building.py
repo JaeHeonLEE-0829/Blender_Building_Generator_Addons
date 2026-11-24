@@ -444,9 +444,9 @@ class BuildingGenerator:
             elif provider:
                 if hasattr(provider,'generate'):
                     provided=provider.generate(context)
-                    if not isinstance(provided,GenerationPlan) or provided.building_id!=blueprint.building_id or key not in provided.by_id:
+                    if not isinstance(provided,GenerationPlan) or provided.building_id!=blueprint.building_id or key not in provided.component_index:
                         raise ValueError('Plugin generator postcondition failed')
-                    geometry=provided.by_id[key].payload['geometry']
+                    geometry=provided.component_index[key].payload['geometry']
                 else:
                     geometry = provider(component, doc)
             elif generator and not generator['id'].startswith('org.buildingcreator.'):

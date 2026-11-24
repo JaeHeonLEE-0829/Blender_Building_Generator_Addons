@@ -24,7 +24,7 @@ class SceneLookControls(unittest.TestCase):
     def test_nonfinite_bool_invalid_sun_rejected_future_readonly_exact(self):
         for key,v in [('rotation',float('nan')),('sun_energy',float('inf')),('strength',True),('sun_enabled','yes')]:
             with self.subTest(key=key),self.assertRaises(ValueError):SceneLookDocument().controls({key:v})
-        data=SceneLookDocument().data;data['version']='1.3.0';data['unknown']={'raw':'retain'};d=SceneLookDocument(data);self.assertTrue(d.read_only);self.assertEqual(data,d.data)
+        data=SceneLookDocument().data;data['version']='99.0.0';data['unknown']={'raw':'retain'};d=SceneLookDocument(data);self.assertTrue(d.read_only);self.assertEqual(data,d.data)
         with self.assertRaises(ValueError):d.controls({'strength':1})
     def test_observation_does_not_change_authority_or_plans(self):
         d=SceneLookDocument();raw=d.dumps();p=d.plan();self.assertEqual(raw,d.dumps());self.assertEqual(p,d.plan());self.assertEqual(raw,SceneLookDocument.loads(raw).dumps())

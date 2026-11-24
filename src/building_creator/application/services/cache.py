@@ -1,11 +1,12 @@
 """Bounded immutable logical-plan cache; no Blender references or canonical writes."""
 from collections import OrderedDict
+from copy import deepcopy
 from threading import RLock,Event
 from contextlib import contextmanager
 import json
 from building_creator.core.values import canonical_json,digest
 from building_creator.core.contracts.generation import GenerationPlan,PlannedComponent
-from building_creator.application.services import tile_transport
+from building_creator.application.services import kit_recipe_transport, tile_transport
 
 _disk_default=(None,'')
 
@@ -19,35 +20,61 @@ class PlanCache:
     def __init__(self,max_entries=16,max_components=100000):
         self.max_entries=max_entries; self.max_components=max_components; self._entries=OrderedDict()
         self._lock=RLock()
+        self._kit_recipes=OrderedDict()
+        self._reuse_counts=dict(full_plan_hits=0,full_plan_misses=0,kit_recipe_hits=0,kit_recipe_misses=0,
+                                kit_ram_hits=0,kit_disk_hits=0,kit_bytes_read=0,kit_bytes_stored=0)
         self.disk_store,self.namespace=_disk_default
 
     def configure_disk(self,store=None,namespace=''):
-        self.disk_store,self.namespace=store,namespace
+        with self._lock:
+            if store is not self.disk_store or namespace != self.namespace:
+                self._kit_recipes.clear()
+            self.disk_store,self.namespace=store,namespace
+
+    @property
+    def plan_cache_enabled(self):
+        return self.max_entries>0 or bool(self.disk_store)
+
+    @property
+    def kit_recipe_enabled(self):
+        return self.max_components > 0 and (self.max_entries > 0 or (self.disk_store is not None and bool(self.namespace)))
+
+    def reuse_counts(self):
+        """Take an atomic observation without warming or clearing either cache."""
+        with self._lock:
+            return self._reuse_counts.copy()
 
     def get(self,key):
+        if self.max_entries<=0 and not self.disk_store:return None
         with self._lock:
-            value=self._entries.get(key)
-            if value is not None:
-                self._entries.move_to_end(key)
-                return value
-            if self.disk_store:
-                token=digest([self.namespace,key])
-                try:
-                    path=self.disk_store.key_path('plan',token,'.json')
-                    raw=self.disk_store.read(path,token)
-                    if raw is not None:
-                        data=json.loads(raw)
-                        if data['version']!=1 or data['key']!=token or len(data['components'])>self.max_components:
-                            return None
-                        entries=tuple(PlannedComponent(cid,payload) for cid,payload in data['components'])
-                        value=GenerationPlan(data['owner'],data['input_hash'],entries)
-                        if value.hash!=data['hash']:return None
-                        self._remember(key,value)
-                except (OSError,ValueError,KeyError,TypeError):
-                    return None
+            plan=self._get_plan(key)
+            self._reuse_counts['full_plan_hits' if plan is not None else 'full_plan_misses']+=1
+            return plan
+
+    def _get_plan(self,key):
+        value=self._entries.get(key)
+        if value is not None:
+            self._entries.move_to_end(key)
             return value
+        if self.disk_store:
+            token=digest([self.namespace,key])
+            try:
+                path=self.disk_store.key_path('plan',token,'.json')
+                raw=self.disk_store.read(path,token)
+                if raw is not None:
+                    data=json.loads(raw)
+                    if data['version']!=1 or data['key']!=token or len(data['components'])>self.max_components:
+                        return None
+                    entries=tuple(PlannedComponent(cid,payload) for cid,payload in data['components'])
+                    value=GenerationPlan(data['owner'],data['input_hash'],entries)
+                    if value.hash!=data['hash']:return None
+                    self._remember(key,value)
+            except (OSError,ValueError,KeyError,TypeError):
+                return None
+        return value
 
     def put(self,key,plan):
+        if self.max_entries<=0 and not self.disk_store:return
         with self._lock:
             if len(plan.components)>self.max_components:
                 return
@@ -63,13 +90,67 @@ class PlanCache:
                     pass  # Disposable I/O cannot affect the generated result.
 
     def _remember(self,key,plan):
+        if self.max_entries<=0:return
         self._entries[key]=plan; self._entries.move_to_end(key)
         while len(self._entries)>self.max_entries or sum(len(v.components) for v in self._entries.values())>self.max_components:
             self._entries.popitem(last=False)
 
+    def _kit_token(self, key):
+        return digest(['built-in-kit-layout', kit_recipe_transport.VERSION, self.namespace, key])
+
+    def _remember_kit(self, key, value):
+        if self.max_entries <= 0:
+            return
+        self._kit_recipes[key] = deepcopy(value)
+        self._kit_recipes.move_to_end(key)
+        while len(self._kit_recipes) > min(self.max_entries, 8):
+            self._kit_recipes.popitem(last=False)
+
+    def kit_recipe(self, key):
+        if not self.kit_recipe_enabled:
+            return None
+        with self._lock:
+            if key in self._kit_recipes:
+                self._kit_recipes.move_to_end(key)
+                self._reuse_counts['kit_ram_hits'] += 1
+                self._reuse_counts['kit_recipe_hits'] += 1
+                return deepcopy(self._kit_recipes[key])
+            if self.disk_store and self.namespace:
+                token = self._kit_token(key)
+                try:
+                    raw = self.disk_store.read(self.disk_store.key_path('plan', token, '.json'), token)
+                    if raw is not None:
+                        self._reuse_counts['kit_bytes_read'] += len(raw)
+                        recipe = kit_recipe_transport.decode(token, raw, min(self.max_components, 2048))
+                        self._remember_kit(key, recipe)
+                        self._reuse_counts['kit_recipe_hits'] += 1
+                        self._reuse_counts['kit_disk_hits'] += 1
+                        return recipe
+                except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+                    pass
+            self._reuse_counts['kit_recipe_misses'] += 1
+            return None
+
+    def store_kit_recipe(self, key, value):
+        if not self.kit_recipe_enabled or len(value[0]) > min(self.max_components, 2048):
+            return
+        with self._lock:
+            self._remember_kit(key, value)
+            if self.disk_store and self.namespace:
+                token = self._kit_token(key)
+                try:
+                    data = kit_recipe_transport.encode(token, value)
+                    path = self.disk_store.key_path('plan', token, '.json')
+                    if self.disk_store.write(path, token, 'plan', data):
+                        self._reuse_counts['kit_bytes_stored'] += len(data)
+                except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+                    pass
+
     def clear(self):
         with self._lock:
             self._entries.clear()
+            self._kit_recipes.clear()
+            for key in self._reuse_counts:self._reuse_counts[key]=0
 
 
 class ComponentCache:

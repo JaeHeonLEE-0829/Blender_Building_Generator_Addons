@@ -1,7 +1,7 @@
 """Keep only this private GUI Blender's installed MCP queue alive."""
 from pathlib import Path
 import os,sys,json,hashlib,traceback,time,tempfile
-R=Path(r'C:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]).resolve()
+R=Path(r'D:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]).resolve()
 try:
  import bpy
  assert not bpy.app.background, 'The installed MCP server intentionally requires a GUI; do not bypass its background guard'

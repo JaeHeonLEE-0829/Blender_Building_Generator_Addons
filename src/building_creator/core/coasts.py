@@ -20,7 +20,8 @@ def ground_profile(record):
 def validate_document(document):
     data=document.data;coasts=data.get('coasts',{})
     if not coasts:return
-    if not document._local and data['version'] not in (ENVIRONMENT_VERSION,'1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):raise ValueError('해안 영역에는 명시적인 Environment 1.39 또는 혼합 1.41 전환이 필요합니다.')
+    from building_creator.core.environment import version_at_least
+    if not document._local and not version_at_least(data['version'],ENVIRONMENT_VERSION):raise ValueError('해안 영역에는 명시적인 Environment 1.39 또는 혼합 1.41 전환이 필요합니다.')
     from building_creator.core.values import validate_id
     occupied=set();seen_points=set()
     for cid,record in coasts.items():

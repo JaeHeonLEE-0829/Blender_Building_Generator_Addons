@@ -117,7 +117,7 @@ def create_blueprint(profile='APARTMENT', *, building_id=None, seed=1, parameter
     return compile_blueprint(BuildingBlueprint(doc))
 
 
-def compile_blueprint(blueprint):
+def compile_blueprint(blueprint,*,kit_cache=None):
     """Recompute auto slots; preserve explicit component overrides, locked stages and detach."""
     doc=blueprint.to_dict(); p=doc['parameters']
     if 'org.buildingcreator.authoring' not in doc.get('extensions',{}):
@@ -200,8 +200,11 @@ def compile_blueprint(blueprint):
         components[cid]=c
         return cid
     if architecture_style:
-        from building_creator.profiles.kit_assembly import assemble,validate_edits
-        assemble(doc,architecture_style,add)
+        from building_creator.profiles.kit_assembly import assemble,assemble_cached,validate_edits
+        if kit_cache is None:
+            assemble(doc,architecture_style,add)
+        else:
+            assemble_cached(doc,architecture_style,add,kit_cache)
         from building_creator.profiles.landscape import assemble_landscape
         footprint=stable_id('cmp',bid,'site')
         assemble_landscape(doc,components,components[footprint]['parameters']['polygon'],footprint,add,protected)

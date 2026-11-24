@@ -104,28 +104,59 @@ def make_mesh(name, geometry, material):
     mesh['bc_environment_owned'] = True
     for role in geometry.get('materials', []):
         mesh.materials.append(material(role))
-    for face, index in zip(mesh.polygons, geometry.get('face_materials', [])):
-        face.material_index = index
-        face.use_smooth = geometry.get('smooth', False)
+    n_polys = len(mesh.polygons)
+    face_materials = geometry.get('face_materials', [])
+    smooth_default = bool(geometry.get('smooth', False))
+    if face_materials:
+        if len(face_materials) == n_polys:
+            mesh.polygons.foreach_set('material_index', face_materials)
+            if smooth_default:
+                mesh.polygons.foreach_set('use_smooth', [True] * n_polys)
+        else:
+            for face, index in zip(mesh.polygons, face_materials):
+                face.material_index = index
+                face.use_smooth = smooth_default
     if 'corner_uvs' in geometry:
         uv = mesh.uv_layers.new(name='BC Foliage')
-        for face, values in zip(mesh.polygons, geometry['corner_uvs']):
-            for loop, value in zip(face.loop_indices, values):
-                uv.data[loop].uv = value
+        corner_uvs = geometry['corner_uvs']
+        flat = [c for face in corner_uvs for pair in face for c in pair]
+        if len(corner_uvs) == n_polys and len(flat) == len(uv.data) * 2:
+            if flat:
+                uv.data.foreach_set('uv', flat)
+        else:
+            for face, values in zip(mesh.polygons, corner_uvs):
+                for loop, value in zip(face.loop_indices, values):
+                    uv.data[loop].uv = value
     if 'uv_active' in geometry or 'uv_render' in geometry:
         from building_creator.blender.mesh_layers import apply
         apply(mesh,geometry)
-    for name,faces in (() if 'uv_active' in geometry or 'uv_render' in geometry else geometry.get('uv_maps',{}).items()):
-        uv=mesh.uv_layers.new(name=name)
-        for face,values in zip(mesh.polygons,faces):
-            for loop,value in zip(face.loop_indices,values):uv.data[loop].uv=value
+    for uv_name,faces in (() if 'uv_active' in geometry or 'uv_render' in geometry else geometry.get('uv_maps',{}).items()):
+        uv=mesh.uv_layers.new(name=uv_name)
+        flat=[c for face in faces for pair in face for c in pair]
+        if len(faces)==n_polys and len(flat)==len(uv.data)*2:
+            if flat:
+                uv.data.foreach_set('uv',flat)
+        else:
+            for face,values in zip(mesh.polygons,faces):
+                for loop,value in zip(face.loop_indices,values):uv.data[loop].uv=value
     for item in ([] if 'uv_active' in geometry or 'uv_render' in geometry else geometry.get('attributes',[])):
         attribute=mesh.attributes.get(item['name']) or mesh.attributes.new(item['name'],item['type'],item['domain'])
         if len(attribute.data)!=len(item['values']):raise ValueError('지면 속성의 토폴로지가 다릅니다: '+item['name'])
-        for target,value in zip(attribute.data,item['values']):setattr(target,item['field'],value)
+        values=item['values']
+        if values:
+            field=item['field']
+            if field=='value':
+                attribute.data.foreach_set(field,values)
+            else:
+                attribute.data.foreach_set(field,[c for v in values for c in v])
     if 'smooth_faces' in geometry:
-        for face, smooth in zip(mesh.polygons, geometry['smooth_faces']):
-            face.use_smooth = smooth
+        smooth_faces=geometry['smooth_faces']
+        if len(smooth_faces)==n_polys:
+            if n_polys:
+                mesh.polygons.foreach_set('use_smooth',smooth_faces)
+        else:
+            for face, smooth in zip(mesh.polygons, smooth_faces):
+                face.use_smooth = smooth
     if 'corner_normals' in geometry:
         encoding=geometry.get('org.buildingcreator.ground.normal_encoding')
         if encoding:
@@ -133,6 +164,188 @@ def make_mesh(name, geometry, material):
             restore_normals(mesh,encoding,geometry['corner_normals'])
         else:mesh.normals_split_custom_set([v for face in geometry['corner_normals'] for v in face])
     return mesh
+
+
+class FlushValidationContext:
+    """Read-only synchronous cache shared across post-flush validators.
+
+    Lives strictly inside one synchronous validation pass with no yield or
+    scene mutation; discarded immediately when flush_steps completes.
+    """
+    def __init__(self, scene, document, plan, external_bindings=None, accepted=None):
+        self.scene = scene
+        self.document = document
+        self.plan = plan
+        self.external_bindings = external_bindings
+        self.accepted = accepted
+        self.verified_cids = set()
+        self.verified_water = {}
+        self.node_cache = {}
+        self.ground_surfaces = {}
+        self.soil_triangles = {}
+        self._objects_by_cid = None
+        self._plan_by_semantic = None
+        self._terrain_by_ground = None
+        self._ground_cids_by_gid = None
+        self._user_obstacles = None
+        self._user_obstacles_with_bounds = None
+        self._building_envelopes = None
+        self._scatter_by_ground = None
+
+    @property
+    def objects_by_cid(self):
+        if self._objects_by_cid is None:
+            owner = self.document.building_id
+            by_cid = {}
+            for o in self.scene.objects:
+                if o.get('bc_environment_id') == owner:
+                    by_cid.setdefault(o.get('bc_environment_component'), []).append(o)
+            self._objects_by_cid = by_cid
+        return self._objects_by_cid
+
+    def _ensure_plan_index(self):
+        if self._plan_by_semantic is None:
+            by_sem = {}
+            terrain = {}
+            if self.plan is not None:
+                for e in self.plan.components:
+                    sem = e.component['semantic']
+                    by_sem.setdefault(sem, []).append(e)
+                    if sem.startswith('terrain:'):
+                        parts = sem.split(':', 2)
+                        if len(parts) >= 3:
+                            terrain.setdefault(parts[1], []).append(e)
+            self._plan_by_semantic = by_sem
+            self._terrain_by_ground = terrain
+
+    @property
+    def plan_by_semantic(self):
+        self._ensure_plan_index()
+        return self._plan_by_semantic
+
+    def terrain_components(self, gid):
+        self._ensure_plan_index()
+        return self._terrain_by_ground.get(gid, ())
+
+    def ground_component_ids(self, gid):
+        if self._ground_cids_by_gid is None:
+            self._ensure_plan_index()
+            mapping = {g: {e.component_id for e in entries} for g, entries in self._terrain_by_ground.items()}
+            if self.plan is not None:
+                for e in self.plan.components:
+                    if '"ground_id":' in e.canonical_payload:
+                        egid = e.geometry_value('ground_id')
+                        if egid is not None:
+                            mapping.setdefault(egid, set()).add(e.component_id)
+            self._ground_cids_by_gid = mapping
+        return self._ground_cids_by_gid.get(gid, set())
+
+    @property
+    def user_obstacles(self):
+        if self._user_obstacles is None:
+            from building_creator.blender.facility_runtime import user_obstacles
+            self._user_obstacles = user_obstacles(self.scene)
+        return self._user_obstacles
+
+    @property
+    def user_obstacles_with_bounds(self):
+        if self._user_obstacles_with_bounds is None:
+            from building_creator.core.environment import bounds_of
+            self._user_obstacles_with_bounds = [
+                (label, poly, lo, hi, bounds_of(poly))
+                for label, poly, lo, hi in self.user_obstacles
+            ]
+        return self._user_obstacles_with_bounds
+
+    @property
+    def building_envelopes(self):
+        if self._building_envelopes is None:
+            from building_creator.blender.adapters.city import roots
+            from building_creator.blender.adapters.execution import load_plan
+            from building_creator.core.parcel_layout import envelope
+            from building_creator.core.environment import bounds_of, SpatialIndex
+            from mathutils import Vector
+            bodies = {}
+            items = []
+            index = SpatialIndex(cell=16.)
+            for obj in roots(self.scene):
+                bid = obj['bc_city_design_id']
+                if bid not in bodies:
+                    bodies[bid] = envelope(load_plan(bid))
+                world = [list(obj.matrix_world @ Vector([p[0], p[1], 0]))[:2] for p in bodies[bid]]
+                box = bounds_of(world)
+                idx = len(items)
+                items.append((obj['bc_city_placement_id'], world, box))
+                index.insert(idx, box)
+            self._building_envelopes = (items, index)
+        return self._building_envelopes
+
+    @property
+    def scatter_by_ground(self):
+        if self._scatter_by_ground is None:
+            from building_creator.core.frames import forward_projection
+            from building_creator.core.parcels import root as root_ground
+            from building_creator.core.vegetation import plant_radius
+            from building_creator.core.environment import SpatialIndex
+            grouped = {}
+            if self.plan is not None:
+                for e in self.plan.components:
+                    if '"kind":"ENV_SCATTER"' not in e.canonical_payload:
+                        continue
+                    if e.geometry_value('kind') != 'ENV_SCATTER':
+                        continue
+                    sem = e.component['semantic']
+                    scatter_gid = sem.split(':', 2)[1]
+                    rgid = root_ground(self.document.data, scatter_gid)
+                    bucket = grouped.get(rgid)
+                    if bucket is None:
+                        bucket = [[], SpatialIndex(cell=8.), 0.0]
+                        grouped[rgid] = bucket
+                    plants, index, max_r = bucket
+                    g = e.payload['geometry']
+                    other = g.get('frame', {'origin': [0, 0, 0], 'yaw': 0})
+                    proj = forward_projection(other)
+                    for kind, rows in g['groups'].items():
+                        for row in rows:
+                            center = proj(row[:3])
+                            radius = plant_radius(kind, row[3])
+                            label = str(row[6] if len(row) > 6 else row[:3])
+                            pi = len(plants)
+                            cx, cy = center[0], center[1]
+                            plants.append((cx, cy, center[2], radius, label))
+                            index.insert(pi, (cx, cy, cx, cy))
+                            if radius > max_r:
+                                max_r = radius
+                    bucket[2] = max_r
+            self._scatter_by_ground = {gid: (b[0], b[1], b[2]) for gid, b in grouped.items()}
+        return self._scatter_by_ground
+
+    def terrain_triangles_index(self, gid, frame_id, *, subject='지면', error_message='지면 삼각형이 퇴화·반전됐습니다'):
+        soil_key = (gid, frame_id)
+        cached = self.soil_triangles.get(soil_key)
+        if cached is not None:
+            return cached
+        from building_creator.blender.road_crossing_runtime import verified_mesh
+        from building_creator.core.environment import bounds_of, SpatialIndex
+        from building_creator.core.regions import cross
+        triangles = []
+        index = SpatialIndex(cell=1.)
+        for candidate in self.terrain_components(gid):
+            actual = verified_mesh(
+                self.scene, self.document, candidate, self.accepted,
+                subject=subject, objects_by_cid=self.objects_by_cid, verified_cids=self.verified_cids,
+            )
+            coords = [list(v.co) for v in actual.data.vertices]
+            for face in actual.data.polygons:
+                tri = [coords[i] for i in face.vertices]
+                if len(tri) != 3 or cross(*tri) <= 0:
+                    raise ValueError(error_message)
+                ti = len(triangles)
+                triangles.append(tri)
+                index.insert(ti, bounds_of(tri))
+        result = (triangles, index)
+        self.soil_triangles[soil_key] = result
+        return result
 
 
 def make_scatter_group(key,collection):
@@ -156,6 +369,7 @@ class EnvironmentAdapter:
     def __init__(self, scene):
         self.scene = scene
         self.pending_delete = []
+        self._pending_delete_ptrs = set()
         self._created_resources=ResourceOwner()
         self.touched = []
         self.materials = {}
@@ -163,13 +377,48 @@ class EnvironmentAdapter:
         self._curve_expected={};self._created_curves=set()
         self.external_bindings = {}
         self._apply_index = None
+        self._apply_index_epoch = -1
+        self._apply_index_scene_len = -1
+        self._in_apply_slice = False
+        self._apply_observations = None
+        self._application_gids_doc = None
+        self._application_gids = frozenset()
         self._document_evidence = {}
         self.material_sources={};self.accepted_copies={};self.fresh_grounds={};self.ground_document=None;self.ground_plan=None;self.input_validator=None
 
+    def _pending_delete_set(self):
+        if len(self._pending_delete_ptrs) != len(self.pending_delete):
+            self._pending_delete_ptrs = {o.as_pointer() for o in self.pending_delete}
+        return self._pending_delete_ptrs
+
+    def _rebuild_apply_index(self, owner):
+        from building_creator.blender import environment_observations as observations
+        index = {}
+        for item in self.objects(owner):
+            index.setdefault(item.get('bc_environment_component'), []).append(item)
+        self._apply_index = index
+        self._apply_index_epoch = observations.scene_epoch()
+        self._apply_index_scene_len = len(self.scene.objects)
+
+    def _refresh_application_gids(self):
+        if self._application_gids_doc is not self.ground_document:
+            self._application_gids_doc = self.ground_document
+            self._application_gids = frozenset(
+                gid for gid, ground in (self.ground_document.data['grounds'].items() if self.ground_document else ())
+                if ground.get('applications')
+            )
+
     def observation_slice(self):
-        # Blender references are local to one synchronous transaction slice.
-        # Rebuild after every yield; reconciliation always enumerates the scene.
-        self._apply_index = None
+        from building_creator.blender import environment_observations as observations
+        self._apply_observations = {}
+        self._in_apply_slice = True
+        if (self._apply_index is not None and
+                (observations.scene_epoch() != self._apply_index_epoch or
+                 len(self.scene.objects) != self._apply_index_scene_len)):
+            self._apply_index = None
+
+    def end_observation_slice(self):
+        self._in_apply_slice = False
 
     def configure_changes(self, changes):
         self.changed_ids = {c.component_id for c in changes.changes}
@@ -216,9 +465,15 @@ class EnvironmentAdapter:
     def begin(self, context):
         main_thread()
         if self.input_validator:self.input_validator()
-        self.pending_delete = []; self.touched = []
+        self.pending_delete = []; self._pending_delete_ptrs = set(); self.touched = []
         self._curve_expected={};self._created_curves=set();self._created_resources=ResourceOwner()
         self._apply_index = None
+        self._apply_index_epoch = -1
+        self._apply_index_scene_len = -1
+        self._in_apply_slice = False
+        self._apply_observations = None
+        self._application_gids_doc = None
+        self._refresh_application_gids()
 
     @owned_method
     def material(self, role, expression, blockout=False,version=1,*,reuse=True):
@@ -306,6 +561,14 @@ class EnvironmentAdapter:
     @owned_method
     def apply(self, change, context):
         main_thread()
+        from building_creator.blender import environment_observations as observations
+        observations.begin_adapter_apply()
+        try:
+            self._apply_impl(change, context, observations)
+        finally:
+            observations.end_adapter_apply()
+
+    def _apply_impl(self, change, context, observations):
         entry=change.after or change.before
         if entry.geometry_value('kind')=='ENV_GROUND_LINK':
             manifest=json.loads(self.scene.get('bc_external_ground_manifest','{}'))
@@ -336,27 +599,37 @@ class EnvironmentAdapter:
             self.scene['bc_external_ground_manifest']=canonical_json(manifest)
             return
         owner = self.owner
-        if self._apply_index is None:
-            self._apply_index={}
-            for item in self.objects(owner):
-                self._apply_index.setdefault(item.get('bc_environment_component'),[]).append(item)
+        if (self._apply_index is None or
+                observations.scene_epoch() != self._apply_index_epoch or
+                (not self._in_apply_slice and len(self.scene.objects) != self._apply_index_scene_len)):
+            self._rebuild_apply_index(owner)
         matches = self._apply_index.get(change.component_id,[])
+        if matches:
+            try:
+                valid = all(o.get('bc_environment_id') == owner and o.get('bc_environment_component') == change.component_id for o in matches)
+            except ReferenceError:
+                valid = False
+            if not valid:
+                self._rebuild_apply_index(owner)
+                matches = self._apply_index.get(change.component_id,[])
         if len(matches) > 1:
             raise ValueError('Duplicate environment component identity')
         obj = matches[0] if matches else None
         if obj and (obj.get('bc_detached') or obj.get('bc_locked')):
             raise ValueError('보호된 환경 부품입니다: '+change.component_id)
-        if obj and digest(facts(obj)) != obj.get('bc_environment_realized') and self.accepted_copies.get(change.component_id)!=digest(facts(obj)):
-            raise ValueError('환경 메시를 직접 수정했습니다. 변경을 보존하거나 분리한 뒤 적용하세요: '+change.component_id)
         if obj:
+            actual = digest(facts(obj))
+            if actual != obj.get('bc_environment_realized') and self.accepted_copies.get(change.component_id)!=actual:
+                raise ValueError('환경 메시를 직접 수정했습니다. 변경을 보존하거나 분리한 뒤 적용하세요: '+change.component_id)
             from building_creator.blender.adapters.execution import material_fingerprint
             for material in getattr(obj.data,'materials',()):
                 if material and material.get('bc_material_key') and (
-                        material.get('bc_material_fingerprint') != material_fingerprint(material)):
+                        material.get('bc_material_fingerprint') != material_fingerprint(material, self._apply_observations)):
                     raise ValueError('환경 재질을 직접 수정했습니다. 변경을 보존하거나 분리한 뒤 적용하세요: '+change.component_id)
         if change.kind == 'DELETE':
             if obj:
                 self.pending_delete.append(obj)
+                self._pending_delete_ptrs.add(obj.as_pointer())
             return
         if change.after.geometry_value('kind')=='ENV_CURVE':self._curve_expected[change.component_id]=change.after.payload['geometry']
         local_hash=getattr(change.after,'frame_source_hash',None)
@@ -457,6 +730,9 @@ class EnvironmentAdapter:
             obj = created('objects',bpy.data.objects.new(change.after.payload['component']['semantic'], mesh))
             self.scene.collection.objects.link(obj)
             self._apply_index.setdefault(change.component_id,[]).append(obj)
+            if self._apply_index_scene_len >= 0:
+                self._apply_index_scene_len += 1
+            self._apply_index_epoch = observations.scene_epoch()
             if g.get('cultivation'):obj['bc_cultivation_surface']=g['parcel_id']
         elif 'bc_cultivation_surface' in obj:del obj['bc_cultivation_surface']
         obj.data = mesh
@@ -494,7 +770,15 @@ class EnvironmentAdapter:
         obj['bc_environment_id'] = owner
         obj['bc_environment_component'] = change.component_id
         obj['bc_environment_plan_hash'] = change.after.hash
-        is_application=any(ground.get('applications') and (g.get('ground_id')==gid or change.after.component['semantic'].startswith('terrain:'+gid+':')) for gid,ground in (self.ground_document.data['grounds'].items() if self.ground_document else ()))
+        self._refresh_application_gids()
+        is_application=False
+        if self._application_gids:
+            if g.get('ground_id') in self._application_gids:
+                is_application=True
+            else:
+                sem=change.after.component['semantic']
+                if sem.startswith('terrain:'):
+                    is_application=any(sem.startswith('terrain:'+gid+':') for gid in self._application_gids)
         if 'ground_material_refs' in g or is_application:
             self.scene.view_layers[0].update()
             self.fresh_grounds[change.component_id]=digest(facts(obj))
@@ -507,11 +791,17 @@ class EnvironmentAdapter:
         main_thread()
         if evaluate:self.scene.view_layers[0].update()
         yield
-        from building_creator.blender.environment_curves import verify as verify_curve
-        for cid,g in self._curve_expected.items():
-            matches=[o for o in self.objects(self.owner) if o not in self.pending_delete and o.get('bc_environment_component')==cid]
-            if len(matches)!=1:raise ValueError('전선 Curve의 누락·중복입니다: '+cid)
-            verify_curve(matches[0],g,[self.material(r,g['expression'],g.get('blockout',False),g.get('material_version',1)) for r in g['materials']])
+        if self._curve_expected:
+            from building_creator.blender.environment_curves import verify as verify_curve
+            pending_ptrs=self._pending_delete_set()
+            by_cid={}
+            for o in self.objects(self.owner):
+                if o.as_pointer() not in pending_ptrs:
+                    by_cid.setdefault(o.get('bc_environment_component'),[]).append(o)
+            for cid,g in self._curve_expected.items():
+                matches=by_cid.get(cid,())
+                if len(matches)!=1:raise ValueError('전선 Curve의 누락·중복입니다: '+cid)
+                verify_curve(matches[0],g,[self.material(r,g['expression'],g.get('blockout',False),g.get('material_version',1)) for r in g['materials']])
         if self.input_validator:
             steps=getattr(self.input_validator,'after_apply_steps',None)
             if steps:yield from steps(self)
@@ -521,38 +811,42 @@ class EnvironmentAdapter:
                 else:self.input_validator()
         start=time.monotonic()
         for obj in self.touched:
-            if obj.get('bc_environment_component') in self.fresh_grounds and digest(facts(obj))!=self.fresh_grounds[obj['bc_environment_component']]:
+            actual = digest(facts(obj))
+            if obj.get('bc_environment_component') in self.fresh_grounds and actual!=self.fresh_grounds[obj['bc_environment_component']]:
                 raise ValueError('적용 중 복사 지면이 변경되었습니다. 사용자 편집을 덮어쓰지 않습니다.')
-            obj['bc_environment_realized'] = digest(facts(obj))
+            obj['bc_environment_realized'] = actual
             if time.monotonic()-start>=time_budget:
                 yield;start=time.monotonic()
         document=self.ground_document or load_environment(self.scene)
         if document:
+            plan=self.ground_plan or load_environment_plan(self.scene)
+            ctx=FlushValidationContext(self.scene,document,plan,self.external_bindings)
             from building_creator.blender.ground_sources import validate_links
-            validate_links(self.scene,document,self.external_bindings,self.ground_plan)
+            validate_links(self.scene,document,self.external_bindings,plan,ctx=ctx)
             from building_creator.blender.yard_runtime import contacts as yard_contacts
-            yard_contacts(self.scene,document,self.ground_plan)
+            yard_contacts(self.scene,document,plan,ctx=ctx)
             from building_creator.blender.facility_runtime import contacts as facility_contacts
-            facility_contacts(self.scene,document,self.ground_plan)
+            facility_contacts(self.scene,document,plan,ctx=ctx)
             from building_creator.blender.road_crossing_runtime import contacts as crossing_contacts
-            crossing_contacts(self.scene,document,self.ground_plan)
+            crossing_contacts(self.scene,document,plan,ctx=ctx)
             from building_creator.blender.utility_contacts import contacts as utility_contacts
-            utility_contacts(self.scene,document,self.ground_plan)
+            utility_contacts(self.scene,document,plan,ctx=ctx)
             from building_creator.blender.water_runtime import contacts as water_contacts
-            water_contacts(self.scene,document,self.ground_plan)
+            water_contacts(self.scene,document,plan,ctx=ctx)
             from building_creator.blender.bridge_runtime import contacts as bridge_contacts
-            bridge_contacts(self.scene,document,self.ground_plan)
+            bridge_contacts(self.scene,document,plan,ctx=ctx)
             from building_creator.blender.coast_runtime import contacts as coast_contacts
-            coast_contacts(self.scene,document,self.ground_plan)
+            coast_contacts(self.scene,document,plan,ctx=ctx)
             from building_creator.blender.cultivation_runtime import contacts as cultivation_contacts
-            cultivation_contacts(self.scene,document,self.ground_plan)
+            cultivation_contacts(self.scene,document,plan,ctx=ctx)
 
     def bindings_steps(self,owner,time_budget=.012):
         from building_creator.blender import environment_observations as observations
         result=[];start=time.monotonic()
         objects=self.objects(owner)
+        pending_ptrs=self._pending_delete_set()
         for i,o in enumerate(objects):
-            if o in self.pending_delete:continue
+            if o.as_pointer() in pending_ptrs:continue
             cid=o['bc_environment_component']
             reuse=self.changed_ids is not None and cid not in self.changed_ids and observations.trusted(owner,o)
             actual=o.get('bc_environment_realized') if reuse else digest(facts(o))
@@ -573,15 +867,17 @@ class EnvironmentAdapter:
 
     def bindings(self, owner, component_ids=None):
         from building_creator.blender import environment_observations as observations
-        result=[{'component_id': o['bc_environment_component'], 'plan_hash': o.get('bc_environment_plan_hash'),
-                 'realized_hash': o.get('bc_environment_realized'), 'actual_hash': digest(facts(o))}
-                for o in self.objects(owner) if o not in self.pending_delete and
-                (component_ids is None or o['bc_environment_component'] in component_ids)]
+        pending_ptrs=self._pending_delete_set()
+        result=[]
+        for o in self.objects(owner):
+            if o.as_pointer() in pending_ptrs:continue
+            cid=o['bc_environment_component']
+            if component_ids is not None and cid not in component_ids:continue
+            actual=digest(facts(o))
+            observations.observe(owner,o,actual)
+            result.append({'component_id': cid, 'plan_hash': o.get('bc_environment_plan_hash'),
+                           'realized_hash': o.get('bc_environment_realized'), 'actual_hash': actual})
         bindings=self.scene.get('bc_external_grounds',{})
-        actuals={r['component_id']:r['actual_hash'] for r in result}
-        for obj in self.objects(owner):
-            cid=obj['bc_environment_component']
-            if cid in actuals:observations.observe(owner,obj,actuals[cid])
         for cid,item in json.loads(self.scene.get('bc_external_ground_manifest','{}')).items():
             if component_ids is not None and cid not in component_ids:continue
             if 'target_ground_id' in item:

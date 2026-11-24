@@ -1,6 +1,6 @@
 from building_creator.blender.property_groups.compositing import settings as ui_settings
 import bpy
-from bpy.props import EnumProperty
+from bpy.props import BoolProperty,EnumProperty
 from building_creator.blender import compositor_runtime as flow
 
 
@@ -116,16 +116,21 @@ class BC_OT_compositor_export(bpy.types.Operator):
     bl_idname='building_creator.compositor_export'
     bl_label='확정한 범위 PNG 시퀀스 저장'
     bl_options={'REGISTER'}
+    scaled_preview:BoolProperty(default=False,options={'HIDDEN','SKIP_SAVE'})
 
     def execute(self,context):
         self._job=None;self._timer=None
         try:
             from building_creator.operators.jobs import generation_running
-            if generation_running() or bpy.app.is_job_running('RENDER'):raise ValueError('진행 중인 편집·미리보기·렌더를 먼저 마무리하세요.')
+            if generation_running(exclude_compositor=self.scaled_preview) or bpy.app.is_job_running('RENDER'):raise ValueError('진행 중인 편집·미리보기·렌더를 먼저 마무리하세요.')
             from building_creator.blender.compositor_export import Export
-            self._scene=context.scene;self._job=Export(self._scene,ui_settings(self._scene).output_directory)
+            self._scene=context.scene
+            if self.scaled_preview:
+                from building_creator.blender.compositor_scaled_preview import ScaledPreview
+                self._job=ScaledPreview(self._scene,ui_settings(self._scene).preview_scale)
+            else:self._job=Export(self._scene,ui_settings(self._scene).output_directory)
             self._timer=context.window_manager.event_timer_add(.2,window=context.window);context.window_manager.modal_handler_add(self)
-            ui_settings(self._scene).message='시퀀스 별도 렌더 시작 · 원본 시간 유지 · Esc로 취소';return {'RUNNING_MODAL'}
+            ui_settings(self._scene).message=('캡처한 합성 미리보기' if self.scaled_preview else '시퀀스 별도 렌더 시작')+' · Esc로 취소';return {'RUNNING_MODAL'}
         except Exception as exc:self.cancel(context);ui_settings(context.scene).message=str(exc);self.report({'WARNING'},str(exc));return {'CANCELLED'}
 
     def _finish(self,context):
@@ -140,13 +145,19 @@ class BC_OT_compositor_export(bpy.types.Operator):
         if event.type!='TIMER':return {'PASS_THROUGH'}
         try:
             if self._job.poll() is None:
-                ui_settings(self._scene).message='시퀀스 출력 '+str(self._job.progress())+'/'+str(len(self._job.frames))+' · 완료 전 결과 폴더 게시 없음';return {'PASS_THROUGH'}
+                if not self.scaled_preview:ui_settings(self._scene).message='시퀀스 출력 '+str(self._job.progress())+'/'+str(len(self._job.frames))+' · 완료 전 결과 폴더 게시 없음'
+                return {'PASS_THROUGH'}
+            if self.scaled_preview:
+                path=self._job.result();self._job.cleanup();self._finish(context);controls=ui_settings(self._scene)
+                controls.scaled_preview_png=path
+                controls.message='합성 미리보기 완료 · %d × %d'%(tuple(self._job.size))
+                return {'FINISHED'}
             path=self._job.result();self._job.cleanup();self._finish(context);ui_settings(self._scene).message='PNG RGBA16 시퀀스 저장 완료 · '+path;ui_settings(self._scene).recovery_path=str(self._job.root);return {'FINISHED'}
         except Exception as exc:
             path=str(self._job.root);self.cancel(context);ui_settings(self._scene).recovery_path=path;ui_settings(self._scene).message=str(exc).splitlines()[-1];self.report({'WARNING'},ui_settings(self._scene).message);return {'CANCELLED'}
 
     def cancel(self,context):
-        if self._job:self._job.cancel();ui_settings(self._scene).message='시퀀스 출력 취소 · 원본/확정 범위 유지 · 검증되지 않은 부분은 진단 보존'
+        if self._job:self._job.cancel();ui_settings(self._scene).message='합성 미리보기 취소' if self.scaled_preview else '시퀀스 출력 취소 · 원본/확정 범위 유지 · 검증되지 않은 부분은 진단 보존'
         self._finish(context)
 
 

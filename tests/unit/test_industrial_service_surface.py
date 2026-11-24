@@ -49,7 +49,7 @@ class IndustrialServiceSurfaceTests(unittest.TestCase):
     def test_normal_join_remains_byte_for_byte_equal_to_installed300(self):
         from pathlib import Path
         import zipfile
-        previous={};path=Path(r'C:\blender_background_generator_addon\dist\building_creator-0.8.300.zip')
+        previous={};path=Path(r'D:\blender_background_generator_addon\dist\building_creator-0.8.300.zip')
         with zipfile.ZipFile(path) as archive:source=archive.read('building_creator/generators/access.py').decode('utf8')
         exec(compile(source,str(path),'exec'),previous)
         original={'vertices':[[0.,0.,.2],[3.,0.,.2],[3.,8.,.2],[0.,8.,.2]],'faces':[[0,1,2,3]]}

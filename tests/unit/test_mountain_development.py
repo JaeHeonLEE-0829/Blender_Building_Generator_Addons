@@ -12,8 +12,8 @@ class MountainDevelopmentTests(unittest.TestCase):
         self.assertTrue(all(abs(raw_height(g,*p[:2],d['strokes'])+.06-p[2])<1e-10 for p in road['points']))
         points=next(iter(d['vegetation'].values()))['frozen_points']
         self.assertTrue(all(p[2]<=96*.19 for p in points['TREE']));self.assertTrue(points['ROCK'])
-        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator().generate(e)
-        plan=EnvironmentGenerator(_development_regions=('MOUNTAIN',)).generate(e)
+        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(e)
+        plan=EnvironmentGenerator().generate(e)
         self.assertTrue(any(c.component['semantic'].startswith('road:') for c in plan.components));self.assertEqual(raw,e.dumps());self.assertEqual(raw,EnvironmentDocument.loads(raw).dumps())
 
     def test_new_ids_do_not_redraw_ridges_road_or_plant_variations(self):

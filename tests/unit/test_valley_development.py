@@ -15,8 +15,8 @@ class ValleyDevelopmentTests(unittest.TestCase):
         self.assertEqual(2,len([n for n in data['water_nodes'].values() if n['role']=='SOURCE']))
         self.assertEqual(1,len(report(data)['drop_edge_ids']))
         self.assertEqual([],report(data)['incomplete_node_ids'])
-        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator().generate(document)
-        plan=EnvironmentGenerator(_development_regions=('VALLEY',)).generate(document)
+        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(document)
+        plan=EnvironmentGenerator().generate(document)
         water=[c for c in plan.components if c.geometry_value('water_identity')]
         self.assertGreaterEqual(len(water),6)
         roles={role for c in water for role in c.geometry_value('materials')}

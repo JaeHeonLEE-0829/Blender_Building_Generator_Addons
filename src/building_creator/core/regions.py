@@ -48,11 +48,11 @@ def promote(d,rid):
         r['polygon']=polygon(r);r['point_ids']=[stable_id('rpt',rid,str(i)) for i in range(4)]
 
 def validate(document):
-    from building_creator.core.environment import bounds_of,contains
+    from building_creator.core.environment import bounds_of,contains,version_at_least
     d=document.data;seen=set()
     for rid,r in d['regions'].items():
         if 'polygon' not in r:continue
-        if d['version'] not in (VERSION,'1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0') and not document._local:raise ValueError('다각형 경계에는 명시적인 Environment 1.4 전환이 필요합니다.')
+        if not version_at_least(d['version'],VERSION) and not document._local:raise ValueError('다각형 경계에는 명시적인 Environment 1.4 전환이 필요합니다.')
         validate_polygon(r['polygon']);ids=r.get('point_ids',[])
         if len(ids)!=len(r['polygon']) or len(set(ids))!=len(ids):raise ValueError('경계 점 ID가 중복되었거나 누락됐습니다.')
         for pid in ids:
@@ -63,7 +63,7 @@ def validate(document):
         ground=d['grounds'].get(r.get('ground_id'))
         if not ground or not all(contains(ground['bounds'],*p) for p in r['polygon']):raise ValueError('구역 경계가 지정 지면 범위 밖입니다. 새 바닥으로 대체하지 않습니다.')
     if document._local:return
-    if d.get('region_junctions') and d['version'] not in (VERSION,'1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):raise ValueError('공유 경계 형식을 명시적으로 전환하세요.')
+    if d.get('region_junctions') and not version_at_least(d['version'],VERSION):raise ValueError('공유 경계 형식을 명시적으로 전환하세요.')
     for jid,j in d.get('region_junctions',{}).items():
         validate_id(jid,'rjn');members=j['members']
         if len(members)<2 or len({tuple(m) for m in members})!=len(members):raise ValueError('잘못된 공유 경계 참조입니다.')

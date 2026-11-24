@@ -9,8 +9,11 @@ from building_creator.validation.reconciliation import reconcile
 
 
 class DistrictDevelopmentNative(unittest.TestCase):
+    def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
+
     def tearDown(self):
-        environment.cancel_all();environment_runtime._development_regions=frozenset()
+        environment.cancel_all();environment_runtime._development_regions=getattr(self,'_prev_dev_regions',environment_runtime._development_regions)
 
     def create(self,kind,*,size=128):
         sc=bpy.data.scenes.new('Inactive '+kind+' native');bpy.context.window.scene=sc;environment_runtime._development_regions=frozenset((kind,));s=sc.bc_environment;s.development_kind=kind;s.size=size

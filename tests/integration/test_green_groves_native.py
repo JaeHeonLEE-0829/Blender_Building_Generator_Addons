@@ -11,10 +11,11 @@ from building_creator.generators.green import RECEIPT
 
 class GreenGrovesNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         self.sc=bpy.data.scenes.new('Native green grove controls');bpy.context.window.scene=self.sc;environment_runtime._development_regions=frozenset(('GREEN',));s=self.sc.bc_environment;s.development_kind='GREEN';s.size=128;s.green_path_width=3.;s.green_grove_radius=14.;s.green_tree_spacing=5.;s.green_open_radius=20.;s.green_facility_spacing=40.
 
     def tearDown(self):
-        vegetation.cancel_all();environment.cancel_all();environment_runtime._development_regions=frozenset()
+        vegetation.cancel_all();environment.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def create(self):
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.environment(action='PREVIEW'));q=environment._previews[self.sc.as_pointer()];raw=q['document'].dumps();self.assertEqual({'FINISHED'},bpy.ops.building_creator.environment(action='APPLY'));self.assertEqual(raw,self.sc['bc_environment_document']);return load_environment(self.sc),load_environment_plan(self.sc)

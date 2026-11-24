@@ -48,11 +48,18 @@ class BCCompositorSettings(bpy.types.PropertyGroup):
     layer:StringProperty(name='렌더 레이어')
     isolated_output:BoolProperty(name='독립 결과 장면 · 기존 VFX 합성 보존',default=False)
     capture_mode:EnumProperty(name='캡처 범위',items=[('FRAME','현재 프레임',''),('RANGE','프레임 범위','')],default='FRAME')
+    background_response:BoolProperty(name='선택 EV의 배경 응답도 실제 캡처',default=False,
+        description='EEVEE 고정 프레임 · Emission 배경/World만 지원 · 장면 렌더 1회 추가')
+    background_response_ev:FloatProperty(name='측정할 배경 EV',default=1.,min=-16.,max=16.,
+        description='0을 제외한 측정 EV. 배경 노출만 이 EV로 맞추면 실제 응답 입력 사용')
     frame_start:IntProperty(name='시작',default=1,min=-1048574,max=1048574)
     frame_end:IntProperty(name='끝',default=120,min=-1048574,max=1048574)
     frame_step:IntProperty(name='간격',default=1,min=1,max=1048574)
     preview_frame:IntProperty(name='결과 프레임',default=1,min=-1048574,max=1048574)
+    preview_scale:FloatProperty(name='미리보기 해상도',subtype='FACTOR',min=.125,max=1.,default=.5,
+                                description='원본 대비 합성 미리보기의 가로·세로 배율')
     output_directory:StringProperty(name='시퀀스 저장 폴더',subtype='DIR_PATH')
+    scaled_preview_png:StringProperty(subtype='FILE_PATH',options={'SKIP_SAVE'})
     preset:EnumProperty(name='합성 프리셋',items=[('NEUTRAL','중립',''),('ANIME_CLEAR','애니메이션 · 선명',''),('PAINTERLY_BACKGROUND','회화 배경',''),('REALISTIC_DAY','사실적 낮',''),('REALISTIC_NIGHT','사실적 밤','')],default='NEUTRAL')
     scope:EnumProperty(name='편집 범위',items=[('BACKGROUND','배경 전용',''),('VFX','VFX 발광 · 실제 분리 입력',''),('GLOBAL','전체 화면 · VFX 포함','')],default='BACKGROUND')
     effect:EnumProperty(name='효과',items=[('color','노출 · 색',''),('fog','거리 안개',''),('outline','윤곽선',''),('paint','회화 효과',''),('glow','발광','')],default='color')
@@ -107,7 +114,11 @@ def settings(scene):
     doc=load_look(scene)
     if doc and not doc.read_only and doc.data['version'] in ('1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0'):
         c=doc.data['compositing'];row.preset=c['preset'];assign_effects(row.background,c['background']);assign_effects(row.whole,c['global']);assign_glow(row.vfx,c['vfx_glow']);row.layer=c.get('capture',{}).get('layer','');row.vfx_collection=scene.get('bc_compositor_vfx_collection');row.isolated_output=bool(c.get('prepared_tail'))
+        measured=c.get('inputs',{}).get('EXPOSED_FULL',{}).get('background_response_ev')
+        row.background_response=measured is not None
+        if measured is not None:row.background_response_ev=measured
         from building_creator.core.compositor_sequence import is_sequence
+        row.preview_scale=c['preview_scale']
         if is_sequence(c):
             sequence=c['sequence'];row.isolated_output=True;row.capture_mode='RANGE';row.frame_start=sequence['start'];row.frame_end=sequence['end'];row.frame_step=sequence['step'];row.preview_frame=sequence['start']
     return row

@@ -12,6 +12,77 @@ from building_creator.validation.reconciliation import reconcile
 
 
 class CompositorTailPreservationNative(CompositingTransactionNative):
+    def test_night_preset_follows_final_image_through_shared_group_instances(self):
+        from building_creator.blender.property_groups.compositing import settings
+        tree=self.original;self.scene.render.use_compositing=True
+        original=next(n for n in tree.nodes if n.bl_idname=='CompositorNodeExposure').outputs['Image']
+        out=next(n for n in tree.nodes if n.type=='GROUP_OUTPUT')
+        glare=tree.nodes.new('CompositorNodeGlare');tree.links.new(original,glare.inputs['Image'])
+        group=bpy.data.node_groups.new('User compositor passthrough','CompositorNodeTree')
+        group.interface.new_socket(name='In',in_out='INPUT',socket_type='NodeSocketColor')
+        group.interface.new_socket(name='Out',in_out='OUTPUT',socket_type='NodeSocketColor')
+        inp=group.nodes.new('NodeGroupInput');end=group.nodes.new('NodeGroupOutput')
+        group.links.new(inp.outputs['In'],end.inputs['Out'])
+        clean=tree.nodes.new('CompositorNodeGroup');clean.node_tree=group
+        lit=tree.nodes.new('CompositorNodeGroup');lit.node_tree=group
+        try:
+            tree.links.new(original,clean.inputs['In']);tree.links.new(glare.outputs['Image'],lit.inputs['In'])
+            row=settings(self.scene);row.preset='REALISTIC_NIGHT'
+            for instance,expected in ((clean,False),(lit,True)):
+                tree.links.new(instance.outputs['Out'],out.inputs['Image'])
+                before=tree_facts(tree,identity=True);self.assertEqual(expected,flow.external_glow(self.scene))
+                flow.load_preset(self.scene);self.assertEqual(not expected,row.background.glow_enabled)
+                self.assertEqual(before,tree_facts(tree,identity=True))
+            glare.mute=True
+            self.assertFalse(flow.external_glow(self.scene))
+        finally:
+            for node in (clean,lit,glare):tree.nodes.remove(node)
+            tree.links.new(original,out.inputs['Image'])
+            if not group.users:bpy.data.node_groups.remove(group)
+
+    def test_preview_pixels_radius_final_state_cancel_and_worker_failure(self):
+        from building_creator.blender import compositor_export,compositor_output
+        from building_creator.blender.compositor_scaled_preview import ScaledPreview
+        from building_creator.blender.property_groups.compositing import settings
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from pathlib import Path
+        self.apply(self.doc.composite({'preview_scale':.5,'background':{'paint':{'enabled':True,'radius':6.}}},
+                                      lighting_active=False))
+        flow.load_controls(self.scene)
+        self.assertEqual(settings(self.scene).preview_scale,.5)
+        result=compositor_output.target(self.scene)
+        def unchanged():
+            return (self.scene[DOCUMENT],tree_facts(result.compositing_node_group,identity=True),
+                    compositor_output.state(result),result.render.filepath)
+        before=unchanged()
+        # All workers here are started and joined serially in a private fixture.
+        with TemporaryDirectory() as parent:
+            import tempfile
+            allocate=tempfile.mkdtemp
+            with patch('building_creator.blender.compositor_scaled_preview.tempfile.mkdtemp',
+                       side_effect=lambda **kw:allocate(dir=parent,**kw)):
+                for scale in (1.,.5):
+                    job=ScaledPreview(self.scene,scale)
+                    try:
+                        job.process.wait(timeout=180)
+                        path=Path(job.result())
+                        report=json.loads((job.root/'result.json').read_bytes())
+                        self.assertEqual([max(4,round(n*scale)) for n in self.refs['FULL']['size']],report['size'])
+                        self.assertIn(6.*min(v/n for v,n in zip(report['size'],self.refs['FULL']['size'])),report['kuwahara_radii'])
+                        self.assertEqual(scale!=1.,bool(report['scaled_inputs']))
+                        im=bpy.data.images.load(str(path),check_existing=False)
+                        try:
+                            self.assertEqual(list(im.size),report['size']);self.assertGreater(max(list(im.pixels)[::4]),0.)
+                        finally:bpy.data.images.remove(im)
+                    finally:job.cancel()
+                    self.assertEqual(before,unchanged())
+                cancelled=ScaledPreview(self.scene,.5);cancelled.cancel()
+                self.assertIsNotNone(cancelled.poll());self.assertFalse(compositor_export.active());self.assertEqual(before,unchanged())
+                with patch('building_creator.blender.compositor_scaled_preview.subprocess.Popen',side_effect=OSError('spawn failed')):
+                    with self.assertRaisesRegex(OSError,'spawn failed'):ScaledPreview(self.scene,.5)
+                self.assertFalse(compositor_export.active());self.assertEqual(before,unchanged())
+
     def test_legacy_unobserved_curve_is_blocked_without_adopting_it(self):
         curve=self.original.nodes.new('CompositorNodeCurveRGB');self.apply(self.doc);root=self.scene.compositing_node_group
         from building_creator.blender.compositor_resource import REFERENCES,REFERENCE_PATHS

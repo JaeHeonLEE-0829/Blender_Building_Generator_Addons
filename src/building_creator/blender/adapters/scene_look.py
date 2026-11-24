@@ -171,7 +171,7 @@ class SceneLookAdapter:
         if g['kind']=='LOOK_COMPOSITOR':self.compositor.apply(change);return
         if g['kind'] not in ('LOOK_WORLD','LOOK_SUN'):raise ValueError('미지원 SceneLook 계획은 원본을 보존합니다.')
         previous=load_look(self.scene)
-        if previous and previous.data['version'] in ('1.2.0','1.3.0','1.4.0','1.5.0','1.6.0') and previous.data['compositing']['enabled'] and getattr(self,'desired_document',previous).data['compositing']['enabled']:
+        if previous and not previous.read_only and previous.data.get('compositing',{}).get('enabled') and getattr(self,'desired_document',previous).data.get('compositing',{}).get('enabled'):
             raise ValueError('고정 프레임 합성을 유지한 채 조명만 바꾸지 않습니다. 합성을 복원하고 다시 캡처하세요.')
         if change.kind=='DELETE':
             if g['kind']=='LOOK_WORLD':

@@ -46,9 +46,9 @@ def dependencies(data,node):
 def validate(data,*,local=False):
     nodes=data.get('water_nodes',{});edges=data.get('water_edges',{})
     if not nodes and not edges:return
-    if not local and data['version'] not in (ENVIRONMENT_VERSION,'1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):raise ValueError('연결 수계에는 명시적인 Environment 1.37 이상 전환이 필요합니다.')
+    from building_creator.core.environment import contains,polygon_distance,road_strips,version_at_least
+    if not local and not version_at_least(data['version'],ENVIRONMENT_VERSION):raise ValueError('연결 수계에는 명시적인 Environment 1.37 이상 전환이 필요합니다.')
     incoming={nid:[] for nid in nodes};outgoing={nid:[] for nid in nodes};pairs=set();point_ids=set();segments=[]
-    from building_creator.core.environment import contains,polygon_distance,road_strips
     from building_creator.core.regions import overlap
     from building_creator.core.frames import point
     for nid,n in sorted(nodes.items()):

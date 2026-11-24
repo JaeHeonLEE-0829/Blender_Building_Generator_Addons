@@ -1,7 +1,7 @@
 """Keep only this background Blender's installed MCP queue alive."""
 from pathlib import Path
 import os,sys,json,hashlib,traceback,time,tempfile
-R=Path(r'C:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]).resolve()
+R=Path(r'D:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]).resolve()
 try:
  import bpy
  assert bpy.app.background and Path(tempfile.gettempdir()).resolve()==(O/'private-temp').resolve()

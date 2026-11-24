@@ -191,23 +191,55 @@ def validate(document):
             wire_ids.add(c['wire_id']);c['span_id']=sid;c['points']=[point(c['frame'],p) for p in c['points']];c['bounds']=bounds(c['points']);curves.append(c)
     validate_world_curves(curves,include_same_span=False)
 
+def _nearby_indices(curves):
+    """Call-local interval tree on X. Return original pair order, not tree order."""
+    n=len(curves)
+    fallback=lambda i:range(i+1,n)
+    if n<32:return fallback
+    radii=[c.get('radius',c.get('asset',{}).get('radius')) for c in curves]
+    if not all(type(r) in (float,int) and math.isfinite(r) and r>=0 for r in radii):return fallback
+    if not all(math.isfinite(v) for c in curves for end in c['bounds'] for v in end):return fallback
+    order=sorted(range(n),key=lambda i:curves[i]['bounds'][0][0]);size=1<<(n-1).bit_length()
+    high=[-math.inf]*(2*size)
+    for j,idx in enumerate(order):high[size+j]=curves[idx]['bounds'][1][0]
+    for j in range(size-1,0,-1):high[j]=max(high[2*j],high[2*j+1])
+    largest=max(radii)
+    def candidates(i):
+        a,b=curves[i]['bounds'];margin=math.nextafter(1.+radii[i]+largest,math.inf)
+        lo=math.nextafter(a[0]-margin,-math.inf);hi=math.nextafter(b[0]+margin,math.inf)
+        result=[];todo=[(1,0,size)]
+        while todo:
+            node,left,right=todo.pop()
+            if left>=n or high[node]<lo or curves[order[left]]['bounds'][0][0]>hi:continue
+            if right-left==1:
+                if order[left]>i:result.append(order[left])
+            else:
+                mid=(left+right)//2;todo.extend(((2*node,left,mid),(2*node+1,mid,right)))
+        return sorted(result)
+    return candidates
+
 def validate_world_curves(curves,*,include_same_span=True):
     """Also used with exact native float32 points; never mutate input records."""
     curves=[{**c,'bounds':bounds(c['points'])} for c in curves]
+    nearby=_nearby_indices(curves);pieces={}
+    def segments(i):
+        if i not in pieces:
+            pts=curves[i]['points'];pieces[i]=[(a,b,bounds((a,b))) for a,b in zip(pts,pts[1:])]
+        return pieces[i]
     for i,x in enumerate(curves):
         x_joints=x.get('joint_positions',{})
         x_ends={(x['source_facility_id'],x['source_port_id']):x_joints.get('source',x['points'][0]),(x['target_facility_id'],x['target_port_id']):x_joints.get('target',x['points'][-1])}
-        for y in curves[i+1:]:
+        for j in nearby(i):
+            y=curves[j]
             if not include_same_span and x['span_id']==y['span_id']:continue
             minimum=(1.0 if (x['channel']=='TELECOM')!=(y['channel']=='TELECOM') else .2)+x.get('radius',x['asset']['radius'])+y.get('radius',y['asset']['radius'])
             if box_distance_squared(x['bounds'],y['bounds'])>=minimum**2:continue
             y_joints=y.get('joint_positions',{})
             y_ends={(y['source_facility_id'],y['source_port_id']):y_joints.get('source',y['points'][0]),(y['target_facility_id'],y['target_port_id']):y_joints.get('target',y['points'][-1])}
             joins=[x_ends[k] for k in x_ends.keys()&y_ends.keys() if x_ends[k]==y_ends[k]]
-            for a,b in zip(x['points'],x['points'][1:]):
-                box=bounds((a,b))
-                for c,e in zip(y['points'],y['points'][1:]):
-                    if box_distance_squared(box,bounds((c,e)))>=minimum**2:continue
+            for a,b,box in segments(i):
+                for c,e,other in segments(j):
+                    if box_distance_squared(box,other)>=minimum**2:continue
                     distance,p,q=segment_closest(a,b,c,e)
                     if distance>=minimum:continue
                     # Only the explicitly identical facility+terminal may form

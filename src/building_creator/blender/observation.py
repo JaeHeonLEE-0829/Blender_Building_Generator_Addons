@@ -118,11 +118,17 @@ def node_signature(group,cache,stack=(),*,canonical_paths=False,curve_mappings=F
         if hasattr(n,'color_ramp'):
             extra['ramp']=[n.color_ramp.interpolation,[(e.position,list(e.color)) for e in n.color_ramp.elements]]
         if getattr(n,'image',None):
-            im=n.image;pixels=array('f',[0])*len(im.pixels);im.pixels.foreach_get(pixels)
-            path=im.filepath
-            if canonical_paths and im.source=='FILE' and path:
-                path=str(Path(bpy.path.abspath(path,library=im.library)).resolve())
-            extra['image']=[path,list(im.size),im.source,im.colorspace_settings.name,hashlib.sha256(pixels.tobytes()).hexdigest()]
+            im=n.image
+            im_key=('image2',im.as_pointer(),canonical_paths)
+            if im_key not in cache:
+                import numpy as np
+                arr=np.empty(len(im.pixels),dtype=np.float32)
+                im.pixels.foreach_get(arr)
+                path=im.filepath
+                if canonical_paths and im.source=='FILE' and path:
+                    path=str(Path(bpy.path.abspath(path,library=im.library)).resolve())
+                cache[im_key]=[path,list(im.size),im.source,im.colorspace_settings.name,hashlib.sha256(memoryview(arr)).hexdigest()]
+            extra['image']=cache[im_key]
             if im.get('bc_static_material_image_v1'):
                 extra['copied_image_interpretation']=[im.alpha_mode,im.is_float,im.use_half_precision,im['bc_static_material_image_v1']]
         values.append([n.bl_idname,semantic_values(n),defaults,nested,extra])

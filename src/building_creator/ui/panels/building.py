@@ -64,7 +64,8 @@ class BC_PT_building(bpy.types.Panel):
             return
         if scope['placements']:
             name=('이 건물만' if ko else 'This building') if scope['scope']=='ONE' else ('공유 설계 전체' if ko else 'All shared placements')
-            layout.label(text=name+' · '+str(len(scope['placements'])),icon='LINKED')
+            from building_creator.blender.design_edit_scope import impact_label
+            layout.label(text=name+' · '+impact_label(scope,ko),icon='LINKED')
             for row in scope['placements'][:4]:layout.label(text=row['placement_id'])
             if len(scope['placements'])>4:layout.label(text=('외 ' if ko else 'Plus ')+str(len(scope['placements'])-4))
         if settings.building_id!=bid:
@@ -263,7 +264,8 @@ class BC_PT_workflow(bpy.types.Panel):
                 for line in textwrap.wrap(str(exc),34):layout.label(text=line)
                 return
             if scope['placements']:
-                layout.label(text=('이 건물만 · ' if scope['scope']=='ONE' else '공유 설계 전체 · ')+str(len(scope['placements']))+'개 배치',icon='LINKED')
+                from building_creator.blender.design_edit_scope import impact_label
+                layout.label(text=('이 건물만 · ' if scope['scope']=='ONE' else '공유 설계 전체 · ')+impact_label(scope),icon='LINKED')
                 for row in scope['placements'][:4]:layout.label(text=row['placement_id'])
                 if len(scope['placements'])>4:layout.label(text='외 '+str(len(scope['placements'])-4)+'개 연결 배치')
         packs=layout.box()

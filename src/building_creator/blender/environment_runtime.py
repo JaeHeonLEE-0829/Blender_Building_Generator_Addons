@@ -3,9 +3,8 @@ from building_creator.generators.environment import EnvironmentGenerator
 from building_creator.application.services.cache import ComponentCache
 
 _generators = {}
-# Explicit private development-process opt-in only. No saved setting, automatic
-# read migration or normal UI activation of the seven gated environments.
-_development_regions=frozenset()
+# All eight environment regions active by default.
+_development_regions=frozenset({'VALLEY','SEA','MOUNTAIN','COUNTRYSIDE','COMMERCIAL','GREEN','INDUSTRIAL'})
 tile_cache=ComponentCache()
 
 
@@ -160,6 +159,8 @@ def update_design_steps(building_adapter, old_blueprint, blueprint, previous, pl
         a = EnvironmentCityAdapter(scene, target.city.building_id)
         a.environment_plan = GenerationPlan(target.environment.building_id, target.environment.hash,
             tuple(c for c in combined.components if c.payload['geometry']['kind'].startswith('ENV_')))
+        a.environment.ground_document = target.environment
+        a.environment.ground_plan = a.environment_plan
         adapters.append(a)
     adapter = LinkedDesignAdapter(building_adapter, adapters, doc, plans, old_plans, changes)
     yield from BuildingTransaction(adapter, runtime.diagnostics()).execute_steps(

@@ -41,7 +41,7 @@ def upgrade(environment,city):
     return environment.edited(env),city.edited(town)
 
 
-def group_existing(environment,city,name,pivot=None,*,_development_regions=()):
+def group_existing(environment,city,name,pivot=None,*,_development_regions=None):
     """Freeze the original scatter stream before converting world coordinates.
 
     This command groups a legacy environment once. Already grouped environments
@@ -89,7 +89,9 @@ def group_existing(environment,city,name,pivot=None,*,_development_regions=()):
     lifecycle_guard(environment.data)
     kinds={r['kind'] for r in environment.data['regions'].values()}-{'RESIDENTIAL'}
     if kinds:
-        if not kinds.issubset(set(_development_regions)):raise ValueError('거주지 최종 게이트 이전에는 다른 환경 마을 작성도 명시적 개발 프로세스에서만 지원합니다.')
+        from building_creator.core.environment import REGIONS
+        allowed=(set(REGIONS)-{'RESIDENTIAL'}) if _development_regions is None else set(_development_regions)
+        if not kinds.issubset(allowed):raise ValueError('거주지 최종 게이트 이전에는 다른 환경 마을 작성도 명시적 개발 프로세스에서만 지원합니다.')
         from building_creator.application.commands.village_landscapes import group
         return group(environment,city,name,pivot,CATEGORIES)
     if environment.data.get('frames') and any(f['origin']!=[0,0,0] or f['yaw']!=0 for f in environment.data['frames'].values()):
@@ -403,13 +405,8 @@ def capture(environment,city,vid,blueprints,name=None,*,include_connections=Fals
 
 def merge(environment,city,preset,origin,yaw=0,*,validate=True):
     """Merge into the full scene pair. Internal sharing survives; imports fork IDs."""
-    from building_creator.application.commands.designs import _rebase
-    from building_creator.core.blueprint.model import BuildingBlueprint
-    from building_creator.application.commands import village_attachments as attachments
     from building_creator.application.commands import village_resources
-    from building_creator.application.commands import village_bridges
-    if preset.get('version') in ('1.7.0','1.8.0'):raise ValueError('마을 간 전선·도로가 포함된 원래 장면 복구 묶음입니다. 독립 가져오기로 다른 마을에 자동 연결하지 않습니다.')
-    if preset.get('format')!=FORMAT or preset.get('version') not in ('1.0.0',attachments.VERSION,village_resources.VERSION,'1.3.0','1.4.0','1.5.0','1.6.0'):raise ValueError('Unsupported village preset')
+    _independent_format(preset)
     payload=deepcopy(preset['payload'])
     if digest(payload)!=preset['sha256']:raise ValueError('Village checksum mismatch')
     if preset['version']==village_resources.VERSION or (preset['version'] in ('1.3.0','1.4.0','1.5.0','1.6.0') and 'resources' in payload):village_resources.validate(payload.get('resources'))
@@ -426,6 +423,21 @@ def merge(environment,city,preset,origin,yaw=0,*,validate=True):
         if ground['kind']=='MESH':
             if preset['version'] not in ('1.5.0','1.6.0') or ground_resources.KEY not in ground.get('extensions',{}):raise ValueError('독립 사용자 지면에는 명시적인1.5 마을 묶음과 실제 재질 원본이 필요합니다.')
             ground_resources.validate(ground['extensions'][ground_resources.KEY],ground['material_refs'])
+    return _merge_documents(environment,city,preset,payload,incoming,town,None,origin,yaw,validate)
+
+
+def _independent_format(preset):
+    from building_creator.application.commands import village_attachments as attachments, village_resources
+    if preset.get('version') in ('1.7.0','1.8.0'):raise ValueError('마을 간 전선·도로가 포함된 원래 장면 복구 묶음입니다. 독립 가져오기로 다른 마을에 자동 연결하지 않습니다.')
+    if preset.get('format')!=FORMAT or preset.get('version') not in ('1.0.0',attachments.VERSION,village_resources.VERSION,'1.3.0','1.4.0','1.5.0','1.6.0'):raise ValueError('Unsupported village preset')
+
+
+def _merge_documents(environment,city,preset,payload,incoming,town,source_designs,origin,yaw,validate):
+    """Remap the private source snapshot and validate the resulting destination."""
+    from building_creator.application.commands import ground_resources
+    from building_creator.application.commands.designs import _rebase
+    from building_creator.core.blueprint.model import BuildingBlueprint
+    from building_creator.application.commands import village_attachments as attachments, village_bridges, village_resources
     if preset['version']=='1.0.0':
         if incoming.data.get('utility_spans'):raise ValueError('장면 소유 전선 연결에는 명시적 1.1 묶음 매핑이 필요합니다: '+', '.join(sorted(incoming.data['utility_spans'])))
         if incoming.data.get('fences'):raise ValueError('담장 자원 묶음은 명시적 1.1 형식으로 저장하세요. 원본은 보존합니다.')
@@ -476,7 +488,7 @@ def merge(environment,city,preset,origin,yaw=0,*,validate=True):
     designs={}
     for bid in town.data['designs']:
         fresh=new_id('bldg');mapping[bid]=fresh
-        bp=BuildingBlueprint(payload['blueprints'][bid])
+        bp=source_designs[bid] if source_designs is not None else BuildingBlueprint(payload['blueprints'][bid])
         if bp.read_only:raise ValueError('Village contains a newer building design')
         designs[fresh]=BuildingBlueprint(_rebase(bp.to_dict(),fresh))
     def remap(value,field=None):
@@ -591,6 +603,7 @@ def merge(environment,city,preset,origin,yaw=0,*,validate=True):
         if isinstance(value,dict):return {mapping.get(k,k):remap(v,k) for k,v in value.items()}
         if isinstance(value,list):return [remap(v) for v in value]
         return mapping.get(value,value) if isinstance(value,str) else value
+    from building_creator.application.commands.village_blockout import KEY as BLOCKOUT,known as known_blockout
     d=e.to_dict();a=remap(incoming.to_dict());b=remap(town.to_dict())
     e_known={'format','version','environment_id','revision','seed','expression','resource_version','frames','villages','connections','strokes','extensions','region_junctions','road_junctions','fences','utility_spans','bridges','coasts',*CATEGORIES}
     c_known={'format','version','city_id','revision','designs','placements','extensions'}
@@ -603,7 +616,7 @@ def merge(environment,city,preset,origin,yaw=0,*,validate=True):
         'preset_extensions':deepcopy(preset.get('extensions',{})),
         'payload_extras':{k:deepcopy(v) for k,v in payload.items() if k not in ('environment','city','blueprints') and not (preset['version'] in (village_resources.VERSION,'1.3.0','1.4.0','1.5.0','1.6.0') and k=='resources') and not (preset['version'] in ('1.4.0','1.5.0','1.6.0') and k=='texture_resources')},
         'blueprints_extras':{k:deepcopy(v) for k,v in payload['blueprints'].items() if k not in town.data['designs']},
-        'preset_extras':{k:deepcopy(v) for k,v in preset.items() if k not in ('format','version','name','payload','sha256','extensions')}}
+        'preset_extras':{k:deepcopy(v) for k,v in preset.items() if k not in ('format','version','name','payload','sha256','extensions') and not (k==BLOCKOUT and known_blockout(v))}}
     if set(payload['blueprints'])-set(town.data['designs']) and payload.get('texture_resources') is not None:
         record=a['villages'][vid]['extensions'][SOURCE_RECORD];guard={'version':'1.0.0','resource':deepcopy(payload['texture_resources'])}
         if 'texture_guard' in record and record['texture_guard']!=guard:raise ValueError('기존 미지 설계 이미지 보존 기록이 충돌합니다.')
@@ -645,7 +658,54 @@ def merge(environment,city,preset,origin,yaw=0,*,validate=True):
     return result,new_city,designs,vid
 
 
-def remove(environment,city,vid,remove_terrain=False,*,remove_internal_utility=False,disconnect_cross_utility=False,disconnect_cross_roads=False,retain_utility=False,retain_retired=False):
+def attachment_targets(environment,vid):
+    """Exact IDs used by the delete dialog and by the owner-scoped transaction."""
+    d=environment.data
+    facilities=sorted(k for k,v in d.get('facilities',{}).items() if v.get('owner_id')==vid)
+    fences=[];gates=[];shared=[]
+    for fid,fence in sorted(d.get('fences',{}).items()):
+        members=fence.get('shared',{}).get('members',[])
+        if members and (fence.get('owner_id')==vid or any(
+                d.get('parcels',{}).get(m['parcel_id'],{}).get('owner_id')==vid for m in members)):
+            shared.append(fid)
+        if fence.get('owner_id')!=vid:continue
+        fences.append(fid)
+        if fence.get('gate'):gates.append(fence['gate']['gate_id'])
+    wired={span[k] for span in d.get('utility_spans',{}).values() for k in ('source_facility_id','target_facility_id')}
+    return dict(facilities=facilities,fences=fences,gates=gates,shared=shared,wired=sorted(wired.intersection(facilities)))
+
+
+def _remove_owned_attachments(environment,city,vid):
+    from building_creator.application.commands.facilities import propose as facility
+    from building_creator.application.commands.fences import propose as fence
+    targets=attachment_targets(environment,vid)
+    if targets['shared']:
+        raise ValueError('공유 담장은 모든 대상 필지와 함께 먼저 확인·제거하세요: '+', '.join(targets['shared']))
+    # The wire retirement path checks and removes its own endpoint poles. This option
+    # does not consent to removing a scene connection or a foreign endpoint.
+    wired=set(targets['wired'])
+    trial=environment
+    for fid in targets['facilities']:
+        if fid in wired:continue
+        item=trial.data['facilities'][fid]
+        q=facility(trial,city,item['region_id'],'REMOVE',facility_id=fid)
+        if q['blocked']:raise ValueError(fid+' / '+' / '.join(q['report']['reasons']))
+        trial=q['environment']
+    for fid in targets['fences']:
+        item=trial.data['fences'][fid]
+        q=fence(trial,city,item['parcel_id'],'REMOVE')
+        if q['blocked']:raise ValueError(fid+' / '+' / '.join(q['report']['reasons']))
+        if q['report']['fence_id']!=fid:raise ValueError('필지 담장 대상이 변경됐습니다: '+fid)
+        trial=q['environment']
+    return trial
+
+
+def remove(environment,city,vid,remove_terrain=False,*,remove_internal_utility=False,disconnect_cross_utility=False,disconnect_cross_roads=False,retain_utility=False,retain_retired=False,remove_owned_attachments=False):
+    if type(remove_owned_attachments) is not bool:raise ValueError('소유 시설·담장 삭제는 명시적으로 선택하세요.')
+    if remove_owned_attachments:
+        if environment.read_only or city.read_only or vid not in environment.data.get('villages',{}):
+            raise ValueError('편집 가능한 마을을 명시적으로 선택하세요.')
+        environment=_remove_owned_attachments(environment,city,vid)
     from building_creator.application.commands import village_bridges
     if village_bridges.selected(environment.data,vid):
         without=village_bridges.remove(environment,city,vid)

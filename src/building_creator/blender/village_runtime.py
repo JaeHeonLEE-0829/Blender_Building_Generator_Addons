@@ -116,7 +116,14 @@ def commit_steps(scene,old_environment,environment,old_city,city,blueprints=None
         from building_creator.blender.terrain_application import validate_proposal
         validate_proposal(scene,old_environment,environment,external_bindings,accepted_copies)
         validate_new_ground(scene,old_environment,environment)
+        retirement_identity = frozenset()
         if removed:
+            from building_creator.blender.source_retirement import prepare as prepare_retirement, identity
+            from building_creator.blender.adapters.city import roots
+            deleted_placements = old_city.data['placements'].keys() - city.data['placements'].keys()
+            retiring_roots = [obj for obj in roots(scene) if obj.get('bc_city_id') == old_city.building_id
+                              and obj['bc_city_placement_id'] in deleted_placements]
+            retirement_identity = identity(prepare_retirement(removed, owner_scene=scene, deleting_roots=retiring_roots))
             from building_creator.blender.adapters.execution import load_blueprint,load_plan
             from building_creator.application.commands.designs import _protected
             from building_creator.blender.adapters.city import source_scene
@@ -159,10 +166,11 @@ def commit_steps(scene,old_environment,environment,old_city,city,blueprints=None
         if not unstaged:validate_inputs()
         for bid,bp in blueprints.items():
             if cancelled():raise Cancelled('마을 가져오기 취소')
-            if bp.to_dict()['asset_bindings']:
+            bp_meta=bp.project('asset_bindings','extensions')
+            if bp_meta['asset_bindings']:
                 from building_creator.application.commands.village_assets import KEY
-                if KEY not in bp.to_dict().get('extensions',{}):raise ValueError('사용자 에셋 원본의 명시적 독립 복사가 없습니다. 원본을 유지합니다.')
-            future=pool.submit(BuildingService(None,runtime.diagnostics(),cache=runtime.plan_cache).prepare,bp,cancelled=cancelled)
+                if KEY not in bp_meta.get('extensions',{}):raise ValueError('사용자 에셋 원본의 명시적 독립 복사가 없습니다. 원본을 유지합니다.')
+            future=pool.submit(BuildingService(None,runtime.diagnostics(),cache=runtime.plan_cache,reuse_village_kit=True).prepare,bp,cancelled=cancelled)
             while not future.done():
                 if cancelled():raise Cancelled('마을 가져오기 취소')
                 yield 'WAIT'
@@ -191,14 +199,11 @@ def commit_steps(scene,old_environment,environment,old_city,city,blueprints=None
         adapter.environment.input_validator=validate_inputs
         adapter.environment.accepted_copies=accepted_copies or {}
         adapter.city.allowed_design_removals=removed
+        adapter.retiring_designs=removed
+        adapter.retirement_identity=retirement_identity
         yield from execute_steps(adapter,runtime.diagnostics(),old_environment,environment,old_city,city,
             load_environment_plan(scene),plan,cancelled=cancelled,progress=progress)
         published=True;remember(environment,planner)
-        # Source deletion follows successful publication and is part of the same
-        # Blender operator undo step. Other scene users retain their source.
-        for bid in removed:
-            referenced=any((c:=load_city(s)) and bid in c.data['designs'] for s in bpy.data.scenes)
-            if not referenced:discard_source(bid)
         from building_creator.blender import city_catalog
         city_catalog.invalidate()
         return plan

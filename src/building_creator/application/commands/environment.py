@@ -2,7 +2,7 @@
 from copy import deepcopy
 import math
 from building_creator.core.values import new_id
-from building_creator.core.environment import conflicts, assert_editable, polygon_distance
+from building_creator.core.environment import conflicts, assert_editable, polygon_distance, version_at_least, VILLAGE_VERSION
 from building_creator.core.city import corners
 from building_creator.generators.environment import raw_height
 
@@ -91,7 +91,7 @@ def placement_connection(environment, city, pid, shape, ground_id, margin=3., fo
     old_site = environment.data['sites'].get(sid, {})
     parcel_id=parcel_id or old_site.get('parcel_id')
     ground = environment.data['grounds'][ground_id]
-    if environment.data['version'] in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):
+    if version_at_least(environment.data['version'], VILLAGE_VERSION):
         if p.get('frame_id')!=ground['frame_id']:
             raise ValueError('건물과 지면의 좌표계가 다릅니다. 명시적인 지면 연결이 필요합니다.')
     if ground['kind']=='EXTERNAL' or (ground['kind']=='LINK' and not parcel_id):
@@ -114,7 +114,7 @@ def placement_connection(environment, city, pid, shape, ground_id, margin=3., fo
     site = {**deepcopy(old_site), 'ground_id': ground_id, 'placement_id': pid,
             'polygon': polygon, 'height': height, 'blend': old_site.get('blend', 3.), 'margin': margin,
             'locked': old_site.get('locked', False), 'extensions': deepcopy(old_site.get('extensions', {}))}
-    if environment.data['version'] in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):
+    if version_at_least(environment.data['version'], VILLAGE_VERSION):
         site.update(frame_id=ground['frame_id'],owner_id=p['owner_id'])
     if parcel_id:site['parcel_id']=parcel_id
     if old_site.get('access_manual'):
@@ -212,7 +212,7 @@ def placement_connection(environment, city, pid, shape, ground_id, margin=3., fo
 def height_stroke(document, ground_id, center, radius, amount):
     stroke = {'stroke_id': new_id('stroke'), 'ground_id': ground_id, 'center': list(center[:2]),
               'radius': radius, 'amount': amount}
-    if document.data['version'] in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):
+    if version_at_least(document.data['version'], VILLAGE_VERSION):
         from building_creator.core.frames import resolve,point
         ground=document.data['grounds'][ground_id]
         stroke.update(owner_id=ground['owner_id'],frame_id=ground['frame_id'])

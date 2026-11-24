@@ -110,23 +110,53 @@ def material(role,expression,*,reuse=True):
 
 
 def living_material(role,expression):
-    colors={'facility_body':(.32,.37,.39,1),'facility_red':(.53,.035,.025,1),'facility_blue':(.035,.13,.34,1),
-            'facility_dark':(.018,.024,.029,1),'facility_metal':(.22,.27,.29,1),'facility_wood':(.34,.155,.06,1),
-            'facility_label':(.85,.86,.78,1),'facility_screen':(.25,.55,.7,1),'facility_glass':(.6,.72,.77,1),'facility_plinth':(.33,.34,.31,1),'facility_lamp_on':(.85,.87,.82,1),'facility_lamp_off':(.85,.87,.82,1)}
+    anime=expression=='ANIME'
+    colors=({
+        'facility_body':(.39,.45,.48,1),'facility_red':(.68,.045,.035,1),'facility_blue':(.045,.18,.46,1),
+        'facility_dark':(.022,.030,.038,1),'facility_metal':(.28,.34,.38,1),'facility_wood':(.42,.19,.075,1),
+        'facility_label':(.92,.93,.85,1),'facility_screen':(.28,.64,.82,1),'facility_glass':(.66,.79,.85,1),
+        'facility_plinth':(.39,.40,.37,1),'facility_lamp_on':(.92,.94,.88,1),'facility_lamp_off':(.89,.91,.86,1),
+    } if anime else {
+        'facility_body':(.32,.37,.39,1),'facility_red':(.53,.035,.025,1),'facility_blue':(.035,.13,.34,1),
+        'facility_dark':(.018,.024,.029,1),'facility_metal':(.22,.27,.29,1),'facility_wood':(.34,.155,.06,1),
+        'facility_label':(.85,.86,.78,1),'facility_screen':(.25,.55,.7,1),'facility_glass':(.6,.72,.77,1),
+        'facility_plinth':(.33,.34,.31,1),'facility_lamp_on':(.85,.87,.82,1),'facility_lamp_off':(.85,.87,.82,1),
+    })
     if role not in colors:raise ValueError('지원하지 않는 생활시설 재질입니다: '+role)
     key=digest(['environment.living',2 if role=='facility_glass' else 1,role,expression]);found=next((m for m in bpy.data.materials if m.get('bc_material_key')==key and m.get('bc_material_fingerprint')==digest(material_facts(m))),None)
     if found:return found
+    base=colors[role]
     from building_creator.blender.resource_ownership import created
-    mat=created('materials',bpy.data.materials.new('BC Living '+role));mat.use_nodes=True;mat['bc_material_key']=key;mat.diffuse_color=colors[role]
-    shader=next(n for n in mat.node_tree.nodes if n.type=='BSDF_PRINCIPLED');shader.inputs['Base Color'].default_value=colors[role];shader.inputs['Roughness'].default_value=.62
-    if role=='facility_metal':shader.inputs['Metallic'].default_value=.75;shader.inputs['Roughness'].default_value=.32
+    mat=created('materials',bpy.data.materials.new('BC Living '+role));mat.use_nodes=True;mat['bc_material_key']=key;mat.diffuse_color=base
+    nodes,links=mat.node_tree.nodes,mat.node_tree.links
+    shader=next(n for n in nodes if n.type=='BSDF_PRINCIPLED');shader.inputs['Base Color'].default_value=base;shader.inputs['Roughness'].default_value=.50 if anime else .62
+    if role=='facility_metal':shader.inputs['Metallic'].default_value=.75;shader.inputs['Roughness'].default_value=.24 if anime else .34
+    if role=='facility_plinth':shader.inputs['Roughness'].default_value=.72 if anime else .84
     if role=='facility_glass':
         # Raster-visible interior without enabling costly scene ray tracing.
         # New material key preserves existing saved materials and user edits.
-        shader.inputs['Alpha'].default_value=.12;shader.inputs['Roughness'].default_value=.12
-    if role=='facility_lamp_on':shader.inputs['Emission Color'].default_value=colors[role];shader.inputs['Emission Strength'].default_value=2.
-    if role=='facility_screen':shader.inputs['Emission Color'].default_value=colors[role];shader.inputs['Emission Strength'].default_value=.7
-    if role=='facility_wood':
-        nodes,links=mat.node_tree.nodes,mat.node_tree.links;tex=nodes.new('ShaderNodeTexNoise');tex.inputs['Scale'].default_value=18;tex.inputs['Detail'].default_value=1 if expression=='ANIME' else 3
-        bump=nodes.new('ShaderNodeBump');bump.inputs['Strength'].default_value=.12;bump.inputs['Distance'].default_value=.002;links.new(tex.outputs['Fac'],bump.inputs['Height']);links.new(bump.outputs['Normal'],shader.inputs['Normal'])
+        shader.inputs['Alpha'].default_value=.12;shader.inputs['Roughness'].default_value=.14 if anime else .08
+    if role=='facility_lamp_on':shader.inputs['Emission Color'].default_value=base;shader.inputs['Emission Strength'].default_value=2.2 if anime else 1.8
+    if role=='facility_screen':shader.inputs['Emission Color'].default_value=base;shader.inputs['Emission Strength'].default_value=.85 if anime else .6
+    if anime and role=='facility_wood':
+        tex=nodes.new('ShaderNodeTexNoise');tex.inputs['Scale'].default_value=18;tex.inputs['Detail'].default_value=1
+        bump=nodes.new('ShaderNodeBump');bump.inputs['Strength'].default_value=.06;bump.inputs['Distance'].default_value=.002;links.new(tex.outputs['Fac'],bump.inputs['Height']);links.new(bump.outputs['Normal'],shader.inputs['Normal'])
+    elif not anime and role not in ('facility_glass','facility_lamp_on','facility_screen'):
+        coord=nodes.new('ShaderNodeTexCoord')
+        tex=nodes.new('ShaderNodeTexNoise')
+        tex.inputs['Scale'].default_value=18. if role=='facility_wood' else (28. if role in ('facility_metal','facility_plinth') else 14.)
+        tex.inputs['Detail'].default_value=4.
+        links.new(coord.outputs['Object'],tex.inputs['Vector'])
+        ramp=nodes.new('ShaderNodeValToRGB');ramp.color_ramp.interpolation='EASE'
+        ramp.color_ramp.elements[0].position=.28;ramp.color_ramp.elements[0].color=(max(0.,base[0]*.86),max(0.,base[1]*.86),max(0.,base[2]*.86),1.)
+        ramp.color_ramp.elements[1].position=.72;ramp.color_ramp.elements[1].color=(min(1.,base[0]*1.10),min(1.,base[1]*1.10),min(1.,base[2]*1.10),1.)
+        ramp.color_ramp.elements.new(.50).color=base
+        links.new(tex.outputs['Fac'],ramp.inputs['Fac']);links.new(ramp.outputs['Color'],shader.inputs['Base Color'])
+        rough=nodes.new('ShaderNodeMapRange');rough.clamp=True
+        rough.inputs['From Min'].default_value=.25;rough.inputs['From Max'].default_value=.75
+        lo,hi=(.24,.44) if role=='facility_metal' else (.72,.92) if role=='facility_plinth' else (.58,.82) if role=='facility_wood' else (.48,.74)
+        rough.inputs['To Min'].default_value=lo;rough.inputs['To Max'].default_value=hi
+        links.new(tex.outputs['Fac'],rough.inputs['Value']);links.new(rough.outputs['Result'],shader.inputs['Roughness'])
+        bump=nodes.new('ShaderNodeBump');bump.inputs['Strength'].default_value=.14 if role in ('facility_wood','facility_plinth') else .08;bump.inputs['Distance'].default_value=.002
+        links.new(tex.outputs['Fac'],bump.inputs['Height']);links.new(bump.outputs['Normal'],shader.inputs['Normal'])
     mat['bc_material_fingerprint']=digest(material_facts(mat));return mat

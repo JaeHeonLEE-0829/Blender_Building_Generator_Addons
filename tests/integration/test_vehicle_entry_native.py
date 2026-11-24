@@ -18,6 +18,7 @@ class VehicleEntryNative(unittest.TestCase):
 
     def setUp(self):
         import sys
+        self._prev_dev_regions=environment_runtime._development_regions
         self.out=Path(sys.argv[sys.argv.index('--')+1]);path=self.out.parent/'ui-access-surface-297/Paving.blend';bpy.ops.wm.open_mainfile(filepath=str(path));self.sc=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.sc;environment_runtime._development_regions=frozenset(('INDUSTRIAL',));self.env=load_environment(self.sc);self.city=load_city(self.sc)
         self.sid,site=next((k,s) for k,s in self.env.data['sites'].items() if profile(s));self.pid=site['parcel_id'];self.fid=next(k for k,f in self.env.data['fences'].items() if f.get('gate',{}).get('gate_id')==profile(site)['gate_id']);s=self.sc.bc_environment;s.move_mode='ACCESS_SURFACE';s.move_parcel_id=self.pid;s.reconnect_site_id=self.sid;s.reconnect_gate_id=profile(site)['gate_id'];s.access_vehicle_width=profile(site)['width'];s.access_vehicle_end=3;s.access_vehicle_transition=3.;s.access_surface_action='SET';s.access_entry_radius=8.;s.access_entry_arrival='FORWARD'
 

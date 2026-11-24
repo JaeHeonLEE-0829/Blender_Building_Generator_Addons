@@ -76,14 +76,14 @@ def material_facts(material):
                 extra['ramp']={'interpolation':node.color_ramp.interpolation,
                     'elements':[[e.position,list(e.color)] for e in node.color_ramp.elements]}
             if material.get('bc_surface_version')==2 and node.type=='TEX_IMAGE' and node.image:
-                from array import array
                 import hashlib
+                import numpy as np
                 im=node.image
-                pixels=array('f',[0.])*len(im.pixels)
+                pixels=np.empty(len(im.pixels),dtype=np.float32)
                 im.pixels.foreach_get(pixels)
                 extra['image']={'path':im.filepath,'size':list(im.size),'source':im.source,
                     'colorspace':im.colorspace_settings.name,
-                    'pixels':hashlib.sha256(pixels.tobytes()).hexdigest()}
+                    'pixels':hashlib.sha256(memoryview(pixels)).hexdigest()}
             result['nodes'].append([node.bl_idname,rna_values(node),inputs,extra])
         result['links']=[[nodes.index(l.from_node),l.from_socket.identifier,nodes.index(l.to_node),l.to_socket.identifier]
                          for l in material.node_tree.links]
@@ -215,6 +215,31 @@ def load_plan(building_id):
     return _remember(key,GenerationPlan(building_id,data['input_hash'],tuple(PlannedComponent(c['component_id'],c['payload_json']) for c in data['components'])))
 
 
+class _MaterialSnapshot:
+    """Lightweight rollback snapshot for verified appearance-only MESH updates.
+
+    Captures exact material-slot link modes (including dormant OBJECT overrides)
+    and ID properties without allocating or removing Blender Object IDs.
+    """
+    __slots__=('component_id','slots','props')
+
+    def __init__(self,obj):
+        from building_creator.blender.adapters.restoration import value
+        self.component_id=obj.get('bc_component_id')
+        slots=[]
+        for slot in obj.material_slots:
+            link=slot.link
+            if link=='OBJECT':
+                obj_mat=slot.material
+            else:
+                slot.link='OBJECT'
+                try:obj_mat=slot.material
+                finally:slot.link=link
+            slots.append((link,obj_mat))
+        self.slots=tuple(slots)
+        self.props={k:value(v) for k,v in obj.items()}
+
+
 class BlenderExecutionAdapter:
     def __init__(self, scene=None):
         self.scene=scene or bpy.context.scene
@@ -230,6 +255,7 @@ class BlenderExecutionAdapter:
         self._overlay=None
         self._overlay_header={}
         self._snapshot_filter=None
+        self._material_only_ids=None
         self._created_texts=[]
         self._static_graph_pool={}
         self._created_resources=ResourceOwner()
@@ -268,6 +294,12 @@ class BlenderExecutionAdapter:
         self._snapshot_filter={c.component_id for c in changes.changes if not (
             c.before and c.after and c.component_id in objects and objects[c.component_id].get('bc_binding_id') and
             objects[c.component_id].get('bc_observation_version') in (2,3) and self.metadata_only(c))}
+        self._material_only_ids={c.component_id for c in changes.changes if (
+            c.kind=='UPDATE' and c.before and c.after and
+            getattr(c.after,'appearance_source_hash',None)==c.before.hash and
+            c.component_id in objects and objects[c.component_id].type=='MESH' and
+            not objects[c.component_id].get('bc_detached') and
+            c.after.component['state']['generation']!='DETACHED')}
 
     @classmethod
     def metadata_only(cls,change):
@@ -299,7 +331,10 @@ class BlenderExecutionAdapter:
         library=source_scene(bid)
         if library is not None:
             self.scene=library
-        return [o for o in self.scene.objects if o.get('bc_building_id')==bid and o not in self.pending_delete]
+        if not self.pending_delete:
+            return [o for o in self.scene.objects if o.get('bc_building_id')==bid]
+        pending_ptrs={o.as_pointer() for o in self.pending_delete}
+        return [o for o in self.scene.objects if o.get('bc_building_id')==bid and o.as_pointer() not in pending_ptrs]
 
     def bindings(self,bid):
         steps=self.bindings_steps(bid)
@@ -360,7 +395,10 @@ class BlenderExecutionAdapter:
             for index,obj in enumerate(objects):
                 if obj.library or (obj.data and obj.data.library):
                     raise ValueError('Linked data is read-only; create a local derivative explicitly')
-                backup=obj.copy()
+                if self._material_only_ids and obj.get('bc_component_id') in self._material_only_ids:
+                    backup=_MaterialSnapshot(obj)
+                else:
+                    backup=obj.copy()
                 snapshot['objects'].append((obj.name,backup,[c.name for c in obj.users_collection]))
                 items.append(self._signature_item(obj,materials))
                 if time.monotonic()-clock>=time_budget:
@@ -397,6 +435,7 @@ class BlenderExecutionAdapter:
 
     def signature(self,snapshot):
         self._snapshot_filter=None
+        self._material_only_ids=None
         return snapshot['signature']
 
     def begin(self,context):
@@ -457,8 +496,7 @@ class BlenderExecutionAdapter:
             if obj.get('bc_observation_version') not in (2,3):
                 obj['bc_observation_version']=OBSERVATION_VERSION;obj['bc_realized_hash']=fingerprint(obj,self._apply_observations)
             return
-        payload=change.after.payload; c=payload['component']; geometry=payload['geometry']
-        before=change.before.payload if change.before else None
+        c=change.after.component
         if self.scene.get('bc_city_design_id') and c['state']['generation']=='DETACHED':
             # Detached user objects stay in their original scene, outside instances.
             return
@@ -474,6 +512,35 @@ class BlenderExecutionAdapter:
             actual=digest(current_facts) if current_facts is not None else fingerprint(obj,self._apply_observations)
             if actual!=obj.get('bc_realized_hash'):
                 raise ValueError('External modification requires accept, detach or restore')
+        if (obj and obj.type=='MESH' and change.before and
+                getattr(change.after,'appearance_source_hash',None)==change.before.hash):
+            # Verified appearance-only edit: bind materials without decoding
+            # geometry JSON or re-hashing unchanged mesh buffers.
+            _,roles,raw_app=change.after.appearance_info
+            appearance=json.loads(raw_app)
+            if '"material_resources":' in change.after.canonical_payload:
+                refs=change.after.geometry_value('material_resources') or {}
+                geom_stub={'appearance':appearance,'material_resources':refs}
+                materials=[self.geometry_material(role,geom_stub) for role in roles]
+            else:
+                materials=[self.material(role,appearance) for role in roles]
+            if len(obj.material_slots)!=len(materials):
+                raise ValueError('Material slot layout changed outside the design')
+            for slot,material in zip(obj.material_slots,materials):
+                slot.link='OBJECT';slot.material=material
+            self.overlay(bid).pop(change.component_id,None)
+            obj['bc_plan_hash']=change.after.hash;obj['bc_payload']=change.after.payload_json
+            if current_facts is not None and obj.get('bc_observation_version')==OBSERVATION_VERSION:
+                from building_creator.blender.observation import material_signature
+                cache=self._apply_observations if self._apply_observations is not None else {}
+                current_facts['materials']=[('OBJECT',material_signature(m,cache,canonical_paths=True)) for m in materials]
+                obj['bc_realized_hash']=digest(current_facts)
+            else:
+                obj['bc_observation_version']=OBSERVATION_VERSION
+                obj['bc_realized_hash']=digest(observed_facts(obj,self._apply_observations))
+            return
+        payload=change.after.payload; c=payload['component']; geometry=payload['geometry']
+        before=change.before.payload if change.before else None
         if obj and before and self._color_metadata_only(before,payload):
             # Wall color is carried in every historical plan's appearance map,
             # including lights/windows/plants that do not consume it. Update
@@ -500,15 +567,25 @@ class BlenderExecutionAdapter:
                 slot.link='OBJECT';slot.material=material
             self.overlay(bid).pop(change.component_id,None)
             obj['bc_plan_hash']=change.after.hash;obj['bc_payload']=change.after.payload_json
-            obj['bc_observation_version']=OBSERVATION_VERSION
-            current_facts=observed_facts(obj,self._apply_observations)
-            obj['bc_realized_hash']=digest(current_facts)
+            if current_facts is not None and obj.get('bc_observation_version')==OBSERVATION_VERSION:
+                from building_creator.blender.observation import material_signature
+                cache=self._apply_observations if self._apply_observations is not None else {}
+                current_facts['materials']=[('OBJECT',material_signature(m,cache,canonical_paths=True)) for m in materials]
+                obj['bc_realized_hash']=digest(current_facts)
+            else:
+                obj['bc_observation_version']=OBSERVATION_VERSION
+                obj['bc_realized_hash']=digest(observed_facts(obj,self._apply_observations))
             return
-        if geometry['kind']=='LIGHT':
+        is_shared_kit=(geometry['kind']=='MESH' and (c['component_type']=='VEGETATION' or c['parameters'].get('kit_kind')))
+        shared_key=digest(geometry) if is_shared_kit else None
+        shared=self._instance_meshes.get(shared_key) if is_shared_kit else None
+        if shared is not None:
+            data=shared
+        elif geometry['kind']=='LIGHT':
             data=created('lights',bpy.data.lights.new(c['semantic'],'POINT'))
             data.energy=geometry['energy']; data.color=geometry['color']; data.shadow_soft_size=geometry['radius']
-        elif (obj and obj.type=='MESH' and change.before and
-              {k:v for k,v in change.before.payload['geometry'].items() if k!='appearance'}==
+        elif (obj and obj.type=='MESH' and before and
+              {k:v for k,v in before['geometry'].items() if k!='appearance'}==
               {k:v for k,v in geometry.items() if k!='appearance'}):
             # Material-only edits retain topology, UVs and mesh attributes. Copy
             # before changing slots: the rollback snapshot may share the old mesh.
@@ -516,66 +593,82 @@ class BlenderExecutionAdapter:
             data.materials.clear()
             for name in geometry['materials']:
                 data.materials.append(self.geometry_material(name,geometry))
-            for face,material in zip(data.polygons,geometry['face_materials']):
-                face.material_index=material
+            face_materials=geometry['face_materials']
+            if len(face_materials)==len(data.polygons):
+                if face_materials:data.polygons.foreach_set('material_index',face_materials)
+            else:
+                for face,material in zip(data.polygons,face_materials):
+                    face.material_index=material
         else:
             data=created('meshes',bpy.data.meshes.new(c['semantic']))
             data.from_pydata(geometry['vertices'],geometry.get('edges',[]),geometry['faces']); data.update()
+            n_polys=len(data.polygons)
             for name in geometry['materials']:
                 data.materials.append(self.geometry_material(name,geometry))
-            for face,material in zip(data.polygons,geometry['face_materials']):
-                face.material_index=material
+            face_materials=geometry['face_materials']
+            if len(face_materials)==n_polys:
+                if face_materials:data.polygons.foreach_set('material_index',face_materials)
+            else:
+                for face,material in zip(data.polygons,face_materials):
+                    face.material_index=material
             if 'smooth_faces' in geometry:
                 data['bc_smoothing_contract']=1
-                for face,smooth in zip(data.polygons,geometry['smooth_faces']):
-                    face.use_smooth=smooth
-            uv=data.uv_layers.new(name='BC Surface')
-            for face in data.polygons:
-                axis=max(range(3),key=lambda i:abs(face.normal[i]))
-                u,v=[i for i in range(3) if i!=axis]
-                for loop_index in face.loop_indices:
-                    point=data.vertices[data.loops[loop_index].vertex_index].co
-                    uv.data[loop_index].uv=(point[u],point[v])
-            if 'corner_uvs' in geometry:
-                for face,values in zip(data.polygons,geometry['corner_uvs']):
-                    for loop_index,value in zip(face.loop_indices,values):
-                        uv.data[loop_index].uv=value
-            if 'uv_maps' in geometry or 'attributes' in geometry:
+                smooth_faces=geometry['smooth_faces']
+                if len(smooth_faces)==n_polys:
+                    if smooth_faces:data.polygons.foreach_set('use_smooth',smooth_faces)
+                else:
+                    for face,smooth in zip(data.polygons,smooth_faces):
+                        face.use_smooth=smooth
+            has_uv_maps='uv_maps' in geometry
+            if not has_uv_maps:
+                uv=data.uv_layers.new(name='BC Surface')
+                need_box_uv=True
+                if 'corner_uvs' in geometry:
+                    corner_uvs=geometry['corner_uvs']
+                    flat=[coord for face in corner_uvs for pair in face for coord in pair]
+                    if len(corner_uvs)==n_polys and len(flat)==len(uv.data)*2:
+                        if flat:uv.data.foreach_set('uv',flat)
+                        need_box_uv=False
+                if need_box_uv:
+                    for face in data.polygons:
+                        axis=max(range(3),key=lambda i:abs(face.normal[i]))
+                        u,v=[i for i in range(3) if i!=axis]
+                        for loop_index in face.loop_indices:
+                            point=data.vertices[data.loops[loop_index].vertex_index].co
+                            uv.data[loop_index].uv=(point[u],point[v])
+                    if 'corner_uvs' in geometry:
+                        for face,values in zip(data.polygons,geometry['corner_uvs']):
+                            for loop_index,value in zip(face.loop_indices,values):
+                                uv.data[loop_index].uv=value
+            if has_uv_maps or 'attributes' in geometry:
                 from building_creator.blender.mesh_layers import apply
-                # The generated projection is unnecessary when the source has
-                # actual maps. Keep map names/active rendering semantics exact.
-                if 'uv_maps' in geometry:data.uv_layers.remove(uv)
                 apply(data,geometry)
             if 'corner_normals' in geometry:
                 data.normals_split_custom_set([v for face in geometry['corner_normals'] for v in face])
                 data['bc_corner_normals_contract']=1
             attribute=data.attributes.new('bc_component_index','INT','FACE')
             # Each mesh owns its collision-free lookup table; zero denotes its component.
-            index=0
-            for item in attribute.data:
-                item.value=index
-            data['bc_component_id_map']=canonical_json({str(index):c['component_id']})
-        if geometry['kind']=='MESH' and geometry.get('appearance',{}).get('material.surface_version')==2:
-            data['bc_surface_contract']=2
-        if geometry['kind']=='MESH' and 'surface_trim_rows' in geometry:
-            attribute=data.attributes.get('bc_trim_row')
-            if attribute is None:
-                attribute=data.attributes.new('bc_trim_row','FLOAT','FACE')
-            attribute.data.foreach_set('value',geometry['surface_trim_rows'])
-            data['bc_surface_contract']=2
-        if geometry['kind']=='MESH' and (c['component_type']=='VEGETATION' or c['parameters'].get('kit_kind')):
-            # Object-scoped ID maps keep shared source geometry identity-free.
-            if 'bc_component_id_map' in data:
-                del data['bc_component_id_map']
-            data['bc_identity_scope']='OBJECT'
-            key=digest(geometry)
-            shared=self._instance_meshes.get(key)
-            if shared is not None:
-                bpy.data.meshes.remove(data); data=shared
-            else:
-                self._instance_meshes[key]=data
-        data['bc_owned']=True
-        self._owned_data.add(data)
+            if len(attribute.data):
+                attribute.data.foreach_set('value',[0]*len(attribute.data))
+            if not is_shared_kit:
+                data['bc_component_id_map']=canonical_json({'0':c['component_id']})
+        if shared is None:
+            if geometry['kind']=='MESH' and geometry.get('appearance',{}).get('material.surface_version')==2:
+                data['bc_surface_contract']=2
+            if geometry['kind']=='MESH' and 'surface_trim_rows' in geometry:
+                attribute=data.attributes.get('bc_trim_row')
+                if attribute is None:
+                    attribute=data.attributes.new('bc_trim_row','FLOAT','FACE')
+                attribute.data.foreach_set('value',geometry['surface_trim_rows'])
+                data['bc_surface_contract']=2
+            if is_shared_kit:
+                # Object-scoped ID maps keep shared source geometry identity-free.
+                if 'bc_component_id_map' in data:
+                    del data['bc_component_id_map']
+                data['bc_identity_scope']='OBJECT'
+                self._instance_meshes[shared_key]=data
+            data['bc_owned']=True
+            self._owned_data.add(data)
         if obj is None:
             obj=created('objects',bpy.data.objects.new(c['semantic'],data))
             from building_creator.blender.adapters.city import source_collection
@@ -609,7 +702,7 @@ class BlenderExecutionAdapter:
             obj.rigid_body.collision_shape=geometry['rigid_body']['collision_shape']
         if geometry['kind']=='MESH' and not obj['bc_detached']:
             from building_creator.blender.geometry_nodes.contracts import ensure_modifier
-            ensure_modifier(obj,c['component_id'],values={'component_index':0,'semantic_index':0})
+            ensure_modifier(obj,c['component_id'],values={'component_index':0,'semantic_index':0},cache=self._apply_observations)
             # Owned modifiers stay live. Switching designs disables their effect
             # instead of removing them, so rollback can restore their exact state.
             bevel=next((m for m in obj.modifiers if m.persistent_uid==obj.get('bc_edge_bevel_uid')),None)
@@ -813,6 +906,7 @@ class BlenderExecutionAdapter:
         self.pending_delete=[]
         yield from self._release_snapshot_steps(time_budget,pruned=True)
         self._snapshot_filter=None
+        self._material_only_ids=None
         self.mutating=False
         if self.scene.get('bc_city_design_id'):
             from building_creator.blender import city_catalog
@@ -824,7 +918,7 @@ class BlenderExecutionAdapter:
     def restore_steps(self,snapshot,context,time_budget=.012):
         main_thread(); bid=snapshot['building_id']; self.pending_delete=[]
         clock=time.monotonic()
-        saved={backup.get('bc_component_id') for _,backup,_ in snapshot['objects']}
+        saved={backup.component_id if isinstance(backup,_MaterialSnapshot) else backup.get('bc_component_id') for _,backup,_ in snapshot['objects']}
         existing={}
         for obj in self.objects(bid):
             if obj.get('bc_component_id') not in snapshot.get('original_ids',saved):
@@ -835,9 +929,24 @@ class BlenderExecutionAdapter:
                 yield
                 clock=time.monotonic()
         for original_name,backup,collections in snapshot['objects']:
-            candidates=existing.get(backup.get('bc_component_id'),[])
+            cid=backup.component_id if isinstance(backup,_MaterialSnapshot) else backup.get('bc_component_id')
+            candidates=existing.get(cid,[])
             obj=candidates[0] if len(candidates)==1 else next((o for o in candidates if o.name==original_name),None)
-            if obj:
+            if isinstance(backup,_MaterialSnapshot):
+                if obj is None:
+                    raise RuntimeError('Material-only snapshot target missing during rollback')
+                for slot,(saved_link,saved_mat) in zip(obj.material_slots,backup.slots):
+                    try:
+                        slot.link='OBJECT'
+                        slot.material=saved_mat
+                    finally:
+                        slot.link=saved_link
+                for key in list(obj.keys()):
+                    if key not in backup.props:
+                        del obj[key]
+                for key,val in backup.props.items():
+                    obj[key]=val
+            elif obj:
                 obj.data=backup.data
                 for slot,saved_slot in zip(obj.material_slots,backup.material_slots):
                     saved_link=saved_slot.link
@@ -943,10 +1052,11 @@ class BlenderExecutionAdapter:
         clock=time.monotonic()
         if not pruned:yield from self._prune_created_steps(time_budget)
         if self._snapshot:
-            backups=[backup for _,backup,_ in self._snapshot['objects']]
+            backups=[backup for _,backup,_ in self._snapshot['objects'] if not isinstance(backup,_MaterialSnapshot)]
             for start in range(0,len(backups),32):
                 bpy.data.batch_remove(backups[start:start+32])
                 yield
             self._snapshot=None
+        self._material_only_ids=None
         self._created_texts.clear()
         self._created_resources=ResourceOwner()

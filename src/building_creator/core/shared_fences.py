@@ -72,21 +72,22 @@ def layout(d,f):
 def contains(d,f,poly):
     return abs(area(poly))-sum(overlap(d['parcels'][pid]['polygon'],poly) for pid in dict.fromkeys(m['parcel_id'] for m in f['shared']['members']))<=1e-7
 
-def token(d,f):
+def token(d,f,bounds_cache=None):
     from building_creator.core.fences import _support_token
     from building_creator.core.shared_boundary_spans import extended
     members=sorted(f['shared']['members'],key=lambda m:m['member_id']) if extended(f) else f['shared']['members']
-    return digest([_support_token(d,{**f,'parcel_id':m['parcel_id']}) for m in members])
+    return digest([_support_token(d,{**f,'parcel_id':m['parcel_id']},bounds_cache) for m in members])
 
-def validate(d,fid,f):
+def validate(d,fid,f,bounds_cache=None):
     from building_creator.core.fences import validate_parts,collisions,layout as any_layout,access,rectangle
-    if d['version'] not in (VERSION,'1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):raise ValueError('공유 담장에는 Environment 1.11 전환이 필요합니다: '+fid)
+    from building_creator.core.environment import version_at_least
+    if not version_at_least(d['version'],VERSION):raise ValueError('공유 담장에는 Environment 1.11 전환이 필요합니다: '+fid)
     if any(edge.get('joint_style','SEPARATE') != 'SEPARATE' for edge in f['edges'].values()):
         raise ValueError('공유 담장은 독립 연결 기둥만 지원합니다: '+fid)
     members=f['shared']['members']
     from building_creator.core.shared_boundary_spans import extended,validate as validate_span
     if extended(f):
-        if d['version'] not in ('1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):raise ValueError('여러 필지 공유 담장에는 명시적인 Environment1.27 전환이 필요합니다: '+fid)
+        if not version_at_least(d['version'],'1.27.0'):raise ValueError('여러 필지 공유 담장에는 명시적인 Environment1.27 전환이 필요합니다: '+fid)
         validate_span(d,f)
     else:adjacency(d,members)
     if f['fence_id']!=fid or (f['parcel_id']!=members[0]['parcel_id'] if not extended(f) else f['parcel_id'] not in {m['parcel_id'] for m in members}):raise ValueError('공유 담장 ID·기준 필지 참조가 일치하지 않습니다: '+fid)
@@ -97,7 +98,7 @@ def validate(d,fid,f):
     eid,e=next(iter(f['edges'].items()));validate_id(eid,'fed')
     if (e['points']!=members[0]['points'] if not extended(f) else not any(m['parcel_id']==f['parcel_id'] and e['points']==m['points'] for m in members)):raise ValueError('공유 담장 경계 ID가 다릅니다: '+eid)
     if e['kit'] not in ('CONCRETE','METAL','WOOD') or e['material'] not in ('LIGHT','DARK','RED') or e['mode'] not in ('FOLLOW','STEP') or not .5<=e['height']<=2 or not -2<=e['inset']<=2 or type(e['omitted']) is not bool:raise ValueError('공유 담장 높이 0.5–2m·이격 -2–2m·키트·재질·경사·생략 설정이 범위 밖입니다: '+fid)
-    if f['support_token']!=token(d,f):raise ValueError('공유 담장 양쪽의 보호 지면 의존성이 달라집니다: '+fid)
+    if f['support_token']!=token(d,f,bounds_cache):raise ValueError('공유 담장 양쪽의 보호 지면 의존성이 달라집니다: '+fid)
     parts=layout(d,f);validate_parts(f,parts);collisions(d,f,parts)
     a,b,_=boundary(d,f)
     for oid,other in d.get('fences',{}).items():

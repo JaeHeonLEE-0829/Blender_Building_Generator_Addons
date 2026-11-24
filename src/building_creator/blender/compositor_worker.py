@@ -128,7 +128,7 @@ def _capture_visible_plates(scene, vfx_objects, render, passes):
             obj.hide_render = False
 
 
-def capture(scene,collection,layer_name,directory):
+def capture(scene,collection,layer_name,directory,*,background_response_ev=None):
     """Render in this disposable process, with original quality settings."""
     import bpy
     directory=Path(directory);directory.mkdir(exist_ok=True)
@@ -152,7 +152,9 @@ def capture(scene,collection,layer_name,directory):
     modifiers={}
     for obj in background:
         if (not obj.material_slots or any(slot.material is None for slot in obj.material_slots)) and not (obj.type=='MESH' and len(obj.data.polygons)==0):raise ValueError('배경의 모든 실제 표면에 명시적 재질이 필요합니다: '+obj.name)
-        for slot in obj.material_slots:_opaque_material(slot.material)
+        for slot in obj.material_slots:
+            if slot.material is None:continue
+            _opaque_material(slot.material)
         originals[obj]=[slot.material for slot in obj.material_slots]
         for modifier in obj.modifiers:
             if modifier.type=='NODES':modifiers[modifier]=(modifier.node_group,{k:v for k,v in modifier_values(modifier).items() if isinstance(v,bpy.types.Material)})
@@ -160,6 +162,9 @@ def capture(scene,collection,layer_name,directory):
     # on non-camera rays. A real VFX volume remains in all full/probe renders.
     original_world=scene.world
     if original_world:_probe_world(original_world,(0.,0.,0.)) # validate before any render
+    if background_response_ev is not None:
+        from building_creator.blender.compositor_background_response import validate as validate_response
+        validate_response(material_references(bg_dependencies),original_world,background_response_ev,scene.render.engine)
     scene.use_nodes=False;scene.render.use_compositing=False;scene.render.use_sequencer=False
     layer.use_pass_z=True;layer.use_pass_normal=True;layer.use_pass_emit=True;layer.update_render_passes()
     fmt=scene.render.image_settings;fmt.media_type='MULTI_LAYER_IMAGE';fmt.file_format='OPEN_EXR_MULTILAYER';fmt.color_depth='32';fmt.color_mode='RGBA';fmt.exr_codec='ZIP'
@@ -173,13 +178,19 @@ def capture(scene,collection,layer_name,directory):
         result['timings'].append({'phase':key,'wall_seconds':time.perf_counter()-wall,'cpu_seconds':time.process_time()-cpu,'memory_before':memory,'memory_after':_memory()});result['scene_renders']+=1
         data=path.read_bytes();result['passes'][key]={'file':path.name,'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data),'layer':layer.name}
     _capture_visible_plates(scene, vfx_direct, render, result['passes'])
+    if background_response_ev is not None:
+        from building_creator.blender.compositor_background_response import capture as capture_response
+        result['background_response']=capture_response(scene,originals,modifiers,render,background_response_ev)
+        result['capture_version']='1.5.0'
     for color,key in (((0.,0.,0.),'EMISSION_SOURCE'),((1.,1.,1.),'WHITE')):
         materials={};groups={}
         def probe(mat):
             if mat.as_pointer() not in materials:materials[mat.as_pointer()]=_probe_material(mat,color)
             return materials[mat.as_pointer()]
         for obj,mats in originals.items():
-            for slot,mat in zip(obj.material_slots,mats):slot.link='OBJECT';slot.material=probe(mat)
+            for slot,mat in zip(obj.material_slots,mats):
+                if mat is None:continue
+                slot.link='OBJECT';slot.material=probe(mat)
         for modifier,(group,values) in modifiers.items():
             modifier.node_group=probe_geometry_nodes(group,probe,groups)
             for field,mat in values.items():modifier[field]=probe(mat)
@@ -284,9 +295,9 @@ def main():
     from building_creator.blender.compositor_tail import original
     prepared_source=original(scene)[0] if job.get('original_tail_active',True) else None
     auxiliary,timings=capture_tail(scene,job.get('tail_sources',[]),jobfile.parent)
-    result=capture(scene,collections[0],job['layer'],jobfile.parent)
+    result=capture(scene,collections[0],job['layer'],jobfile.parent,background_response_ev=job.get('background_response_ev'))
     if auxiliary:
-        result['capture_version']='1.2.0';result['tail_sources']=auxiliary;result['timings']=timings+result['timings'];result['auxiliary_scene_renders']=len(timings);result['scene_renders']+=len(timings)
+        result['capture_version']='1.5.0' if 'background_response' in result else '1.2.0';result['tail_sources']=auxiliary;result['timings']=timings+result['timings'];result['auxiliary_scene_renders']=len(timings);result['scene_renders']+=len(timings)
         result['payload_bytes']+=sum(item['bytes'] for item in {v['file']:v for v in auxiliary}.values())
     result_path=jobfile.parent/'capture-result.json';result_path.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8')
     if job.get('prepare_tail'):
@@ -299,7 +310,7 @@ def main():
             manifest=job['output_defaults'];path=jobfile.parent/manifest['file']
             if path.parent!=jobfile.parent or path.name!='provider-defaults.blend' or path.is_symlink():raise ValueError('출력 기본 설정의 전송 경로가 다릅니다.')
             profile,_,_=compositor_prepared.load(path,manifest,_verify=provider.profile_verify,_tag=provider.PROFILE_TAG);output_defaults=profile[provider.PROFILE]
-        root,reference=compositor_prepared.freeze(scene,prepared_source,refs,tail_inputs,tree_id=job['tree_id'],output_defaults=output_defaults,output_color=job.get('output_color'));transport=compositor_prepared.export(root,reference,jobfile.parent/'prepared-tail.blend',inputs=images);result['capture_version']='1.4.0' if job.get('output_color') else '1.3.0';result['prepared_tail']=transport;result['prepared_inputs']=refs;result['prepared_tail_bytes']=transport['bytes']
+        root,reference=compositor_prepared.freeze(scene,prepared_source,refs,tail_inputs,tree_id=job['tree_id'],output_defaults=output_defaults,output_color=job.get('output_color'));transport=compositor_prepared.export(root,reference,jobfile.parent/'prepared-tail.blend',inputs=images);result['capture_version']='1.5.0' if 'background_response' in result else ('1.4.0' if job.get('output_color') else '1.3.0');result['prepared_tail']=transport;result['prepared_inputs']=refs;result['prepared_tail_bytes']=transport['bytes']
         if job.get('output_color') is not None:result['output_color']=job['output_color']
         if profile is not None and not profile.users:bpy.data.node_groups.remove(profile)
         if job.get('preparation_timing'):result['timings'].insert(0,job['preparation_timing'])

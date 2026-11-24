@@ -101,15 +101,15 @@ def observed(scene,env,city,report,changed=()):
         if obj.parent or obj.constraints or obj.animation_data:raise ValueError('변경 메시의 사용자 연결·애니메이션을 먼저 보존하세요: '+obj.name)
         if obj.get('bc_ground_copy'):continue  # Full source mesh/UV/attribute evidence is already validated.
         if obj.type=='LIGHT':
-            entry=plan.by_id[cid]
+            entry=plan.component_index[cid]
             if entry.geometry_value('kind')!='ENV_LIGHT' or obj.data.animation_data or set(obj.data.keys())-{'bc_environment_owned'}:raise ValueError('환경 광원의 사용자 속성·애니메이션을 먼저 보존하세요: '+str(cid))
             continue
         if obj.type=='CURVE':
             from building_creator.blender.utility_contacts import verify_existing
-            entry=plan.by_id[cid]
+            entry=plan.component_index[cid]
             if entry.geometry_value('kind')!='ENV_CURVE' or set(obj.data.keys())-{'bc_environment_owned'}:raise ValueError('전선 Curve의 사용자 데이터·부착물을 먼저 보존하세요: '+str(cid))
             verify_existing(obj,entry.payload['geometry']);continue
-        entry=plan.by_id[cid];g=entry.payload['geometry'];expected={a['name'] for a in g.get('attributes',[])}
+        entry=plan.component_index[cid];g=entry.payload['geometry'];expected={a['name'] for a in g.get('attributes',[])}
         if obj.get('bc_water_surface'):
             from building_creator.blender.water_runtime import verify_mesh
             verify_mesh(scene,env,entry)
@@ -277,16 +277,16 @@ def prepare_steps(scene,p,signature,settings,input_reader,cancelled=lambda:False
         finally:pool.shutdown(wait=False,cancel_futures=True)
         changed=[];ground=[]
         for e in plan.components:
-            old=old_plan.by_id.get(e.component_id);semantic=e.component['semantic']
+            old=old_plan.component_index.get(e.component_id);semantic=e.component['semantic']
             if old and old.payload['geometry']==e.payload['geometry']:continue
             if semantic in receipts:
                 if old is None or {k:v for k,v in old.payload['geometry'].items() if k!='surface_evidence'}!={k:v for k,v in e.payload['geometry'].items() if k!='surface_evidence'}:raise ValueError('기존 지면 연결의 대상·형상은 자동 변경하지 않습니다: '+semantic)
             if semantic not in allowed and not (semantic.startswith('terrain:'+gid+':') or semantic=='mesh:'+gid):raise ValueError('기존 필지·대지·식생 등의 형상이 달라집니다. 자동 변경하지 않습니다: '+semantic)
             changed.append(e.component_id)
             if semantic not in allowed:ground.append({'component_id':e.component_id,'semantic':semantic,'vertices':len(e.geometry_value('vertices') or [])})
-        removed=set(old_plan.by_id)-set(plan.by_id)
+        removed=set(old_plan.component_index)-set(plan.component_index)
         allowed_removed={'road:'+rid for rid in report.get('removed_road_ids',[])}
-        if any(old_plan.by_id[cid].component['semantic'] not in allowed_removed for cid in removed):raise ValueError('기존 환경 항목이 제거됩니다. 도로 편집을 차단합니다.')
+        if any(old_plan.component_index[cid].component['semantic'] not in allowed_removed for cid in removed):raise ValueError('기존 환경 항목이 제거됩니다. 도로 편집을 차단합니다.')
         removal_dependencies();report['removed_components']=sorted(removed)
         report['ground_changes']=ground;report['changed_components']=changed
         if report.get('connection_id') and ground:raise ValueError('마을 간 연결은 기존 공유 지면을 자동 변형하지 않습니다. 먼저 지정 지면을 명시적으로 편집하세요: '+gid)

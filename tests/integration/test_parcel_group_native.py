@@ -30,7 +30,7 @@ class GroupNative(GroundModesIntegrationTests):
     self.assertEqual(e.data['roads'],d.data['roads']);self.assertEqual(e.data['vegetation'],d.data['vegetation']);self.assertEqual(c.data['designs'],load_city(self.scene).data['designs']);self.assertEqual(set(old.by_id),set(load_environment_plan(self.scene).by_id))
     for bid,before in source.items():self.assertEqual(before,{o.as_pointer():o.data.as_pointer() if o.data else None for o in source_scene(bid).objects})
     from pathlib import Path
-    Path(r'C:\blender_background_generator_addon\.local\environment-v1\night-20261025\unit3-fractional-cases.json').write_text(json.dumps(samples,ensure_ascii=False,indent=2),encoding='utf8')
+    Path(r'D:\blender_background_generator_addon\.local\environment-v1\night-20261025\unit3-fractional-cases.json').write_text(json.dumps(samples,ensure_ascii=False,indent=2),encoding='utf8')
  def test_group_native_cancel_failures_and_real_resources_exact(self):
     self.fixture();q=proposal(self.scene);self.assertFalse(q['blocked'],q['report']);before=self.state();ids=inventory();native=snapshots(self.scene)
     bpy.ops.building_creator.parcel_movement(action='PREVIEW');bpy.ops.building_creator.parcel_movement(action='CANCEL');self.assertEqual(before,self.state());self.assertEqual(ids,inventory())

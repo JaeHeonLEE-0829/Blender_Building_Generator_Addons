@@ -56,22 +56,8 @@ def influence_bounds(road):
 
 def support(road,x,y):
     """Distance to footprint and base road elevation using explicit top triangles."""
-    from building_creator.core.road_curves import segments
-    if segments(road) or road.get('_curve_surface'):
-        from building_creator.core.road_support import support as indexed_support
-        return indexed_support(road,x,y)
-    from building_creator.core.environment import segment_distance
-    nearest=(float('inf'),0.)
-    for q in bands(road):
-        for ids in ((0,1,2),(0,2,3)):
-            a,b,c=[q[i] for i in ids];den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
-            if abs(den)<1e-12:continue
-            u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den;v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den
-            if min(u,v,1-u-v)>=-1e-8:return 0.,u*a[2]+v*b[2]+(1-u-v)*c[2]
-        for a,b in zip(q,q[1:]+q[:1]):
-            distance,t=segment_distance(x,y,a,b)
-            if distance<nearest[0]:nearest=(distance,a[2]+t*(b[2]-a[2]))
-    return nearest
+    from building_creator.core.road_support import support as indexed_support
+    return indexed_support(road,x,y)
 
 def validate_shape(road):
     from building_creator.core.road_curves import evaluated,segments
@@ -93,11 +79,12 @@ def validate_shape(road):
     return strips
 
 def validate_document(document):
+    from building_creator.core.environment import version_at_least
     d=document.data;seen=set()
     for rid,r in d['roads'].items():
         if 'point_ids' not in r and 'segment_ids' not in r:continue
         validate_id(rid,'road')
-        if d['version'] not in (VERSION,'1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0') and not document._local:raise ValueError('도로 점·구간 ID에는 명시적인 Environment 1.7 전환이 필요합니다.')
+        if not version_at_least(d['version'],VERSION) and not document._local:raise ValueError('도로 점·구간 ID에는 명시적인 Environment 1.7 전환이 필요합니다.')
         if len(r.get('point_ids',[]))!=len(r['points']) or len(r.get('segment_ids',[]))!=len(r['points'])-1:raise ValueError('도로 점·구간 ID가 누락됐습니다.')
         for prefix,ids in (('rdpt',r['point_ids']),('rdseg',r['segment_ids'])):
             for key in ids:

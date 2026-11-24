@@ -40,10 +40,10 @@ class FacilityRoadsideTests(unittest.TestCase):
   opposite=self.create(e,c,r,rid,rule='JP');self.assertTrue(opposite['blocked']);self.assertIn('차로',str(opposite['report']['reasons']))
  def test_legacy_sidewalk_bytes_and_new_reader_capability_preserved(self):
   old={}
-  with zipfile.ZipFile(r'C:\blender_background_generator_addon\dist\building_creator-0.8.307.zip') as z:exec(compile(z.read('building_creator/core/facility_surface.py').decode('utf8'),'immutable307surface','exec'),old)
+  with zipfile.ZipFile(r'D:\blender_background_generator_addon\dist\building_creator-0.8.307.zip') as z:exec(compile(z.read('building_creator/core/facility_surface.py').decode('utf8'),'immutable307surface','exec'),old)
   e,c,v,r,rid=fixture.road_fixture(4);args=(e.data,e.data['regions'][r],rid,e.data['roads'][rid]['segment_ids'][0]);kw={'side':'LEFT','station':20.,'inset':2.,'facing':'TOWARD_ROAD'};canonical=lambda x:json.dumps(x,sort_keys=True,separators=(',',':'));self.assertEqual(canonical(old['bind'](*args,**kw)),canonical(bind(*args,**kw)))
   e,c,v,r,rid=self.source();d=self.create(e,c,r,rid)['environment'];reader={}
-  with zipfile.ZipFile(r'C:\blender_background_generator_addon\dist\building_creator-0.8.307.zip') as z:exec(compile(z.read('building_creator/core/environment.py').decode('utf8'),'immutable307env','exec'),reader)
+  with zipfile.ZipFile(r'D:\blender_background_generator_addon\dist\building_creator-0.8.307.zip') as z:exec(compile(z.read('building_creator/core/environment.py').decode('utf8'),'immutable307env','exec'),reader)
   past=reader['EnvironmentDocument'].loads(d.dumps());self.assertTrue(past.read_only);self.assertEqual(d.dumps(),past.dumps());low=d.to_dict();low['version']='1.47.0';current=EnvironmentDocument(low);self.assertTrue(current.read_only);self.assertEqual(low,current.to_dict())
  def test_opaque_rebind_delete_lock_and_import_keep_known_and_unknown_refs(self):
   from building_creator.application.commands.village import capture,merge

@@ -171,7 +171,7 @@ def _build_semantic_graph(group, mapping):
     group.links.new(geometry, _node_socket(outputs, 'inputs', mapping['geometry_out']))
 
 
-def ensure_group(contract=SEMANTIC_CONTRACT, *, builder=None):
+def ensure_group(contract=SEMANTIC_CONTRACT, *, builder=None, cache=None):
     """Find by ownership/contract identity or build and validate a new group.
 
     Incompatible or damaged existing versions raise; user groups and older
@@ -179,6 +179,9 @@ def ensure_group(contract=SEMANTIC_CONTRACT, *, builder=None):
     ``(group, stable_key_to_identifier)``.
     """
     _main_thread()
+    cache_key = ('gn_group', contract.contract_id, contract.version, contract.fingerprint)
+    if cache is not None and builder is None and cache_key in cache:
+        return cache[cache_key]
     import bpy
     matches = [group for group in bpy.data.node_groups if group.get('bc_gn_owner') == OWNER
                and group.get('bc_contract_id') == contract.contract_id
@@ -186,7 +189,10 @@ def ensure_group(contract=SEMANTIC_CONTRACT, *, builder=None):
     if len(matches) > 1:
         raise GNContractError('Duplicate managed node-group contract identity')
     if matches:
-        validate_group(matches[0], contract)
+        mapping = validate_group(matches[0], contract)
+        if cache is not None and builder is None:
+            cache[cache_key] = matches[0]
+            cache[('gn_mapping', matches[0].as_pointer(), contract.fingerprint)] = mapping
         return matches[0]
     if builder is None:
         if contract != SEMANTIC_CONTRACT:
@@ -213,10 +219,13 @@ def ensure_group(contract=SEMANTIC_CONTRACT, *, builder=None):
         group['bc_contract_hash'] = contract.fingerprint
         group['bc_socket_map'] = canonical_json(mapping)
         builder(group, mapping)
-        validate_group(group, contract)
+        mapping = validate_group(group, contract)
     except Exception:
         bpy.data.node_groups.remove(group)
         raise
+    if cache is not None and builder is None:
+        cache[cache_key] = group
+        cache[('gn_mapping', group.as_pointer(), contract.fingerprint)] = mapping
     return group
 
 
@@ -303,7 +312,7 @@ def _owned_entry(modifier):
     return entries[0]
 
 
-def ensure_modifier(obj, owner_key, *, values=None, contract=SEMANTIC_CONTRACT, group=None):
+def ensure_modifier(obj, owner_key, *, values=None, contract=SEMANTIC_CONTRACT, group=None, cache=None):
     """Create/update only the explicitly owned modifier; preserve all others.
 
     Caller provides stable component/stage ownership and a transaction. A
@@ -312,8 +321,14 @@ def ensure_modifier(obj, owner_key, *, values=None, contract=SEMANTIC_CONTRACT, 
     _main_thread()
     if not isinstance(owner_key, str) or not owner_key or obj.get('bc_detached'):
         raise GNContractError('A stable owner key and attached object are required')
-    group = group if group is not None else ensure_group(contract)
-    mapping = validate_group(group, contract)
+    group = group if group is not None else ensure_group(contract, cache=cache)
+    map_key = ('gn_mapping', group.as_pointer(), contract.fingerprint)
+    if cache is not None and map_key in cache:
+        mapping = cache[map_key]
+    else:
+        mapping = validate_group(group, contract)
+        if cache is not None:
+            cache[map_key] = mapping
     converted = _input_values(contract, mapping, values or {})
     owners = _owners(obj)
     entry = owners.get(owner_key)

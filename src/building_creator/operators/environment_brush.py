@@ -35,6 +35,8 @@ class BC_OT_environment_brush(bpy.types.Operator):
         if not self.gid:
             self.report({'WARNING'},'외부 지면은 편집 가능한 복사본으로 가져온 뒤 수정하세요.');return {'CANCELLED'}
         self.point=None;self.proposal=None;self.last=None;self.pending=False;self.alive=True
+        self._outline_doc_hash=None;self._outline_lines=[];self._outline_batch=None
+        self._ensure_outlines()
         self.timer=context.window_manager.event_timer_add(.05,window=context.window)
         self.handler=bpy.types.SpaceView3D.draw_handler_add(self._draw,(),'WINDOW','POST_VIEW')
         self.area.header_text_set('지형 브러시 · 드래그 확정 · Shift 낮추기 · Esc 현재 획 취소 / 다시 Esc 종료 · 노란 영역 높이 보호')
@@ -65,7 +67,7 @@ class BC_OT_environment_brush(bpy.types.Operator):
         if context.scene!=self.scene:self.cancel(context);return {'CANCELLED'}
         if event.type=='TIMER':
             if self.pending and not self.scene.bc_environment.busy:
-                self.pending=False;self.document=load_environment(self.scene)
+                self.pending=False;self.document=load_environment(self.scene);self._ensure_outlines()
             return {'PASS_THROUGH'}
         if captures_event(context,event):return {'PASS_THROUGH'}
         if event.type=='ESC' and event.value=='PRESS':
@@ -86,7 +88,7 @@ class BC_OT_environment_brush(bpy.types.Operator):
         if event.type=='LEFTMOUSE' and event.value=='PRESS':
             self.point=self.hit(context,event)
             if self.point is None:return {'PASS_THROUGH'}
-            self.document=load_environment(self.scene);self.proposal=self.document;self.last=None
+            self.document=load_environment(self.scene);self._ensure_outlines();self.proposal=self.document;self.last=None
             self.stamp(event);return {'RUNNING_MODAL'}
         if event.type=='LEFTMOUSE' and event.value=='RELEASE' and self.proposal is not None:
             environment._edits[self.scene.as_pointer()]=(self.document.hash,self.proposal)
@@ -96,13 +98,11 @@ class BC_OT_environment_brush(bpy.types.Operator):
             return {'RUNNING_MODAL'}
         return {'PASS_THROUGH'}
 
-    def _draw(self):
-        if not self.alive or bpy.context.area!=self.area:return
-        import gpu
-        from gpu_extras.batch import batch_for_shader
-        shader=gpu.shader.from_builtin('UNIFORM_COLOR')
-        lines=[]
+    def _ensure_outlines(self):
+        doc_hash=self.document.hash
+        if self._outline_doc_hash==doc_hash:return
         from building_creator.core.environment import world_geometry
+        lines=[]
         world=world_geometry(self.document)
         for site in world['sites'].values():
             polygon=[(*p[:2],site['height']+.08) for p in site['polygon']]
@@ -116,8 +116,18 @@ class BC_OT_environment_brush(bpy.types.Operator):
                 height=max(p[2] for p in road['points'])+.22
                 points=[(*p,height) for p in polygon]
                 for a,b in zip(points,points[1:]+points[:1]):lines.extend((a,b))
+        self._outline_doc_hash=doc_hash;self._outline_lines=lines;self._outline_batch=None
+
+    def _draw(self):
+        if not self.alive or bpy.context.area!=self.area:return
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+        shader=gpu.shader.from_builtin('UNIFORM_COLOR')
+        self._ensure_outlines()
+        if self._outline_lines and self._outline_batch is None:
+            self._outline_batch=batch_for_shader(shader,'LINES',{'pos':self._outline_lines})
         shader.bind();shader.uniform_float('color',(1,.7,.12,1))
-        if lines:batch_for_shader(shader,'LINES',{'pos':lines}).draw(shader)
+        if self._outline_batch is not None:self._outline_batch.draw(shader)
         if self.point:
             radius=self.scene.bc_environment.radius
             points=[(self.point[0]+radius*math.cos(i*math.tau/64),self.point[1]+radius*math.sin(i*math.tau/64),self.point[2]+.12) for i in range(65)]

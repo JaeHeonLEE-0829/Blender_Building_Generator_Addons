@@ -80,23 +80,59 @@ def material(role,expression,*,reuse=True):
     key=digest(['environment.coast.material',1,role,expression])
     found=next((m for m in bpy.data.materials if m.get('bc_material_key')==key and m.get('bc_material_fingerprint')==material_fingerprint(m)),None)
     if reuse and found:return found
-    mat=created('materials',bpy.data.materials.new('BC Coast '+role));mat.use_nodes=True;mat['bc_material_key']=key;mat.diffuse_color=ROLES[role]
+    anime=expression=='ANIME'
+    palette=({
+        'sea_shallow':(.04,.44,.50,1),'sea_deep':(.018,.09,.22,1),'sea_foam':(.93,.98,.98,1),
+        'coast_dry':(.16,.29,.085,1),'coast_sand':(.76,.62,.38,1),
+        'coast_wet':(.29,.25,.14,1),'coast_bed':(.19,.28,.23,1),
+    } if anime else ROLES)
+    base=palette[role]
+    mat=created('materials',bpy.data.materials.new('BC Coast '+role));mat.use_nodes=True;mat['bc_material_key']=key;mat.diffuse_color=base
     nodes,links=mat.node_tree.nodes,mat.node_tree.links;shader=nodes.get('Principled BSDF');out=nodes.get('Material Output')
-    shader.inputs['Base Color'].default_value=ROLES[role];shader.inputs['Roughness'].default_value=.12 if role.startswith('sea_') else .83
+    shader.inputs['Base Color'].default_value=base;shader.inputs['Roughness'].default_value=.12 if role.startswith('sea_') else (.28 if role=='coast_wet' else .88 if anime else .83)
     uv=nodes.new('ShaderNodeUVMap');uv.uv_map='CoastCoord'
     if role=='sea_foam':
         time=nodes.new('ShaderNodeAttribute');time.attribute_name='bc_coast_time'
         separate=nodes.new('ShaderNodeSeparateXYZ');links.new(uv.outputs['UV'],separate.inputs['Vector'])
         drift=nodes.new('ShaderNodeMath');drift.operation='SUBTRACT';links.new(separate.outputs['X'],drift.inputs[0]);links.new(time.outputs['Fac'],drift.inputs[1])
         vector=nodes.new('ShaderNodeCombineXYZ');links.new(drift.outputs[0],vector.inputs['X']);links.new(separate.outputs['Y'],vector.inputs['Y'])
-        noise=nodes.new('ShaderNodeTexNoise');noise.inputs['Scale'].default_value=2.;noise.inputs['Detail'].default_value=2.;links.new(vector.outputs[0],noise.inputs['Vector'])
-        ramp=nodes.new('ShaderNodeValToRGB');ramp.color_ramp.elements[0].position=.38;ramp.color_ramp.elements[1].position=.65;links.new(noise.outputs['Fac'],ramp.inputs[0])
+        noise=nodes.new('ShaderNodeTexNoise');noise.inputs['Scale'].default_value=1.6 if anime else 2.6;noise.inputs['Detail'].default_value=.5 if anime else 5.
+        if not anime:noise.inputs['Roughness'].default_value=.6
+        links.new(vector.outputs[0],noise.inputs['Vector'])
+        ramp=nodes.new('ShaderNodeValToRGB');ramp.color_ramp.interpolation='CONSTANT' if anime else 'EASE'
+        ramp.color_ramp.elements[0].position=.42 if anime else .34;ramp.color_ramp.elements[1].position=.58 if anime else .68;links.new(noise.outputs['Fac'],ramp.inputs[0])
+        shader.inputs['Roughness'].default_value=.35 if anime else .20
+        if not anime:
+            bump=nodes.new('ShaderNodeBump');bump.inputs['Strength'].default_value=.08;bump.inputs['Distance'].default_value=.01;links.new(noise.outputs['Fac'],bump.inputs['Height']);links.new(bump.outputs['Normal'],shader.inputs['Normal'])
         transparent=nodes.new('ShaderNodeBsdfTransparent');mix=nodes.new('ShaderNodeMixShader');links.new(ramp.outputs['Color'],mix.inputs[0]);links.new(transparent.outputs[0],mix.inputs[1]);links.new(shader.outputs[0],mix.inputs[2]);links.new(mix.outputs[0],out.inputs['Surface']);mat.surface_render_method='DITHERED'
     elif role.startswith('sea_'):
         shader.inputs['IOR'].default_value=1.333
-        shader.inputs['Roughness'].default_value=.075 if expression=='REALISTIC' else .17
-        noise=nodes.new('ShaderNodeTexNoise');noise.inputs['Scale'].default_value=1.4 if expression=='REALISTIC' else .6;links.new(uv.outputs['UV'],noise.inputs['Vector'])
-        bump=nodes.new('ShaderNodeBump');bump.inputs['Strength'].default_value=.22 if expression=='REALISTIC' else .10;bump.inputs['Distance'].default_value=.035;links.new(noise.outputs['Fac'],bump.inputs['Height']);links.new(bump.outputs['Normal'],shader.inputs['Normal'])
+        shader.inputs['Roughness'].default_value=.17 if anime else .075
+        noise=nodes.new('ShaderNodeTexNoise');noise.inputs['Scale'].default_value=.6 if anime else 1.4;noise.inputs['Detail'].default_value=.5 if anime else 4.;links.new(uv.outputs['UV'],noise.inputs['Vector'])
+        bump=nodes.new('ShaderNodeBump');bump.inputs['Strength'].default_value=.10 if anime else .22;bump.inputs['Distance'].default_value=.035;links.new(noise.outputs['Fac'],bump.inputs['Height']);links.new(bump.outputs['Normal'],shader.inputs['Normal'])
+    else:
+        noise=nodes.new('ShaderNodeTexNoise');noise.inputs['Scale'].default_value=.45 if anime else (4.5 if role in ('coast_sand','coast_wet') else 2.2)
+        noise.inputs['Detail'].default_value=0. if anime else 5.;links.new(uv.outputs['UV'],noise.inputs['Vector'])
+        ramp=nodes.new('ShaderNodeValToRGB');ramp.color_ramp.interpolation='CONSTANT' if anime else 'EASE'
+        dark=(max(0.,base[0]*.82),max(0.,base[1]*.82),max(0.,base[2]*.82),1.)
+        light=(min(1.,base[0]*1.14),min(1.,base[1]*1.14),min(1.,base[2]*1.14),1.)
+        if anime:
+            ramp.color_ramp.elements[0].position=.44;ramp.color_ramp.elements[0].color=dark
+            ramp.color_ramp.elements[1].position=.56;ramp.color_ramp.elements[1].color=light
+        else:
+            ramp.color_ramp.elements[0].position=.28;ramp.color_ramp.elements[0].color=dark
+            ramp.color_ramp.elements[1].position=.72;ramp.color_ramp.elements[1].color=light
+            ramp.color_ramp.elements.new(.50).color=base
+            grain=nodes.new('ShaderNodeTexNoise');grain.inputs['Scale'].default_value=24. if role in ('coast_sand','coast_wet') else 10.;grain.inputs['Detail'].default_value=4.
+            links.new(uv.outputs['UV'],grain.inputs['Vector'])
+            bump=nodes.new('ShaderNodeBump');bump.inputs['Strength'].default_value=.22;bump.inputs['Distance'].default_value=.012
+            links.new(grain.outputs['Fac'],bump.inputs['Height']);links.new(bump.outputs['Normal'],shader.inputs['Normal'])
+            rough=nodes.new('ShaderNodeMapRange');rough.clamp=True
+            rough.inputs['From Min'].default_value=.25;rough.inputs['From Max'].default_value=.75
+            rough.inputs['To Min'].default_value=.15 if role=='coast_wet' else .72
+            rough.inputs['To Max'].default_value=.38 if role=='coast_wet' else .94
+            links.new(noise.outputs['Fac'],rough.inputs['Value']);links.new(rough.outputs['Result'],shader.inputs['Roughness'])
+        links.new(noise.outputs['Fac'],ramp.inputs[0]);links.new(ramp.outputs['Color'],shader.inputs['Base Color'])
     stamp_material(mat);return mat
 
 

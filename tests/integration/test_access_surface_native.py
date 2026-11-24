@@ -13,12 +13,13 @@ from building_creator.core.access_surface import KEY,profile
 class AccessSurfaceNative(unittest.TestCase):
     def setUp(self):
         import sys
+        self._prev_dev_regions=environment_runtime._development_regions
         self.out=Path(sys.argv[sys.argv.index('--')+1]);path=self.out.parent/'ui-industrial-use-295/Industrial.blend'
         bpy.ops.wm.open_mainfile(filepath=str(path));self.sc=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.sc;environment_runtime._development_regions=frozenset(('INDUSTRIAL',));self.env=load_environment(self.sc);self.city=load_city(self.sc)
         self.sid,site=next((k,s) for k,s in self.env.data['sites'].items() if min(p[0] for p in s['polygon'])>0);self.pid=site['parcel_id'];self.fid,f=next((k,v) for k,v in self.env.data['fences'].items() if v.get('parcel_id')==self.pid)
         s=self.sc.bc_environment;s.move_mode='ACCESS_SURFACE';s.move_parcel_id=self.pid;s.reconnect_site_id=self.sid;s.reconnect_gate_id=f['gate']['gate_id'];s.access_vehicle_width=3.2;s.access_vehicle_end=2;s.access_vehicle_transition=3.
 
-    def tearDown(self):parcel_movement.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):parcel_movement.cancel_all();environment_runtime._development_regions=getattr(self,'_prev_dev_regions',environment_runtime._development_regions)
     def raw(self):return [self.sc.get(k) for k in ('bc_environment_document','bc_environment_plan','bc_city_document','bc_city_plan')]
     def preview(self):
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.parcel_movement(action='PREVIEW'),self.sc.bc_environment.message);q=parcel_movement._drafts[self.sc.as_pointer()];self.assertFalse(q['blocked'],q['report']['reasons']);return q

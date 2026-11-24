@@ -37,9 +37,8 @@ def _district_options(s):
 def _input_signature(scene):
     from building_creator.core.values import digest
     s=scene.bc_environment
-    from building_creator.blender.environment_runtime import _development_regions
     green_values=_district_options(s)
-    return digest([s.start,s.development_kind,sorted(_development_regions),s.crossing_rule,green_values,s.size,s.seed,s.expression,s.roads,s.vegetation,s.buildings,
+    return digest([s.start,s.development_kind,s.crossing_rule,green_values,s.size,s.seed,s.expression,s.roads,s.vegetation,s.buildings,
                    s.starter_0,s.starter_1,s.starter_2,
                    s.ground.as_pointer() if s.ground else None,list(scene.cursor.location),scene.get('bc_city_document')])
 
@@ -126,7 +125,7 @@ def cancel_all():
 def _draw_preview():
     scene = bpy.context.scene
     value = _previews.get(scene.as_pointer())
-    if not value:
+    if not value or ('current' in value and not value['current']()):
         return
     import gpu
     from gpu_extras.batch import batch_for_shader
@@ -137,6 +136,8 @@ def _draw_preview():
     gpu.state.blend_set('ALPHA')
     try:
         value['batch'].draw(shader)
+        if value.get('stage')=='TRANSPORT_BLOCKOUT_PENDING' and 'first_native_draw' not in value:
+            value['first_native_draw']=time.perf_counter()
         if value.get('original_batch'):
             shader.uniform_float('color',(.15,.55,1.,1.));value['original_batch'].draw(shader)
         if value.get('invalid_batch'):
@@ -155,19 +156,15 @@ def _draw_preview():
 
 
 def _preview(scene, document, starters=(),prepared_plan=None):
-    global _handler
     if bpy.app.background:
         plan=prepared_plan or generator(document.building_id).generate(document,blockout=True)
         _previews[scene.as_pointer()]={'document':document,'blockout_plan':plan}
         return
-    from gpu_extras.batch import batch_for_shader
-    import gpu
     plan = prepared_plan or generator(document.building_id).generate(document, blockout=True)
     points = []
-    from building_creator.blender.environment_preview import lines
+    from building_creator.blender.environment_preview import component_lines
     for item in plan.components:
-        g = item.payload['geometry']
-        points.extend(lines(g))
+        points.extend(component_lines(item))
     if document.data.get('coasts'):
         from building_creator.core.frames import point
         for coast in document.data['coasts'].values():
@@ -175,20 +172,47 @@ def _preview(scene, document, starters=(),prepared_plan=None):
             normal=[-(b[1]-a[1])/length*sign,(b[0]-a[0])/length*sign];frame=document.data['frames'][coast['frame_id']]
             for distance in (0.,coast['beach_width'],-coast['shallow_width']):
                 points.extend(point(frame,[p[0]+normal[0]*distance,p[1]+normal[1]*distance,coast['level']+.02]) for p in (a,b))
-    from building_creator.core.city import footprint,corners
+    from building_creator.core.city import footprint
+    from building_creator.blender.environment_preview import building_box_lines
     for item in starters:
-        shape=footprint(item['blueprint'].to_dict()['parameters'])
-        lower=corners(item['placement'],shape);upper=[(x,y,z+shape['height']) for x,y,z in lower]
-        if item['placement'].get('frame_id'):
-            from building_creator.core.frames import point
-            frame=document.data['frames'][item['placement']['frame_id']];lower=[point(frame,p) for p in lower];upper=[point(frame,p) for p in upper]
-        for loop in (lower,upper):
-            for a,b in zip(loop,loop[1:]+loop[:1]):points.extend((a,b))
-        for a,b in zip(lower,upper):points.extend((a,b))
-    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
-    _previews[scene.as_pointer()] = {'document': document, 'batch': batch_for_shader(shader, 'LINES', {'pos': points})}
+        placement=item['placement']
+        frame=document.data['frames'][placement['frame_id']] if placement.get('frame_id') else None
+        points.extend(building_box_lines(placement,footprint(item['blueprint'].to_dict()['parameters']),frame))
+    _line_preview(scene,points,document=document)
+
+
+def _line_preview(scene,points,**fields):
+    global _handler
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    previous=_previews.get(scene.as_pointer())
+    batch=None
+    if ('document' in fields and previous and previous.get('stage')=='TRANSPORT_BLOCKOUT_PENDING'
+            and previous['current']()):
+        from building_creator.blender.village_blockout import segment_signature
+        submitted=segment_signature(previous['transport_points'])
+        observed=segment_signature(points)
+        matched=submitted==observed
+        fields['saved_blockout_receipt']=dict(source_sha256=previous['source_sha256'],submitted_sha256=submitted,
+            fresh_sha256=observed,first_native_draw=previous.get('first_native_draw'),matched=matched,
+            submitted_segments=len(previous['transport_points'])//2,fresh_segments=len(points)//2)
+        fields['saved_blockout_matched']=matched
+        previous['saved_blockout_matched']=matched
+        if matched:batch=previous['batch']
+    if batch is None:
+        shader=gpu.shader.from_builtin('UNIFORM_COLOR')
+        batch=batch_for_shader(shader,'LINES',{'pos':points})
+    value=dict(fields,batch=batch)
+    if fields.get('stage')=='TRANSPORT_BLOCKOUT_PENDING':
+        value['transport_points']=points
+    _previews[scene.as_pointer()]=value
     if _handler is None:
-        _handler = bpy.types.SpaceView3D.draw_handler_add(_draw_preview, (), 'WINDOW', 'POST_VIEW')
+        _handler=bpy.types.SpaceView3D.draw_handler_add(_draw_preview,(), 'WINDOW','POST_VIEW')
+    for window in bpy.context.window_manager.windows:
+        if window.scene==scene:
+            for area in window.screen.areas:
+                if area.type=='VIEW_3D':area.tag_redraw()
+    return value
 
 
 class BC_OT_environment(bpy.types.Operator):
@@ -225,16 +249,14 @@ class BC_OT_environment(bpy.types.Operator):
                 if decision['action'] not in ('CREATE','USE'):
                     raise ValueError('기존 지면을 보존합니다: '+', '.join(decision['labels'])+
                                      ' · 사용할 지면을 지정하세요. 범위 밖이면 지면 확장 또는 다른 지면 연결이 필요합니다.')
-                from building_creator.blender.environment_runtime import _development_regions
                 if settings.development_kind!='NONE':
-                    if settings.development_kind not in _development_regions:raise ValueError('일반 환경 활성화 게이트를 유지합니다. 명시적 개발 프로세스에서만 작성하세요.')
-                    if decision['action']!='CREATE':raise ValueError('개발 환경 초안은 지정·주변 기존 지면을 자동 교체하지 않습니다.')
+                    if decision['action']!='CREATE':raise ValueError('선택한 환경 초안은 지정·주변 기존 지면을 자동 교체하지 않습니다.')
                     from building_creator.blender.adapters.city import load_city
-                    if load_city(self._scene) is not None:raise ValueError('기존 도시 문서를 새 개발 환경으로 교체하지 않습니다. 별도 시험 장면을 사용하세요.')
+                    if load_city(self._scene) is not None:raise ValueError('기존 도시 문서를 새 환경으로 교체하지 않습니다. 새 장면을 사용하세요.')
                     green_values=_district_options(settings)
                     self._old=None;self._signature=_input_signature(self._scene);self._request=(settings.development_kind,size,settings.seed,settings.expression,origin,settings.crossing_rule,green_values)
-                    self._pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-development-recipe')
-                    self._task=runtime.monitor.begin(runtime.diagnostics().operation(),'비활성 개발 환경 준비',runtime.diagnostics());self._guard=runtime.MutationGuard();self._guard.__enter__();self._steps=self._development_preview();settings.busy=True;_active.add(self)
+                    self._pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-environment-recipe')
+                    self._task=runtime.monitor.begin(runtime.diagnostics().operation(),'환경 준비',runtime.diagnostics());self._guard=runtime.MutationGuard();self._guard.__enter__();self._steps=self._development_preview();settings.busy=True;_active.add(self)
                     if bpy.app.background:
                         for _ in self._steps:time.sleep(.001)
                         self._finish(context);return {'FINISHED'}
@@ -344,13 +366,13 @@ class BC_OT_environment(bpy.types.Operator):
             return doc,city,items,EnvironmentGenerator(_development_regions=(kind,)).generate(doc,blockout=True)
         future=self._pool.submit(prepare)
         while not future.done():
-            if self._task.cancelled.is_set():raise Cancelled('개발 환경 준비 취소')
-            yield 'PLAN'
-        if self._task.cancelled.is_set():raise Cancelled('개발 환경 준비 취소')
+            if self._task.cancelled.is_set():raise Cancelled('환경 준비 취소')
+            yield 'WAIT'
+        if self._task.cancelled.is_set():raise Cancelled('환경 준비 취소')
         if self._signature!=_input_signature(self._scene) or load_environment(self._scene) is not None:raise ValueError('환경 준비 중 원본·설정이 바뀌었습니다. 다시 미리보기하세요.')
         doc,city,items,plan=future.result();_preview(self._scene,doc,items,prepared_plan=plan)
         _previews[self._scene.as_pointer()].update(city=city,starters=items,input_hash=self._signature,development_kind=self._request[0])
-        self._task.finish('SUCCESS');self._scene.bc_environment.message='비활성 개발 환경 미리보기 · 지형·물·도로·식생은 확정에서 실제 실현'
+        self._task.finish('SUCCESS');self._scene.bc_environment.message='환경 미리보기 · 지형·물·도로·식생은 확정에서 실제 실현'
 
     def _run(self, settings):
         if self.action=='APPLY' and self._starters:
@@ -403,7 +425,7 @@ class BC_OT_environment(bpy.types.Operator):
                 self._task.report('COMPILE', label=item['name'])
                 future = self._pool.submit(BuildingService(None, runtime.diagnostics(),assets=assets,
                     asset_realizations=snapshots).prepare, blueprint)
-                while not future.done(): yield
+                while not future.done(): yield 'WAIT'
                 bp, plan, changes = future.result()
                 source = create_source(bp.building_id); self._created.append(bp.building_id)
                 yield from BuildingTransaction(BlenderExecutionAdapter(source), runtime.diagnostics()).execute_steps(
@@ -421,7 +443,7 @@ class BC_OT_environment(bpy.types.Operator):
         from building_creator.blender.environment_runtime import prepare_environment,remember
         previous_plan=load_environment_plan(self._scene)
         future = self._pool.submit(prepare_environment,env,self._old,previous_plan)
-        while not future.done(): yield
+        while not future.done(): yield 'WAIT'
         plan,planner = future.result()
         if self._task.cancelled.is_set(): raise Cancelled('환경 생성 취소')
         if city.data['designs'] or self.action=='APPLY' and getattr(self,'_development_start',False):
@@ -454,8 +476,12 @@ class BC_OT_environment(bpy.types.Operator):
         if event.type == 'ESC' and event.value == 'PRESS':
             self._task.request_cancel(); return {'RUNNING_MODAL'}
         if event.type != 'TIMER': return {'PASS_THROUGH'}
+        started = time.monotonic()
         try:
-            next(self._steps)
+            while True:
+                step = next(self._steps)
+                if step == 'WAIT' or time.monotonic() - started >= 0.04:
+                    break
         except StopIteration:
             self._finish(context); return {'FINISHED'}
         except Exception as exc:

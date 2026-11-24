@@ -1,11 +1,11 @@
-"""Inactive mountain recipe through existing terrain, roads and vegetation."""
+"""Mountain recipe through existing terrain, roads and vegetation."""
 import math,random
 from building_creator.core.environment import EnvironmentDocument,WATER_VERSION
 from building_creator.core.values import stable_id,seed_for
 
 
 def mountain(*,size=128.,seed=42,expression='ANIME'):
-    if type(size) not in (int,float) or not math.isfinite(size) or not 96<=size<=256:raise ValueError('개발 산악 범위는 96–256m입니다.')
+    if type(size) not in (int,float) or not math.isfinite(size) or not 96<=size<=256:raise ValueError('산악 범위는 96–256m입니다.')
     if type(seed) is not int or expression not in ('ANIME','REALISTIC'):raise ValueError('지원 산악 표현과 정수 시드를 명시하세요.')
     env=EnvironmentDocument();d=env.to_dict();owner=env.building_id;gid=stable_id('gnd',owner,'mountain/ground');rid=stable_id('region',owner,'mountain/region');fid=stable_id('frame',owner,'mountain/frame')
     scope={'owner_id':owner,'frame_id':fid};bounds=[-size/2,-size/2,size/2,size/2]

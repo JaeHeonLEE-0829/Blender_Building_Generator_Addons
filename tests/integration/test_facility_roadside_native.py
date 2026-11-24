@@ -10,8 +10,9 @@ from building_creator.blender.village_runtime import inventory,commit_steps
 
 class FacilityRoadsideNative(unittest.TestCase):
  def setUp(self):
+  self._prev_dev_regions=environment_runtime._development_regions
   self.out=Path(sys.argv[sys.argv.index('--')+1]);bpy.ops.wm.open_mainfile(filepath=str(self.out.parent/'ui-industrial-service-reverse-307/Reverse.blend'));self.sc=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.sc;environment_runtime._development_regions=frozenset(('INDUSTRIAL',));self.env=load_environment(self.sc);self.city=load_city(self.sc);self.rid=next(iter(self.env.data['roads']));road=self.env.data['roads'][self.rid];s=self.sc.bc_environment;s.facility_action='CREATE';s.facility_kind='SIGN_SPEED';s.facility_region_id=road['region_id'];s.facility_mount_mode='ROADSIDE';s.facility_road_id=self.rid;s.facility_segment_id=road['segment_ids'][0];s.facility_surface_side='RIGHT';s.facility_surface_station=10.;s.facility_surface_inset=2.5;s.facility_surface_facing='OPPOSITE';s.facility_sign_rule='KR';s.facility_sign_travel='FORWARD';s.facility_sign_junction_id='';s.facility_sign_crossing_id='';s.facility_sign_exit_road_id='';s.facility_sign_speed=30
- def tearDown(self):facilities.cancel_all();environment_runtime._development_regions=frozenset()
+ def tearDown(self):facilities.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
  def raw(self):return [self.sc.get(k) for k in ('bc_environment_document','bc_environment_plan','bc_city_document','bc_city_plan')]
  def preview(self):
   self.assertEqual({'FINISHED'},bpy.ops.building_creator.facility_edit(action='PREVIEW'),self.sc.bc_environment.message);q=facilities._drafts[self.sc.as_pointer()]['proposal'];self.assertFalse(q['blocked'],q['report']['reasons']);return q

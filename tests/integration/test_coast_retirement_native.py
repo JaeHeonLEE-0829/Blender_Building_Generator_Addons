@@ -15,7 +15,8 @@ E=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compos
 
 class CoastRetirementNative(unittest.TestCase):
     modes=(False,True)
-    def tearDown(self):environment_runtime._development_regions=frozenset()
+    def setUp(self):self._prev_dev_regions=environment_runtime._development_regions
+    def tearDown(self):environment_runtime._development_regions=self._prev_dev_regions
     def opened(self):
         bpy.ops.wm.open_mainfile(filepath=str(E/'ui-coast-villages-275/Coastal-villages.blend'));sc=bpy.data.scenes['Sea isolated development'];self.assertEqual(sc,bpy.context.scene);environment_runtime._development_regions=frozenset(('SEA','GREEN'));e=load_environment(sc);c=load_city(sc);cid=next(iter(e.data['coasts']));v=e.data['coasts'][cid]['owner_id'];return sc,e,c,cid,v
     def state(self,sc,e):return (tuple(sc.get(k) for k in ('bc_environment_document','bc_environment_plan','bc_city_document','bc_city_plan')),inventory(),EnvironmentAdapter(sc).snapshot_signature(e.building_id))

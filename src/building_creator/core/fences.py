@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from building_creator.core.values import stable_id,digest,validate_id
 from building_creator.core.regions import area,overlap,on,cross
 from building_creator.core.parcels import contains_polygon,root,world_polygon
-from building_creator.core.frames import point
+from building_creator.core.frames import point,forward_projection,inverse_projection
 
 VERSION='1.10.0'
 INTEGRAL_VERSION='1.49.0'
@@ -125,21 +125,93 @@ def support_token(d,f):
         return token(d,f)
     return _support_token(d,f)
 
-def _support_token(d,f):
+def _support_token(d,f,bounds_cache=None):
     """Only physical dependencies near this attachment; no metadata or diagnostics."""
-    pid=f['parcel_id'];p=d['parcels'][pid];gid=root(d,p['ground_id']);g=d['grounds'][gid];frame=d['frames'][p['frame_id']]
-    bounds=[min(v[i] for v in p['polygon']) for i in (0,1)]+[max(v[i] for v in p['polygon']) for i in (0,1)]
-    def near(item,poly,margin):
-        other=d['frames'][item['frame_id']];poly=[point(frame,point(other,v),inverse=True) for v in poly]
-        return all(max(v[i] for v in poly)+margin>=bounds[i] and min(v[i] for v in poly)-margin<=bounds[i+2] for i in (0,1))
-    roads=[(k,{v:r.get(v) for v in ('points','surface_version','blend')},r['width']/2+r.get('sidewalk',0)) for k,r in sorted(d['roads'].items()) if root(d,r['ground_id'])==gid and near(r,r['points'],r['width']/2+r.get('sidewalk',0)+r.get('blend',3))]
+    from building_creator.core.environment import SpatialIndex
     from building_creator.core.access_surface import KEY as ACCESS_SURFACE,profile,physical
     from building_creator.core.industrial_service import physical as service_physical,KEY as SERVICE_CONNECTION
-    sites=[(k,{**{v:s.get(v) for v in ('polygon','height','access','blend')},**({'access_terrain_start':s['access_terrain_start']} if 'access_terrain_start' in s else {}),**({ACCESS_SURFACE:physical(s)} if profile(s) is not None else {}),**({SERVICE_CONNECTION:service_physical(d,k)} if service_physical(d,k) else {})}) for k,s in sorted(d['sites'].items()) if root(d,s['ground_id'])==gid and near(s,s['polygon']+s.get('access',[]),max(3,s.get('blend',3))+2)]
-    strokes=[s for s in d['strokes'] if root(d,s['ground_id'])==gid]
-    physical={k:v for k,v in g.items() if k not in (*FLAGS,'extensions','name','owner_id','frame_id')}
-    junctions=[j for _,j in sorted(d.get('road_junctions',{}).items()) if any(m['road_id'] in {r[0] for r in roads} for m in j['members'])]
-    return digest([physical,roads,sites,strokes,junctions])
+    pid=f['parcel_id'];p=d['parcels'][pid];pfid=p['frame_id'];frame=d['frames'][pfid]
+    bounds=[min(v[i] for v in p['polygon']) for i in (0,1)]+[max(v[i] for v in p['polygon']) for i in (0,1)]
+    if bounds_cache is not None:
+        roots=bounds_cache.setdefault(('_roots',),{})
+        def ground_of(g_id):
+            res=roots.get(g_id)
+            if res is None:res=root(d,g_id);roots[g_id]=res
+            return res
+        fwd_map=bounds_cache.setdefault(('_fwd',),{})
+        inv_map=bounds_cache.setdefault(('_inv',),{})
+        def fwd_of(fid):
+            fn=fwd_map.get(fid)
+            if fn is None:fn=forward_projection(d['frames'][fid]);fwd_map[fid]=fn
+            return fn
+        def inv_of(fid):
+            fn=inv_map.get(fid)
+            if fn is None:fn=inverse_projection(d['frames'][fid]);inv_map[fid]=fn
+            return fn
+        gid=ground_of(p['ground_id']);g=d['grounds'][gid]
+        rkey=('_roads_idx',gid,pfid)
+        road_idx=bounds_cache.get(rkey)
+        if road_idx is None:
+            inv=inv_of(pfid);road_idx=SpatialIndex()
+            for k,r in d['roads'].items():
+                if ground_of(r['ground_id'])!=gid:continue
+                fwd=fwd_of(r['frame_id'])
+                poly=[inv(fwd(v)) for v in r['points']]
+                margin=r['width']/2+r.get('sidewalk',0)+r.get('blend',3)
+                road_idx.insert(k,(min(v[0] for v in poly)-margin,min(v[1] for v in poly)-margin,
+                                   max(v[0] for v in poly)+margin,max(v[1] for v in poly)+margin))
+            bounds_cache[rkey]=road_idx
+        skey=('_sites_idx',gid,pfid)
+        site_idx=bounds_cache.get(skey)
+        if site_idx is None:
+            inv=inv_of(pfid);site_idx=SpatialIndex()
+            for k,s in d['sites'].items():
+                if ground_of(s['ground_id'])!=gid:continue
+                fwd=fwd_of(s['frame_id'])
+                poly=[inv(fwd(v)) for v in s['polygon']+s.get('access',[])]
+                margin=max(3,s.get('blend',3))+2
+                site_idx.insert(k,(min(v[0] for v in poly)-margin,min(v[1] for v in poly)-margin,
+                                   max(v[0] for v in poly)+margin,max(v[1] for v in poly)+margin))
+            bounds_cache[skey]=site_idx
+        road_keys=road_idx.query(bounds)
+        site_keys=site_idx.query(bounds)
+        stkey=('_strokes',gid)
+        strokes=bounds_cache.get(stkey)
+        if strokes is None:
+            strokes=[s for s in d['strokes'] if ground_of(s['ground_id'])==gid]
+            bounds_cache[stkey]=strokes
+        jkey=('_j_by_road',)
+        j_by_road=bounds_cache.get(jkey)
+        if j_by_road is None:
+            j_by_road={}
+            for jid,j in d.get('road_junctions',{}).items():
+                for m in j['members']:j_by_road.setdefault(m['road_id'],[]).append(jid)
+            bounds_cache[jkey]=j_by_road
+        jids=sorted(set().union(*(j_by_road.get(k,()) for k in road_keys))) if road_keys else ()
+        junctions=[d['road_junctions'][jid] for jid in jids]
+    else:
+        gid=root(d,p['ground_id']);g=d['grounds'][gid]
+        inv=inverse_projection(frame);fwd_map={}
+        def fwd_of(fid):
+            fn=fwd_map.get(fid)
+            if fn is None:fn=forward_projection(d['frames'][fid]);fwd_map[fid]=fn
+            return fn
+        def near(item,poly,margin):
+            fwd=fwd_of(item['frame_id']);pts=[inv(fwd(v)) for v in poly]
+            box=[min(v[i] for v in pts) for i in (0,1)]+[max(v[i] for v in pts) for i in (0,1)]
+            return all(box[i+2]+margin>=bounds[i] and box[i]-margin<=bounds[i+2] for i in (0,1))
+        road_keys=[k for k,r in sorted(d['roads'].items()) if root(d,r['ground_id'])==gid and near(r,r['points'],r['width']/2+r.get('sidewalk',0)+r.get('blend',3))]
+        site_keys=[k for k,s in sorted(d['sites'].items()) if root(d,s['ground_id'])==gid and near(s,s['polygon']+s.get('access',[]),max(3,s.get('blend',3))+2)]
+        strokes=[s for s in d['strokes'] if root(d,s['ground_id'])==gid]
+        road_set=set(road_keys)
+        junctions=[j for _,j in sorted(d.get('road_junctions',{}).items()) if any(m['road_id'] in road_set for m in j['members'])]
+    roads=[(k,{v:r.get(v) for v in ('points','surface_version','blend')},r['width']/2+r.get('sidewalk',0)) for k in road_keys for r in (d['roads'][k],)]
+    sites=[]
+    for k in site_keys:
+        s=d['sites'][k];svc=service_physical(d,k)
+        sites.append((k,{**{v:s.get(v) for v in ('polygon','height','access','blend')},**({'access_terrain_start':s['access_terrain_start']} if 'access_terrain_start' in s else {}),**({ACCESS_SURFACE:physical(s)} if profile(s) is not None else {}),**({SERVICE_CONNECTION:svc} if svc else {})}))
+    physical_ground={k:v for k,v in g.items() if k not in (*FLAGS,'extensions','name','owner_id','frame_id')}
+    return digest([physical_ground,roads,sites,strokes,junctions])
 
 def access(d,f,parts,*,measure=False):
     gate=f.get('gate')
@@ -185,13 +257,32 @@ def access(d,f,parts,*,measure=False):
     part['clearance_polygon']=corners
 
 def collisions(d,f,parts):
-    from building_creator.core.environment import polygon_distance
+    return _collisions(d,f,parts,{})
+
+def _collisions(d,f,parts,by_frame):
+    from bisect import bisect_left,bisect_right
+    from building_creator.core.environment import polygon_distance,SpatialIndex
     from building_creator.core.vegetation import rows,plant_radius
+    from building_creator.core.fence_assets import KEY as FENCE_ASSETS
+    from building_creator.core.shared_fences import contains as shared_contains
     p=d['parcels'][f['parcel_id']];frame=d['frames'][f['frame_id']]
     # One synchronous pure check: the same pad/path/plant must not be
-    # transformed again for every panel. Keep the original part/site/row
-    # order and perform every narrow-phase check; no cache survives this call.
-    site_polygons={};site_paths={};plant_rows=None;plant_points={}
+    # transformed again for every panel. Keep deterministic candidate order
+    # and perform every narrow-phase check; no cache survives this call.
+    state=by_frame.setdefault(f['frame_id'],{})
+    roots=by_frame.setdefault('_roots',{})
+    fwd_map=by_frame.setdefault('_fwd',{})
+    def ground_of(g_id):
+        res=roots.get(g_id)
+        if res is None:res=root(d,g_id);roots[g_id]=res
+        return res
+    def fwd_of(fid):
+        fn=fwd_map.get(fid)
+        if fn is None:fn=forward_projection(d['frames'][fid]);fwd_map[fid]=fn
+        return fn
+    inv=state.get('inv')
+    if inv is None:inv=inverse_projection(frame);state['inv']=inv
+    gid=ground_of(f['ground_id'])
     def prepared(poly):
         from building_creator.core.regions import triangles
         # Keep the original triangulation/error check even for a remote pad.
@@ -201,39 +292,76 @@ def collisions(d,f,parts):
     def hits(poly,lo,hi,target):
         other,a,b=target
         return not any(hi[i]<a[i] or b[i]<lo[i] for i in (0,1)) and overlap(poly,other)>1e-7
+    pad_key=('pad_index',gid)
+    pad_bundle=state.get(pad_key)
+    if pad_bundle is None:
+        pad_index=SpatialIndex();site_polygons={};ground_sites=[]
+        for sid,s in d['sites'].items():
+            if ground_of(s['ground_id'])!=gid:continue
+            ground_sites.append((sid,s))
+            sfwd=fwd_of(s['frame_id'])
+            target=prepared([inv(sfwd(q)) for q in s['polygon']])
+            site_polygons[sid]=target
+            pad_index.insert(sid,(target[1][0],target[1][1],target[2][0],target[2][1]))
+        pad_bundle=(pad_index,site_polygons,ground_sites)
+        state[pad_key]=pad_bundle
+    pad_index,site_polygons,ground_sites=pad_bundle
+    path_key=('path_index',gid)
+    def get_paths():
+        bundle=state.get(path_key)
+        if bundle is None:
+            path_index=SpatialIndex();site_paths={}
+            from building_creator.core.access_surface import profile
+            for sid,s in ground_sites:
+                sfwd=fwd_of(s['frame_id'])
+                if profile(s) is not None:
+                    from building_creator.core.access import clearance
+                    from building_creator.core.vehicle_entry import derived
+                    entry=derived(d,s);polygons=clearance(s)+([entry['paving_polygon']] if entry else [])
+                    corridors=[prepared([inv(sfwd(q)) for q in poly]) for poly in polygons]
+                else:
+                    path=[inv(sfwd(q)) for q in s.get('access',[])]
+                    corridors=[prepared(rectangle(a,b,1.05)) for a,b in zip(path,path[1:]) if math.dist(a[:2],b[:2])>1e-8]
+                site_paths[sid]=corridors
+                if corridors:
+                    path_index.insert(sid,(min(c[1][0] for c in corridors),min(c[1][1] for c in corridors),
+                                           max(c[2][0] for c in corridors),max(c[2][1] for c in corridors)))
+            bundle=(path_index,site_paths)
+            state[path_key]=bundle
+        return bundle
+    copied_panels=f.get('extensions',{}).get(FENCE_ASSETS,{}).get('panels',{})
+    gate_site_id=f.get('gate',{}).get('site_id')
     for v in parts:
         poly=v.get('clearance_polygon',v['footprint']);lo=[min(q[i] for q in poly) for i in (0,1)];hi=[max(q[i] for q in poly) for i in (0,1)]
-        from building_creator.core.shared_fences import contains as shared_contains
         if not (shared_contains(d,f,poly) if f.get('shared') else contains_polygon(p['polygon'],poly)):raise ValueError('담장 부품·통과 여유가 필지 범위 밖입니다: '+v['part_id'])
-        for sid,s in d['sites'].items():
-            if root(d,s['ground_id'])!=root(d,f['ground_id']):continue
-            if sid not in site_polygons:site_polygons[sid]=prepared([point(frame,q,inverse=True) for q in world_polygon(d,s)])
-            target=site_polygons[sid]
-            if hits(poly,lo,hi,target):raise ValueError('담장·대문 통과 여유가 보호 대지와 충돌합니다: '+sid+' / '+v['part_id'])
+        pbox=(lo[0],lo[1],hi[0],hi[1])
+        pad_cands=pad_index.query(pbox)
+        copied_gate=v['role'] in ('SWING','SLIDE') and v['part_id'] in copied_panels
+        check_corridor=v['role'] not in ('SWING','SLIDE') or copied_gate
+        if check_corridor:
+            path_index,site_paths=get_paths()
+            path_cands=path_index.query(pbox)
+            cands=sorted(set(pad_cands)|set(path_cands)) if path_cands else pad_cands
+        else:
+            cands=pad_cands
+        for sid in cands:
+            if hits(poly,lo,hi,site_polygons[sid]):raise ValueError('담장·대문 통과 여유가 보호 대지와 충돌합니다: '+sid+' / '+v['part_id'])
             # Gate leaves reserve motion beside the access. Every solid fence
             # part must leave the established 2.1m access corridor unobstructed.
-            from building_creator.core.fence_assets import KEY as FENCE_ASSETS
-            copied_gate=v['role'] in ('SWING','SLIDE') and v['part_id'] in f.get('extensions',{}).get(FENCE_ASSETS,{}).get('panels',{})
-            if v['role'] not in ('SWING','SLIDE') or (copied_gate and sid!=f.get('gate',{}).get('site_id')):
-                if sid not in site_paths:
-                    path=[point(frame,point(d['frames'][s['frame_id']],q),inverse=True) for q in s.get('access',[])]
-                    from building_creator.core.access_surface import profile
-                    if profile(s) is not None:
-                        from building_creator.core.access import clearance
-                        from building_creator.core.vehicle_entry import derived
-                        entry=derived(d,s);polygons=clearance(s)+([entry['paving_polygon']] if entry else [])
-                        site_paths[sid]=[prepared([point(frame,point(d['frames'][s['frame_id']],q),inverse=True) for q in poly]) for poly in polygons]
-                    else:site_paths[sid]=[prepared(rectangle(a,b,1.05)) for a,b in zip(path,path[1:]) if math.dist(a[:2],b[:2])>1e-8]
-                path=site_paths[sid]
-                if any(hits(poly,lo,hi,corridor) for corridor in path):raise ValueError('담장이 기존 진입로 통과 공간을 막습니다: '+sid+' / '+v['part_id'])
-        if plant_rows is None:
-            plant_rows=[(kind,row,d['frames'][settings['frame_id']]) for settings in d['vegetation'].values() for kind,row in rows(settings)]
-        for index,(kind,row,other) in enumerate(plant_rows):
-            if index not in plant_points:
-                q=point(frame,point(other,row[:3]),inverse=True);radius=plant_radius(kind,row[3])
-                plant_points[index]=(q,radius)
-            q,radius=plant_points[index]
+            if v['role'] not in ('SWING','SLIDE') or (copied_gate and sid!=gate_site_id):
+                if any(hits(poly,lo,hi,corridor) for corridor in site_paths.get(sid,())):raise ValueError('담장이 기존 진입로 통과 공간을 막습니다: '+sid+' / '+v['part_id'])
+        def test(q,radius,row):
             if all(lo[i]-radius<q[i]<hi[i]+radius for i in (0,1)) and polygon_distance(*q[:2],poly)<radius-1e-6:raise ValueError('담장·대문 여유가 기존 식생과 충돌합니다: '+str(row[6] if len(row)>6 else digest(row)))
+        if 'plants' not in state:
+            entries=[]
+            for settings in d['vegetation'].values():
+                vfwd=fwd_of(settings['frame_id'])
+                for kind,row in rows(settings):
+                    q=inv(vfwd(row[:3]));radius=plant_radius(kind,row[3]);test(q,radius,row);entries.append((q,radius,row))
+            order=sorted(range(len(entries)),key=lambda i:entries[i][0][0]);state['plants']=(entries,order,[entries[i][0][0] for i in order],max((r for _,r,_ in entries),default=0))
+        else:
+            entries,order,xs,r=state['plants'];left=bisect_left(xs,lo[0]-r);right=bisect_right(xs,hi[0]+r)
+            for index in sorted(i for i in order[left:right] if lo[1]-r<=entries[i][0][1]<=hi[1]+r):test(*entries[index])
 
 def validate(document):
     if document._local or not document.data.get('fences'):return
@@ -248,17 +376,22 @@ def _validated(raw):
     _validate(SimpleNamespace(data=json.loads(raw),_local=False))
 
 def _validate(document):
+    from building_creator.core.environment import version_at_least,SpatialIndex,bounds_of
     d=document.data
     if document._local:return
-    fences=d.get('fences',{});seen=set()
-    if fences and d['version'] not in (VERSION,'1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0',INTEGRAL_VERSION):raise ValueError('담장에는 명시적인 Environment 1.10 전환이 필요합니다.')
+    fences=d.get('fences',{});seen=set();support_bounds={};collision_frames={};parcel_polygons={};parcel_index=None;fwd_frames={}
+    def fwd_of(fid):
+        fn=fwd_frames.get(fid)
+        if fn is None:fn=forward_projection(d['frames'][fid]);fwd_frames[fid]=fn
+        return fn
+    if fences and not version_at_least(d['version'],VERSION):raise ValueError('담장에는 명시적인 Environment 1.10 전환이 필요합니다.')
     for fid,f in fences.items():
         validate_id(fid,'fenc')
         if any(e.get('joint_style')=='INTEGRAL' for e in f['edges'].values()) and d['version']!=INTEGRAL_VERSION:
             raise ValueError('일체형 지주 패널에는 명시적인 Environment 1.49 전환이 필요합니다.')
         if f.get('shared'):
             from building_creator.core.shared_fences import validate as validate_shared
-            validate_shared(d,fid,f)
+            validate_shared(d,fid,f,bounds_cache=support_bounds)
             from building_creator.core.fence_assets import checked
             checked(f,layout(d,f));continue
         p=d.get('parcels',{}).get(f['parcel_id'])
@@ -268,15 +401,25 @@ def _validate(document):
         seen.add(f['parcel_id'])
         if any(f[k]!=p[k] for k in ('frame_id','owner_id','ground_id','region_id')):raise ValueError('담장 소유권·프레임·지면·구역 참조가 일치하지 않습니다.')
         ordered_edges(p,f)
+        pt_index={k:idx for idx,k in enumerate(p['point_ids'])}
+        fwd=fwd_of(f['frame_id'])
         for eid,e in f['edges'].items():
             validate_id(eid,'fed')
             if e['kit'] not in ('CONCRETE','METAL','WOOD') or e['material'] not in ('LIGHT','DARK','RED') or e['mode'] not in ('FOLLOW','STEP') or not .5<=e['height']<=2 or not .15<=e['inset']<=2:raise ValueError('담장 키트·재질·높이(0.5–2m)·이격(0.15–2m)·경사 구성이 범위 밖입니다.')
             if e['omitted']:continue
-            a,b=[p['polygon'][p['point_ids'].index(k)] for k in e['points']]
-            wa,wb=[point(frame,q) for frame in [d['frames'][f['frame_id']]] for q in (a,b)]
-            for pid,other in d['parcels'].items():
+            a,b=p['polygon'][pt_index[e['points'][0]]],p['polygon'][pt_index[e['points'][1]]]
+            wa,wb=fwd(a),fwd(b)
+            if parcel_index is None:
+                parcel_index=SpatialIndex()
+                for pid,other in d['parcels'].items():
+                    ofwd=fwd_of(other['frame_id'])
+                    poly=[ofwd(q) for q in other['polygon']]
+                    parcel_polygons[pid]=poly
+                    parcel_index.insert(pid,bounds_of(poly,1e-3))
+            ebox=(min(wa[0],wb[0])-1e-3,min(wa[1],wb[1])-1e-3,max(wa[0],wb[0])+1e-3,max(wa[1],wb[1])+1e-3)
+            for pid in parcel_index.query(ebox):
                 if pid==f['parcel_id']:continue
-                poly=world_polygon(d,other)
+                poly=parcel_polygons[pid]
                 for x,y in zip(poly,poly[1:]+poly[:1]):
                     if abs(cross(wa,wb,x))<1e-7 and abs(cross(wa,wb,y))<1e-7:
                         axis=max(range(2),key=lambda k:abs(wb[k]-wa[k]))
@@ -284,12 +427,12 @@ def _validate(document):
         if f.get('gate'):
             gate=f['gate'];validate_id(gate['gate_id'],'gate')
             if gate['kind'] not in ('SWING','SLIDE') or not 2.1<=gate['width']<=4 or not .05<=gate['position']<=.95:raise ValueError('대문 폭은 2.1–4m, 구간 위치는 0.05–0.95입니다.')
-        if f['support_token']!=support_token(d,f):raise ValueError('담장 접지·보호 높이 의존성이 변경됩니다. 먼저 담장을 명시적으로 제거/다시 연결하세요: '+fid)
+        if f['support_token']!=_support_token(d,f,support_bounds):raise ValueError('담장 접지·보호 높이 의존성이 변경됩니다. 먼저 담장을 명시적으로 제거/다시 연결하세요: '+fid)
         parts=layout(d,f);access(d,f,parts)
         validate_parts(f,parts)
         from building_creator.core.fence_assets import checked
         checked(f,parts,allow_seam=True)
-        collisions(d,f,parts)
+        _collisions(d,f,parts,collision_frames)
     from building_creator.core.fence_asset_seams import validate as validate_asset_seams
     validate_asset_seams(d)
 

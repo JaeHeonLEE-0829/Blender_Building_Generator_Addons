@@ -1,7 +1,10 @@
 """Immutable curve support index; identical ordered triangle/edge arithmetic."""
+from contextlib import contextmanager
 from functools import lru_cache
-import heapq,json,math
+import heapq,json,math,threading
 from building_creator.core.values import canonical_json
+
+_local=threading.local()
 
 
 def key(road):
@@ -22,7 +25,7 @@ def _tree(items):
     return bounds,None,_tree(ordered[:half]),_tree(ordered[half:])
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=256)
 def profile(serialized):
     from building_creator.core.roads import bands
     values=[]
@@ -37,7 +40,35 @@ def profile(serialized):
             a,b,c=[q[j] for j in ids];den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
             if abs(den)>=1e-12:triangles.append((a,b,c,den))
         values.append((i,bounds,q,tuple(triangles)))
-    return _tree(values)
+    return _tree(values) if values else None
+
+
+@contextmanager
+def support_session():
+    """Scope an immutable id(road)->tree lookup to one synchronous batch call."""
+    previous=getattr(_local,'support_cache',None)
+    if previous is not None:
+        yield previous
+        return
+    cache={}
+    _local.support_cache=cache
+    try:
+        yield cache
+    finally:
+        _local.support_cache=None
+
+
+def _tree_for_road(road):
+    cache=getattr(_local,'support_cache',None)
+    if cache is not None:
+        rid=id(road)
+        entry=cache.get(rid)
+        if entry is not None and entry[0] is road:
+            return entry[1]
+        tree=profile(key(road))
+        cache[rid]=(road,tree)
+        return tree
+    return profile(key(road))
 
 
 def _inside(bounds,x,y):return bounds[0]<=x<=bounds[2] and bounds[1]<=y<=bounds[3]
@@ -55,9 +86,10 @@ def _lower(bounds,x,y):
     return math.hypot(max(bounds[0]-x,0,x-bounds[2]),max(bounds[1]-y,0,y-bounds[3]))
 
 
-def support(road,x,y):
+def support_from_tree(tree,x,y):
+    if tree is None:return float('inf'),0.
     from building_creator.core.environment import segment_distance
-    tree=profile(key(road));candidates=[];_candidates(tree,x,y,candidates)
+    candidates=[];_candidates(tree,x,y,candidates)
     for item in sorted(candidates,key=lambda item:item[0]):
         for a,b,c,den in item[3]:
             u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den;v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den
@@ -78,3 +110,7 @@ def support(road,x,y):
                 distance,t=segment_distance(x,y,a,b);rank=4*i+j
                 if (distance,rank)<(nearest[0],nearest[2]):nearest=(distance,a[2]+t*(b[2]-a[2]),rank)
     return nearest[:2]
+
+
+def support(road,x,y):
+    return support_from_tree(_tree_for_road(road),x,y)

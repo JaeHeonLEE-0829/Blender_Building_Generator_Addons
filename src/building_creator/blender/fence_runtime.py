@@ -208,10 +208,10 @@ def prepare(scene,p,signature,settings):
         observed(scene,env,city,observe_report,protected)
         if p['blocked']:return p
         plan,_=prepare_environment(p['environment'],env,old_plan)
-        changed={e.component_id for e in plan.components if e.component_id not in old_plan.by_id or e.hash!=old_plan.by_id[e.component_id].hash}
-        removed=set(old_plan.by_id)-set(plan.by_id)
+        changed={e.component_id for e in plan.components if e.component_id not in old_plan.component_index or e.hash!=old_plan.component_index[e.component_id].hash}
+        removed=set(old_plan.component_index)-set(plan.component_index)
         for cid in changed|removed:
-            entry=plan.by_id.get(cid) or old_plan.by_id[cid]
+            entry=plan.component_index.get(cid) or old_plan.component_index[cid]
             if entry.component['semantic'] not in allowed:raise ValueError('담장 범위 밖의 기존 환경 형상이 달라집니다: '+entry.component['semantic'])
         observed(scene,env,city,observe_report,changed|removed|protected)
         for obj in EnvironmentAdapter(scene).objects(env.building_id):

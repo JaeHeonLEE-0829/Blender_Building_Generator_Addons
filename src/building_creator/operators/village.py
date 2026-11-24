@@ -18,6 +18,60 @@ _save_workers=set()
 _backup_reviews={}
 
 
+def _draw_scene_connections(layout,data,vid,*,moving):
+    """Report only explicit memberships. Never infer a road from an unknown link."""
+    from building_creator.core.road_connections import known
+    road_ids=[];unknown=False
+    for cid,link in sorted(data.get('connections',{}).items()):
+        if not isinstance(link,dict) or vid not in link.get('village_ids',[]):continue
+        if not known(link):
+            layout.label(text='미지원 장면 연결 · 자동 해제 불가: '+cid,icon='ERROR')
+            unknown=True;continue
+        road_ids.append(cid)
+        layout.label(text=('이동 차단 · 장면 도로 연결: ' if moving else '장면 도로 연결: ')+cid,icon='LINKED')
+        layout.label(text='연결 도로: '+str(link.get('road_id')))
+        for other in sorted(set(link['village_ids'])-{vid}):layout.label(text='연결된 다른 마을: '+other)
+        for endpoint in link.get('endpoints',[]):
+            layout.label(text=('연결된 끝점: ' if moving else '원래 도로 유지 · 끝 마감 변경: ')+str(endpoint.get('road_id'))+' / '+str(endpoint.get('point_id')))
+    return road_ids,unknown
+
+
+def _import_selection(scene):
+    settings=scene.bc_environment
+    ground=settings.ground
+    return (tuple(scene.cursor.location),settings.village_ground_mode,
+            ground.session_uid if ground is not None else None,settings.ground_requested)
+
+
+def _scene_documents(scene):
+    return scene.get('bc_environment_document'),scene.get('bc_city_document')
+
+
+def _read_outlines(path,expected,origin,yaw,raw_documents):
+    from building_creator.blender.persistence.villages import read_transport
+    from building_creator.blender.environment_preview import import_building_outlines
+    stamp=_source_stamp(path)
+    preset,binding=read_transport(path,expected)
+    outlines=import_building_outlines(preset,origin,yaw)
+    if _source_stamp(path)!=stamp:raise ValueError('읽는 동안 마을 원본이 변경됐습니다.')
+    from building_creator.blender.village_blockout import complete_points
+    points=complete_points(preset,raw_documents,origin,yaw,outlines)
+    return preset,binding,outlines,stamp,points
+
+
+def _source_stamp(path):
+    try:
+        st=Path(path).stat()
+        return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns
+    except OSError:
+        return None
+
+
+def _load_import_destination(raw):
+    env,city=raw
+    return EnvironmentDocument.loads(env) if env else None,CityDocument.loads(city) if city else CityDocument()
+
+
 def _utility_signature(environment,vid):
     from building_creator.core.values import digest
     records=[]
@@ -46,6 +100,8 @@ class BC_OT_village(bpy.types.Operator):
     directory:bpy.props.StringProperty(subtype='DIR_PATH')
     expected_file_hash:bpy.props.StringProperty(options={'HIDDEN'})
     filter_glob:bpy.props.StringProperty(default='*.json',options={'HIDDEN'})
+    remove_owned_attachments:bpy.props.BoolProperty(name='표시된 소유 시설·담장·대문 함께 제거',default=False,
+        options={'SKIP_SAVE'},description='이 마을의 개별 시설·담장만 대상으로 합니다. 전선·공유 담장·보존 이력은 별도로 확인합니다')
     remove_terrain:bpy.props.BoolProperty(name='이 마을 전용 지형도 제거',default=False)
     remove_internal_utility:bpy.props.BoolProperty(name='표시된 이 마을 전신주와 내부 전선도 제거',default=False,description='다른 마을의 전신주는 유지합니다. 잠금·수정·부착물은 차단합니다')
     disconnect_cross_utility:bpy.props.BoolProperty(name='표시된 마을 간 전선 연결도 해제',default=False,description='장면 소유 전선만 해제하고 다른 마을의 전신주와 시설은 유지합니다')
@@ -56,6 +112,8 @@ class BC_OT_village(bpy.types.Operator):
     expected_removal_documents:bpy.props.StringProperty(options={'HIDDEN','SKIP_SAVE'})
     expected_group_documents:bpy.props.StringProperty(options={'HIDDEN','SKIP_SAVE'})
     show_bridge_targets:bpy.props.BoolProperty(name='교량·기초·도로·수계 대상 ID',default=False,options={'SKIP_SAVE'})
+    include_blockout:bpy.props.BoolProperty(name='빠른 전체 미리보기 데이터 포함',default=True,
+        description='지원되는 자체 지형 마을의 전체 윤곽을 함께 저장합니다. 가져올 때 현재 장면 결과와 비교합니다')
     include_connections:bpy.props.BoolProperty(name='선택 마을 내부의 장면 소유 전선도 포함',default=False,description='양 끝이 선택 마을에 속한 연결을 포함합니다. 다른 마을 연결은 별도 보관 선택이 필요합니다')
     include_cross_utility:bpy.props.BoolProperty(name='마을 간 전선의 원래 장면 복구 기록 포함',default=False,description='선택 마을과 다른 마을을 잇는 전선 ID·포트를 보존합니다. 다른 장면으로 자동 연결하지 않습니다')
     include_cross_roads:bpy.props.BoolProperty(name='마을 간 도로의 원래 장면 복구 기록 포함',default=False,description='선택 마을과 다른 마을의 도로 연결 ID·끝점·형상을 보존합니다')
@@ -68,10 +126,12 @@ class BC_OT_village(bpy.types.Operator):
     recover_cross_utility:bpy.props.BoolProperty(name='저장된 마을 간 전선도 복구',default=False,description='원래 두 마을의 전신주와 포트가 일치할 때만 보관된 원래 전선을 복구합니다')
 
     def invoke(self,context,event):
+        if self.action=='IMPORT':
+            if self.filepath and self.expected_file_hash:return self.execute(context)
+            context.window_manager.fileselect_add(self);return {'RUNNING_MODAL'}
         env=load_environment(context.scene)
         self.village_id=self.village_id or context.scene.bc_environment.village
-        if self.action in ('SAVE','IMPORT','RECOVER','REVIEW','REBIND_IMAGES'):
-            if self.action=='IMPORT' and self.filepath and self.expected_file_hash:return self.execute(context)
+        if self.action in ('SAVE','RECOVER','REVIEW','REBIND_IMAGES'):
             if self.action=='SAVE' and env and self.village_id in env.data.get('villages',{}):
                 self.name=env.data['villages'][self.village_id]['name']
                 if not self.filepath:
@@ -91,6 +151,7 @@ class BC_OT_village(bpy.types.Operator):
         if self.action=='DELETE' and env:
             self.expected_utility_signature=_utility_signature(env,self.village_id)
             from building_creator.core.values import digest
+            self._confirmed_owner=self.village_id
             self.expected_removal_documents=digest([context.scene.get('bc_environment_document'),context.scene.get('bc_city_document')])
         if self.action in ('GROUP','MOVE','DELETE'):return context.window_manager.invoke_props_dialog(self)
         return self.execute(context)
@@ -98,7 +159,7 @@ class BC_OT_village(bpy.types.Operator):
     def draw(self,context):
         layout=self.layout;env=load_environment(context.scene)
         if self.action=='SAVE':
-            layout.prop(self,'name');layout.prop(self,'include_connections');layout.prop(self,'include_cross_utility');layout.prop(self,'include_cross_roads');layout.prop(self,'include_lighting');layout.prop(self,'include_assets');layout.prop(self,'include_vegetation');layout.prop(self,'include_linked_ground');layout.prop(self,'include_textures')
+            layout.prop(self,'name');layout.prop(self,'include_blockout');layout.prop(self,'include_connections');layout.prop(self,'include_cross_utility');layout.prop(self,'include_cross_roads');layout.prop(self,'include_lighting');layout.prop(self,'include_assets');layout.prop(self,'include_vegetation');layout.prop(self,'include_linked_ground');layout.prop(self,'include_textures')
             layout.label(text='공유 담장은 양쪽 필지 포함 · 기존 파일은 덮어쓰지 않음')
         elif self.action=='RECOVER':
             layout.prop(self,'recover_link')
@@ -109,7 +170,7 @@ class BC_OT_village(bpy.types.Operator):
             if env and any(r['kind']!='RESIDENTIAL' for r in env.data['regions'].values()):
                 from building_creator.ui.panels.parcel_layout import wrap
                 width=300
-                wrap(layout,'개발 환경 · 기존 프레임과 모든 로컬 좌표/높이·점 ID 유지 · 아래 대상을 함께 묶음',width)
+                wrap(layout,'환경 프레임 유지 · 기존 프레임과 모든 로컬 좌표/높이·점 ID 유지 · 아래 대상을 함께 묶음',width)
                 for key,frame in env.data['frames'].items():wrap(layout,'기존 프레임 '+key+' / '+str(frame['origin'])+' / yaw '+str(frame['yaw']),width)
                 for category in ('grounds','regions','parcels','sites','coasts'):
                     for key in env.data.get(category,{}):wrap(layout,category+' '+key,width)
@@ -131,8 +192,8 @@ class BC_OT_village(bpy.types.Operator):
                     for wire in span.get('channels',{}).values():layout.label(text='유지할 전선: '+str(wire.get('wire_id')))
         elif self.action=='MOVE':
             layout.prop(self,'position');layout.prop(self,'yaw');layout.label(text='배율 1 · 다른 마을과 연결되면 이동을 차단합니다.')
-            env=load_environment(context.scene)
             if env:
+                _draw_scene_connections(layout,env.data,self.village_id,moving=True)
                 for sid,span in sorted(env.data.get('utility_spans',{}).items()):
                     ends=[env.data['facilities'].get(span.get(key),{}).get('owner_id') for key in ('source_facility_id','target_facility_id')]
                     if self.village_id in ends:
@@ -142,7 +203,7 @@ class BC_OT_village(bpy.types.Operator):
         elif self.action=='DELETE':
             layout.label(text='선택한 마을의 건물·대지·시설을 제거합니다.')
             layout.prop(self,'remove_terrain')
-            env=load_environment(context.scene);has_internal=False;has_cross=False
+            has_internal=False;has_cross=False
             if env:
                 coasts={key:v for key,v in env.data.get('coasts',{}).items() if v.get('owner_id')==self.village_id}
                 if coasts:
@@ -152,6 +213,20 @@ class BC_OT_village(bpy.types.Operator):
                     for cid,coast in coasts.items():wrap(layout,cid+' / '+coast['ground_id']+' / '+coast['region_id']+' / '+coast['frame_id'],300)
                 from building_creator.application.commands.village_retired_history import archive_fields
                 retired=archive_fields(env.data['villages'].get(self.village_id,{}))
+                targets=village.attachment_targets(env,self.village_id)
+                if targets['facilities'] or targets['fences'] or targets['shared']:
+                    layout.prop(self,'remove_owned_attachments')
+                    if self.remove_owned_attachments:
+                        for fid in targets['facilities']:
+                            layout.label(text=('전선 옵션 필요 · 전신주 ' if fid in targets['wired'] else '대상 시설 ')+fid)
+                        for fid in targets['fences']:layout.label(text='대상 담장 '+fid)
+                        for gid in targets['gates']:layout.label(text='해당 담장의 대문 '+gid)
+                        for fid in targets['shared']:layout.label(text='별도 공동 편집 필요 · 공유 담장 '+fid,icon='LOCKED')
+                        from building_creator.core.fence_assets import KEY as COPIED_FENCE
+                        if not retired and (any(env.data['facilities'][fid].get('asset_copy') for fid in targets['facilities']) or
+                                any(COPIED_FENCE in env.data['fences'][fid].get('extensions',{}) for fid in targets['fences'])):
+                            layout.prop(self,'retain_retired')
+                            layout.label(text='복사 자산의 삭제 기록을 장면에 보존합니다.')
                 if retired:
                     for archive in retired.values():
                         if isinstance(archive,dict):
@@ -174,20 +249,25 @@ class BC_OT_village(bpy.types.Operator):
             if has_internal:
                 layout.prop(self,'retain_utility')
                 if self.retain_utility:layout.label(text='전선 기록은 보관 · 삭제된 마을과 전신주 복구 후 다시 연결 가능')
-            links=[(cid,v) for cid,v in (env.data.get('connections',{}).items() if env else ()) if isinstance(v,dict) and self.village_id in v.get('village_ids',[])]
-            if links:
-                for cid,connection in sorted(links):
-                    layout.label(text='장면 도로 연결: '+cid+' / '+str(connection.get('road_id')),icon='LINKED')
-                    for endpoint in connection.get('endpoints',[]):layout.label(text='원래 도로 유지 · 끝 마감 변경: '+str(endpoint.get('road_id'))+' / '+str(endpoint.get('point_id')))
+            links,unknown=_draw_scene_connections(layout,env.data,self.village_id,moving=False) if env else ([],False)
+            if links and not unknown:
                 layout.prop(self,'disconnect_cross_roads')
                 if self.disconnect_cross_roads:
-                    try:
-                        from building_creator.application.commands.village_cross_road import prepare
-                        change=prepare(env,load_city(context.scene) or CityDocument(),self.village_id,[cid for cid,_ in links])
-                        for item in change['affected_ground_evidence']:
+                    env_raw,city_raw=_scene_documents(context.scene)
+                    cache_key=(env_raw,city_raw,self.village_id,self.disconnect_cross_roads)
+                    cached=getattr(self,'_cross_road_cache',None)
+                    if cached is None or cached[0]!=cache_key:
+                        try:
+                            from building_creator.application.commands.village_cross_road import prepare
+                            cached=(cache_key,'OK',prepare(env,load_city(context.scene) or CityDocument(),self.village_id,links))
+                        except (ValueError,KeyError,TypeError) as exc:
+                            cached=(cache_key,'ERR',str(exc))
+                        self._cross_road_cache=cached
+                    if cached[1]=='OK':
+                        for item in cached[2]['affected_ground_evidence']:
                             layout.label(text='지면 확인값 변경: '+item['ground_id']+' / '+item['owner_id'])
                             layout.label(text='이전: '+str(item['before']));layout.label(text='이후: '+str(item['after']))
-                    except (ValueError,KeyError,TypeError) as exc:layout.label(text='해제 차단: '+str(exc),icon='ERROR')
+                    else:layout.label(text='해제 차단: '+cached[2],icon='ERROR')
             layout.label(text='적용 지형은 전용 지형 제거를 선택하고 대상 지형 복원을 미리 확인합니다.')
         if env and self.action in ('GROUP','MOVE','DELETE','SAVE'):
             bridges={k:b for k,b in env.data.get('bridges',{}).items() if self.action=='GROUP' or b.get('owner_id')==self.village_id}
@@ -208,16 +288,24 @@ class BC_OT_village(bpy.types.Operator):
         if generation_running():return {'CANCELLED'}
         self._scene=context.scene;self._timer=None;self._steps=None;self._guard=None;self._task=None
         try:
-            old=load_environment(self._scene);city=load_city(self._scene) or CityDocument()
+            early=(self.action=='IMPORT' and not bpy.app.background and
+                   self._scene.bc_environment.village_ground_mode=='SELF' and
+                   not (self._scene.bc_environment.ground_requested and self._scene.bc_environment.ground is None))
+            old=city=None
+            if not early:
+                old=load_environment(self._scene);city=load_city(self._scene) or CityDocument()
             from building_creator.operators.environment import _previews
             if self.action in ('IMPORT','RECOVER','LINK','TERRAIN','UNAPPLY','REBIND_IMAGES') and _previews.get(self._scene.as_pointer(),{}).get('owner') not in (None,'VILLAGE'):
                 raise ValueError('다른 미리보기를 먼저 확정하거나 취소하세요.')
-            vid=self.village_id or self._scene.bc_environment.village
+            vid=self.village_id if early else self.village_id or self._scene.bc_environment.village
             if self.action=='DELETE' and self.expected_utility_signature and (not old or self.expected_utility_signature!=_utility_signature(old,vid)):
                 raise ValueError('삭제 확인 이후 전선·전신주가 변경됐습니다. 대상을 다시 확인하세요.')
-            if self.action=='DELETE' and (self.disconnect_cross_roads or self.retain_retired) and self.expected_removal_documents:
+            if self.action=='DELETE' and (self.disconnect_cross_roads or self.retain_retired or self.remove_owned_attachments) and self.expected_removal_documents:
                 from building_creator.core.values import digest
                 if self.expected_removal_documents!=digest([self._scene.get('bc_environment_document'),self._scene.get('bc_city_document')]):raise ValueError('삭제 확인 이후 환경·도시가 변경됐습니다. 삭제 대상을 다시 확인하세요.')
+            if self.action=='DELETE' and self.remove_owned_attachments:
+                if getattr(self,'_confirmed_owner',vid)!=vid:raise ValueError('삭제 확인 이후 대상 마을이 변경됐습니다.')
+                self._owned_removal_raw=_scene_documents(self._scene)
             if self.action=='LIGHTING':
                 from building_creator.application.commands.village_resources import KEY
                 from building_creator.blender.persistence.village_resources import verify
@@ -247,7 +335,16 @@ class BC_OT_village(bpy.types.Operator):
                 return {'FINISHED'}
             self._task=runtime.monitor.begin(runtime.diagnostics().operation(),'마을 '+self.action,runtime.diagnostics())
             self._guard=runtime.MutationGuard();self._guard.__enter__()
-            self._steps=self._save(old,city,vid) if self.action=='SAVE' else self._review(old,city,vid) if self.action=='REVIEW' else self._run(old,city,vid)
+            if early:
+                self._import_selection=_import_selection(self._scene)
+                self._import_raw=_scene_documents(self._scene)
+                self._import_filepath=self.filepath
+                self._import_path=str(Path(self.filepath).resolve())
+                self._import_yaw=self.yaw
+                self._import_hash=self.expected_file_hash
+                self._import_stamp=None
+                self._steps=self._import_outlines(vid)
+            else:self._steps=self._save(old,city,vid) if self.action=='SAVE' else self._review(old,city,vid) if self.action=='REVIEW' else self._run(old,city,vid)
             self._scene.bc_environment.busy=True;_active.add(self)
             if bpy.app.background:
                 for _ in self._steps:pass
@@ -383,7 +480,12 @@ class BC_OT_village(bpy.types.Operator):
             else:textures={}
             preset=yield from self._save_wait(submit(export_textures,preset,textures,include_retained=self.include_textures))
             self._task.report('SAVE.SERIALIZE',label='마을 파일 검증 · 아직 원본 파일을 쓰지 않음 · Esc로 취소')
-            prepared=yield from self._save_wait(submit(villages.prepare,preset))
+            if self.include_blockout:
+                prepared=yield from self._save_wait(submit(villages.prepare_with_blockout,preset,old,
+                    (raw['bc_environment_document'],raw['bc_city_document']),self._task.cancelled.is_set))
+            else:
+                from building_creator.application.commands.village_blockout import without_known
+                prepared=yield from self._save_wait(submit(villages.prepare,without_known(preset)))
             if self._task.cancelled.is_set():raise ValueError('마을 저장 취소')
             # Re-observe native edits after every worker/yield and immediately
             # before publication. No worker can publish a file after cancel.
@@ -403,7 +505,69 @@ class BC_OT_village(bpy.types.Operator):
             self._save_warning=warning;self._saved_path=path
         finally:pool.shutdown(wait=False,cancel_futures=True)
 
-    def _run(self,old,city,vid):
+    def _current_import(self):
+        # This guard belongs to one active modal request. No worker publishes to a scene.
+        from building_creator.operators.environment import _previews
+        entry_current=(not hasattr(self,'_import_preview') or
+                       _previews.get(self._scene.as_pointer()) is self._import_preview)
+        return (self in _active and entry_current and not self._task.cancelled.is_set() and
+                self._import_selection==_import_selection(self._scene) and
+                self._import_yaw==self.yaw and self._import_filepath==self.filepath and
+                self._import_hash==self.expected_file_hash and
+                self._import_raw==_scene_documents(self._scene) and
+                (self._import_stamp is None or self._import_stamp==_source_stamp(self._import_path)))
+
+
+    def _import_outlines(self,vid):
+        from building_creator.operators.environment import _line_preview,_previews
+        key=self._scene.as_pointer()
+        # An explicitly superseded draft can never confirm this new source.
+        _drafts.pop(key,None)
+        if _previews.get(key,{}).get('owner')=='VILLAGE':_previews.pop(key)
+        self._import_preview=_previews.get(key)
+        pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-village-outlines')
+        entry=None
+        try:
+            self._task.report('IMPORT.READ',label='선택한 마을 원본과 건물 배치 확인')
+            future=pool.submit(_read_outlines,self._import_path,self._import_hash,self._import_selection[0],self._import_yaw,self._import_raw)
+            while not future.done():
+                if self._task.cancelled.is_set():raise ValueError('마을 작업 취소')
+                yield 'WAIT'
+            preset,binding,outlines,self._import_stamp,complete=future.result()
+            if not self._current_import():raise ValueError('마을 원본 또는 배치 입력이 변경됐습니다.')
+            if outlines:
+                if complete is None:
+                    points=[v for box in outlines.values() for v in box]
+                    stage='BUILDING_OUTLINES_PENDING'
+                    self._task.report('IMPORT.BUILDING_OUTLINES',label='건물 윤곽 · 지면과 마을 전체 미리보기 검증 중')
+                else:
+                    points=complete
+                    stage='TRANSPORT_BLOCKOUT_PENDING'
+                    self._task.report('IMPORT.SAVED_BLOCKOUT',label='저장한 전체 윤곽 · 현재 장면의 확정 가능 여부 검증 중')
+                entry=_line_preview(self._scene,points,owner='VILLAGE',stage=stage,
+                    source_sha256=binding['sha256'],source_placement_ids=tuple(outlines),current=self._current_import)
+                self._import_preview=entry
+                yield 'WAIT'
+            future=pool.submit(_load_import_destination,self._import_raw)
+            while not future.done():
+                if self._task.cancelled.is_set():raise ValueError('마을 작업 취소')
+                yield 'WAIT'
+            old,city=future.result()
+            if (old is not None and old.read_only) or city.read_only:
+                raise ValueError('읽기 전용인 환경 또는 도시에는 마을을 가져올 수 없습니다.')
+            if not self._current_import():raise ValueError('마을 원본 또는 배치 입력이 변경됐습니다.')
+            yield from self._run(old,city,vid,transport=(preset,binding))
+        finally:
+            if entry is not None and _previews.get(key) is entry:
+                _previews.pop(key)
+                for window in bpy.context.window_manager.windows:
+                    if window.scene==self._scene:
+                        for area in window.screen.areas:
+                            if area.type=='VIEW_3D':area.tag_redraw()
+            pool.shutdown(wait=False,cancel_futures=True)
+
+
+    def _run(self,old,city,vid,transport=None):
         pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bc-village-proposal')
         external_bindings={};import_source=None;resource_package=None;texture_package=None;wire_precheck='NOT_RUN';wire_precheck_reasons=[];recovery_link_id=None;recovery_cross_ids=[];archived_road_ids=[]
         try:
@@ -412,6 +576,9 @@ class BC_OT_village(bpy.types.Operator):
                 if not draft:raise ValueError('먼저 마을 추가 미리보기를 만드세요.')
                 if draft['before']!=(old.hash if old else None,load_city(self._scene).hash if load_city(self._scene) else None):
                     raise ValueError('미리보기 후 장면 설계가 바뀌었습니다. 미리보기를 다시 만드세요.')
+                if draft.get('owned_removal_raw') is not None:self._owned_removal_raw=draft['owned_removal_raw']
+                if draft.get('import_selection') is not None and draft['import_selection']!=_import_selection(self._scene):
+                    raise ValueError('마을 배치 위치나 지면 선택이 변경됐습니다. 미리보기를 다시 만드세요.')
                 if draft.get('ground_selection'):
                     mode,obj=draft['ground_selection']
                     if self._scene.bc_environment.ground!=obj or (draft.get('kind')=='IMPORT' and self._scene.bc_environment.village_ground_mode!=mode):
@@ -453,15 +620,14 @@ class BC_OT_village(bpy.types.Operator):
                     from building_creator.core.values import digest
                     if self.expected_group_documents!=digest([self._scene.get('bc_environment_document'),self._scene.get('bc_city_document')]):
                         raise ValueError('묶을 환경이나 시설이 확인창을 연 뒤 변경됐습니다. 대상 목록을 다시 확인하세요.')
-                from building_creator.blender.environment_runtime import _development_regions
-                future=pool.submit(village.group_existing,old,city,self.name,_development_regions=tuple(_development_regions))
+                future=pool.submit(village.group_existing,old,city,self.name)
             elif self.action=='MOVE':
                 if old and old.data['villages'].get(vid,{}).get('ground_mode')=='APPLY_TERRAIN':
                     from building_creator.blender.terrain_application import move_applied_proposal
                     result,_,self._terrain_report=move_applied_proposal(self._scene,old,city,vid,list(self.position),self.yaw);future=None
                 else:future=pool.submit(village.transform,old,vid,list(self.position),self.yaw)
             elif self.action=='DELETE':
-                future=pool.submit(village.remove,old,city,vid,self.remove_terrain,remove_internal_utility=self.remove_internal_utility,disconnect_cross_utility=self.disconnect_cross_utility,disconnect_cross_roads=self.disconnect_cross_roads,retain_utility=self.retain_utility,retain_retired=self.retain_retired)
+                future=pool.submit(village.remove,old,city,vid,self.remove_terrain,remove_internal_utility=self.remove_internal_utility,disconnect_cross_utility=self.disconnect_cross_utility,disconnect_cross_roads=self.disconnect_cross_roads,retain_utility=self.retain_utility,retain_retired=self.retain_retired,remove_owned_attachments=self.remove_owned_attachments)
             elif self.action=='RECOVER':
                 if old is None:raise ValueError('원래 환경과 도시가 있는 장면에서만 복구할 수 있습니다.')
                 filepath=self.filepath;expected_hash=self.expected_file_hash;mode='LINK' if self.recover_link else 'SELF';restore_link=self.recover_link;restore_cross=self.recover_cross_utility
@@ -478,12 +644,15 @@ class BC_OT_village(bpy.types.Operator):
                 mode=self._scene.bc_environment.village_ground_mode
                 if mode in ('LINK','APPLY_TERRAIN') and self._scene.bc_environment.ground is None:raise ValueError('연결할 기존 지면을 명시적으로 지정하세요. 끊어진 참조는 새 바닥으로 대체하지 않습니다.')
                 def read():
-                    from building_creator.blender.persistence.villages import read as read_bundle
-                    preset,binding=read_bundle(filepath,expected_hash)
-                    self._task.report('IMPORT.MERGE',label='기존 마을·자원을 유지하며 독립 참조 준비')
-                    return (*village.merge(old or EnvironmentDocument(),city,preset,list(origin),yaw,validate=mode=='SELF'),binding,preset['payload'].get('resources') if preset['version'] in ('1.2.0','1.3.0','1.4.0','1.5.0','1.6.0') else None,preset['payload'].get('texture_resources') if preset['version'] in ('1.4.0','1.5.0','1.6.0') else None)
+                    from building_creator.blender.persistence.villages import merge_transport,read_transport
+                    preset,binding=transport if transport is not None else read_transport(filepath,expected_hash)
+                    proposal,resources,textures=merge_transport(old,city,preset,list(origin),yaw,validate=mode=='SELF')
+                    return (*proposal,binding,resources,textures)
                 # Only plain values enter the worker; never retain bpy context.
-                self._task.report('IMPORT.READ',label='명시적으로 선택한 마을 파일과 원본 자원 검증 · Esc로 취소')
+                if transport is None:
+                    self._task.report('IMPORT.READ',label='명시적으로 선택한 마을 파일과 원본 자원 검증 · Esc로 취소')
+                else:
+                    self._task.report('IMPORT.MERGE',label='건물 윤곽 · 전체 마을·지면 검증 중 · Esc로 취소')
                 future=pool.submit(read)
             else:raise ValueError('Unsupported village action')
             if future:
@@ -604,11 +773,16 @@ class BC_OT_village(bpy.types.Operator):
                         blueprint=load_blueprint(p['design_id'])
                         if blueprint is None:raise ValueError('이동 미리보기의 건물 설계가 없습니다: '+p['design_id'])
                         starters.append({'blueprint':blueprint,'placement':p})
+                if transport is not None:
+                    if not self._current_import():raise ValueError('마을 원본 또는 배치 입력이 변경됐습니다.')
+                    from building_creator.blender.persistence.villages import verify
+                    verify(import_source)
                 _preview(self._scene,env,starters)
-                _previews[self._scene.as_pointer()]['owner']='VILLAGE'
+                _previews[self._scene.as_pointer()].update(owner='VILLAGE',stage='FULL_BLOCKOUT')
                 if hasattr(self,'_terrain_report'):_previews[self._scene.as_pointer()].update(affected_bounds=self._terrain_report['affected_bounds'],affected_z=self._terrain_report['affected_z'])
                 _drafts[self._scene.as_pointer()]={'before':(old.hash if old else None,load_city(self._scene).hash if load_city(self._scene) else None),'result':result,
-                    'import_source':import_source,
+                    'owned_removal_raw':getattr(self,'_owned_removal_raw',None),
+                    'import_source':import_source,'import_selection':self._import_selection if transport is not None else None,
                     'resource_package':resource_package,
                     'texture_package':texture_package,
                     'external_bindings':external_bindings,'kind':self.action,'wire_precheck':wire_precheck,'wire_precheck_reasons':wire_precheck_reasons,
@@ -622,6 +796,8 @@ class BC_OT_village(bpy.types.Operator):
                 return
             from building_creator.blender.village_runtime import commit_steps
             def verify_source():
+                if hasattr(self,'_owned_removal_raw') and self._owned_removal_raw!=_scene_documents(self._scene):
+                    raise ValueError('시설·담장 삭제 확인 이후 환경이나 도시가 변경됐습니다. 대상 목록을 다시 확인하세요.')
                 if import_source:
                     from building_creator.blender.persistence.villages import verify
                     verify(import_source)
@@ -652,7 +828,7 @@ class BC_OT_village(bpy.types.Operator):
                     verify_guard(vid,env.data['villages'][vid]['extensions'][SOURCE_RECORD])
             verify_source.after_apply=verify_after_apply
             yield from commit_steps(self._scene,old,env,load_city(self._scene),desired_city,designs,
-                cancelled=self._task.cancelled.is_set,progress=self._task.report,external_bindings=external_bindings,input_validator=verify_source if import_source or (self.action=='APPLY' and (guard_binding or recovery_link_id)) else None,resource_package=resource_package,texture_package=texture_package)
+                cancelled=self._task.cancelled.is_set,progress=self._task.report,external_bindings=external_bindings,input_validator=verify_source if hasattr(self,'_owned_removal_raw') or import_source or (self.action=='APPLY' and (guard_binding or recovery_link_id)) else None,resource_package=resource_package,texture_package=texture_package)
             self._scene.bc_environment.village='SCENE' if self.action=='DELETE' or (self.action=='APPLY' and draft.get('kind')=='DELETE') else vid
             _drafts.pop(self._scene.as_pointer(),None)
             from building_creator.operators.environment import _previews
@@ -665,6 +841,9 @@ class BC_OT_village(bpy.types.Operator):
         if event.type!='TIMER':return {'PASS_THROUGH'}
         start=time.monotonic()
         try:
+            if hasattr(self,'_import_raw') and not self._current_import():
+                self._steps.close()
+                raise ValueError('마을 가져오기 취소' if self._task.cancelled.is_set() else '마을 원본 또는 배치 입력이 변경됐습니다.')
             while time.monotonic()-start<.035:
                 if next(self._steps)=='WAIT':break
         except StopIteration:
@@ -676,6 +855,9 @@ class BC_OT_village(bpy.types.Operator):
 
     def _finish(self,context,outcome,error=''):
         _active.discard(self)
+        if hasattr(self,'_owned_removal_raw'):del self._owned_removal_raw
+        if hasattr(self,'_import_preview'):del self._import_preview
+        if hasattr(self,'_import_raw'):del self._import_raw
         if self._task:self._task.finish(outcome,error)
         if self._timer:context.window_manager.event_timer_remove(self._timer);self._timer=None
         if self._guard:self._guard.__exit__(None,None,None);self._guard=None

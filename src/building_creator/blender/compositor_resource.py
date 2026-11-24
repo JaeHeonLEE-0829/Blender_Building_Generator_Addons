@@ -419,7 +419,7 @@ class CompositorResource:
         old=self.saved['tree']
         if old is None or old==self.tree() or old.get('bc_scene_look_id')!=self.owner:return
         current=self.tree()
-        live_inputs={ref['image_id'] for ref in stored_references(current)} if current else set()
+        live_inputs={ref['image_id'] for ref in stored_references(current)} if current and current.get('bc_scene_look_id')==self.owner else set()
         previous_target=self.saved['target']
         if previous_target is not None and previous_target!=self.target():previous_target.compositing_node_group=None
         sources={};groups=[];seen=set()
@@ -497,8 +497,7 @@ class CompositorResource:
             inner=compositor_graph.build(graph['stages'][stage]);self.groups.append(inner);effect=root.nodes.new('CompositorNodeGroup');effect.node_tree=inner;effect['bc_compositor_effect']=True;effect['bc_compositor_stage']=stage;effects[stage]=effect
             for role,ref in settings['inputs'].items():
                 if stage=='POST' and role=='FULL':continue
-                output=compositor_inputs.socket(root,ref)
-                if role in effect.inputs:root.links.new(output,effect.inputs[role])
+                if role in effect.inputs:root.links.new(compositor_inputs.socket(root,ref),effect.inputs[role])
         replaced=0
         for node in list(root.nodes):
             if not node.get(compositor_prepared.PORT):continue

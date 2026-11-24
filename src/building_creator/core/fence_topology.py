@@ -32,14 +32,15 @@ def known(value):return isinstance(value,dict) and value.get('version') in (VERS
 
 
 def validate(document):
+    from building_creator.core.environment import version_at_least
     d=document.data;ledger=d.get('extensions',{}).get(KEY);fences=d.get('fences',{})
     routed=any(KEY in f.get('extensions',{}) or any('identity_fence_id' in e for e in f.get('edges',{}).values()) for f in fences.values())
     if ledger is None and not routed:return
-    if d['version'] not in (ENVIRONMENT_VERSION,'1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0') and not document._local:raise ValueError('담장 부착물 대응에는 Environment1.24가 필요합니다.')
+    if not version_at_least(d['version'],ENVIRONMENT_VERSION) and not document._local:raise ValueError('담장 부착물 대응에는 Environment1.24가 필요합니다.')
     if not known(ledger):raise ValueError('미지원 담장 부착물 대응 기록은 읽기 전용입니다.')
     namespaces=ledger['namespaces'];seen=set()
     from building_creator.core.fence_seams import joins
-    if any(joins(f) for f in fences.values()) and ((d['version'] not in ('1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0') and not document._local) or ledger['version']!='1.1.0' or any(joins(f) and f['extensions'][KEY]['version']!='1.1.0' for f in fences.values())):raise ValueError('절단 담장 접합에는 명시적인 Environment1.26과 대응1.1이 필요합니다.')
+    if any(joins(f) for f in fences.values()) and ((not version_at_least(d['version'],'1.26.0') and not document._local) or ledger['version']!='1.1.0' or any(joins(f) and f['extensions'][KEY]['version']!='1.1.0' for f in fences.values())):raise ValueError('절단 담장 접합에는 명시적인 Environment1.26과 대응1.1이 필요합니다.')
     from building_creator.core.fence_seams import validate as validate_seams
     validate_seams(d)
     from building_creator.core.fences import layout

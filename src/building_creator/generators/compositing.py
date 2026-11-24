@@ -6,7 +6,7 @@ intermediate node identities derive from the SceneLook ID and semantic role.
 from copy import deepcopy
 import math
 
-from building_creator.core.compositing import ROLES,active,effects,required_inputs,validate
+from building_creator.core.compositing import ROLES,active,effects,required_inputs,uses_exposure_response,validate
 from building_creator.core.values import stable_id
 
 
@@ -122,7 +122,11 @@ def compile_graph(owner,config,*,_stage=None,_frame=None):
     if not config['enabled']:raise ValueError('비활성 합성은 노드 그래프를 만들지 않습니다.')
     scope=_stage if _frame is None else 'FRAME/'+str(_frame)+('/'+_stage if _stage else '')
     graph=Graph(owner,scope);i=graph.node('inputs','NodeGroupInput');image=i,'FULL'
-    if config['mode']=='SEPARATED' and active(config['background']):
+    if uses_exposure_response(config):
+        # The extra scene-linear pass contains the selected exposure with the
+        # actual VFX closures and visibility. Emission is already integrated.
+        image = i, 'EXPOSED_FULL'
+    elif config['mode']=='SEPARATED' and active(config['background']):
         corrected=correct(graph,'background',(i,'BACKGROUND'),config['background'],i,'BG_')
         delta=graph.vector('separation/background-delta','SUBTRACT',corrected,(i,'BACKGROUND'));transmitted=graph.vector('separation/transmitted-delta','MULTIPLY',delta,(i,'TRANSMITTANCE'));image=graph.vector('separation/full-plus-delta','ADD',image,transmitted)
         full=graph.split('separation/full-alpha',(i,'FULL'));alpha=full,'Alpha'
@@ -139,5 +143,5 @@ def compile_graph(owner,config,*,_stage=None,_frame=None):
     warnings=[]
     if config['external_glow'] and any(config[s]['glow']['enabled'] for s in ('background','global')) or config['external_glow'] and config['vfx_glow']['enabled']:warnings.append('EXTERNAL_AND_BC_GLOW')
     if config['global']['paint']['enabled']:warnings.append('GLOBAL_PAINT_AFFECTS_VFX')
-    return {'graph_version':'1.0.0','owner_id':owner,'interface':[{'name':r,'type':'NodeSocketFloat' if r.endswith(('DEPTH','MASK')) else 'NodeSocketColor'} for r in ROLES if r in roles],
+    return {'graph_version':'1.0.0','owner_id':owner,'interface':[{'name':r,'type':'NodeSocketFloat' if r.endswith(('DEPTH','MASK')) else 'NodeSocketColor'} for r in (*ROLES,'EXPOSED_FULL') if r in roles],
             'nodes':graph.nodes,'links':graph.links,'warnings':warnings,'order':['BACKGROUND','VFX_BODY_TRANSMISSION_EMISSION','GLOBAL','OUTPUT_COLOR_MANAGEMENT']}

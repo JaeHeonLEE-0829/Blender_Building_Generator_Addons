@@ -102,7 +102,7 @@ def layout(d,j,value):
     return {'crossing_id':cid,'center':center,'axis':axis,'normal':normal,'half':half,'ramp':ramp,'band':band,'span':span,'polygon':poly,'start':start,'frame_polygon':[position(*p,j['center'][2],j['center'],u,v)[:2] for p in poly],'asset':asset}
 
 def validate(document):
-    d=document.data;seen=set()
+    d=document.data;seen=set();geometry={}
     for jid,j in d.get('road_junctions',{}).items():
         found=[]
         for cid,value in sorted(j.get('crossings',{}).items()):
@@ -119,37 +119,55 @@ def validate(document):
             from building_creator.core.regions import polygon
             from building_creator.core.parcels import contains_polygon
             if not contains_polygon(polygon(d['regions'][j['region_id']]),item['frame_polygon']):raise ValueError('횡단보도 연결이 소속 구역 범위 밖입니다: '+cid)
-            collisions(d,j,value,item)
+            _collisions(d,j,value,item,geometry)
 
 def collisions(d,j,value,item):
-    from building_creator.core.frames import point
+    return _collisions(d,j,value,item,{})
+
+def _collisions(d,j,value,item,geometry):
+    from building_creator.core.frames import point,forward_projection
     from building_creator.core.parcels import root
     from building_creator.core.facilities import known as known_facility,world_areas
     from building_creator.core.fences import layout as fence_layout
     from building_creator.core.access import clearance
-    from building_creator.core.environment import road_strips
+    from building_creator.core.environment import road_strips,bounds_of
     frame=d['frames'][j['frame_id']];world=[point(frame,p) for p in item['frame_polygon']];cid=value['crossing_id'];level=j['center'][2]+frame['origin'][2];gid=root(d,j['ground_id'])
-    def hit(polys):return any(overlap(world,p)>1e-7 for p in polys)
-    def pose(v,polys):return [[point(d['frames'][v['frame_id']],p) for p in poly] for poly in polys]
+    box=bounds_of(world)
+    def hit(key,build):
+        from building_creator.core.regions import triangles
+        if key not in geometry:
+            geometry[key]=[(p,None) for p in build()]
+        for i,(p,b) in enumerate(geometry[key]):
+            if b is None:
+                # Preserve validation/order even when this obstacle is remote.
+                triangles(p)
+                if not p:
+                    if overlap(world,p)>1e-7:return True
+                    continue
+                b=bounds_of(p);geometry[key][i]=(p,b)
+            if box[2]<b[0] or b[2]<box[0] or box[3]<b[1] or b[3]<box[1]:continue
+            if overlap(world,p)>1e-7:return True
+        return False
+    def pose(v,polys):
+        project=forward_projection(d['frames'][v['frame_id']])
+        return [[project(p) for p in poly] for poly in polys]
     for fid,f in d.get('facilities',{}).items():
         if not known_facility(f):raise ValueError('미지원 생활시설의 통과 여유를 추측하지 않습니다: '+cid+' / '+fid)
         z=point(d['frames'][f['frame_id']],f['position'])[2]
         from building_creator.assets.living import PROFILES
         if z>level+2.35 or z+max(2,PROFILES[f['asset_kind']]['dimensions'][2])<level:continue
-        if hit(world_areas(d,f)):raise ValueError('횡단보도·접근 경사가 생활시설·사용 여유와 충돌합니다: '+cid+' / '+fid)
+        if hit(('facility',fid),lambda:world_areas(d,f)):raise ValueError('횡단보도·접근 경사가 생활시설·사용 여유와 충돌합니다: '+cid+' / '+fid)
     for sid,s in d['sites'].items():
         if root(d,s['ground_id'])!=gid:continue
-        polys=[s['polygon']]
-        if len(s.get('access',[]))>1:polys+=clearance(s)
-        if hit(pose(s,polys)):raise ValueError('횡단보도·접근 경사가 보호 대지·진입로와 충돌합니다: '+cid+' / '+sid)
+        if hit(('site',sid),lambda:pose(s,[s['polygon']]+(clearance(s) if len(s.get('access',[]))>1 else []))):raise ValueError('횡단보도·접근 경사가 보호 대지·진입로와 충돌합니다: '+cid+' / '+sid)
     for fid,f in d.get('fences',{}).items():
-        if root(d,f['ground_id'])==gid and hit(pose(f,[p.get('clearance_polygon',p['footprint']) for p in fence_layout(d,f)])):raise ValueError('횡단보도 통과 공간이 담장·대문과 충돌합니다: '+cid+' / '+fid)
+        if root(d,f['ground_id'])==gid and hit(('fence',fid),lambda:pose(f,[p.get('clearance_polygon',p['footprint']) for p in fence_layout(d,f)])):raise ValueError('횡단보도 통과 공간이 담장·대문과 충돌합니다: '+cid+' / '+fid)
     for pid,p in d.get('parcels',{}).items():
         from building_creator.core.yards import patches
-        if p.get('yard') and root(d,p['ground_id'])==gid and hit(pose(p,[v['polygon'] for v in patches(p['yard'])])):raise ValueError('횡단보도 연결이 기존 마당과 충돌합니다: '+cid+' / '+pid)
+        if p.get('yard') and root(d,p['ground_id'])==gid and hit(('yard',pid),lambda:pose(p,[v['polygon'] for v in patches(p['yard'])])):raise ValueError('횡단보도 연결이 기존 마당과 충돌합니다: '+cid+' / '+pid)
     for rid,r in d['roads'].items():
         if rid in {m['road_id'] for m in j['members']} or root(d,r['ground_id'])!=gid:continue
-        if hit(pose(r,list(road_strips(r)))):raise ValueError('명시적 대상 밖의 도로를 통과합니다: '+cid+' / '+rid)
+        if hit(('road',rid),lambda:pose(r,road_strips(r))):raise ValueError('명시적 대상 밖의 도로를 통과합니다: '+cid+' / '+rid)
 
 def surface_geometry(d,j):
     """Subdivide the existing junction surface, opening only explicit curb ramps."""

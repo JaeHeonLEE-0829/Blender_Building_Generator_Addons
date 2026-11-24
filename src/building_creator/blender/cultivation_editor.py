@@ -12,8 +12,13 @@ def inputs(scene):return (scene.bc_environment.cultivation_id,*(getattr(scene.bc
 
 
 def available(scene):
-    from building_creator.blender import environment_runtime
-    return 'COUNTRYSIDE' in environment_runtime._development_regions and bool(scene.get('bc_environment_document'))
+    if scene is None or not scene.get('bc_environment_document'):return False
+    from building_creator.blender.display_environment import load_environment
+    try:env=load_environment(scene)
+    except Exception:return False
+    if env is None or env.read_only:return False
+    return (any(r.get('kind')=='COUNTRYSIDE' for r in env.data.get('regions',{}).values()) or
+            any(record(p) is not None for p in env.data.get('parcels',{}).values()))
 
 
 def load(scene):
@@ -63,10 +68,10 @@ def prepare(env,city,old,settings,signature,observation,changes):
         if mode=='EDIT':desired=edit(env,pid,**changes)
         else:desired=set_use(env,pid,mode,history_id=settings[-1],settings={k:changes[k] for k in EDIT_FIELDS})
         plan,planner=prepare_environment(desired,env,old)
-        changed=[e.component_id for e in plan.components if e.component_id not in old.by_id or e.hash!=old.by_id[e.component_id].hash]
-        removed=[cid for cid in old.by_id if cid not in plan.by_id];created=[cid for cid in plan.by_id if cid not in old.by_id]
+        changed=[e.component_id for e in plan.components if e.component_id not in old.component_index or e.hash!=old.component_index[e.component_id].hash]
+        removed=[cid for cid in old.component_index if cid not in plan.component_index];created=[cid for cid in plan.component_index if cid not in old.component_index]
         allowed={'parcel:'+pid,'cultivation:'+pid}
-        if any(plan.by_id[k].component['semantic'] not in allowed for k in changed) or any(old.by_id[k].component['semantic']!='cultivation:'+pid for k in removed) or any(plan.by_id[k].component['semantic']!='cultivation:'+pid for k in created):raise ValueError('선택하지 않은 지형·건물·식생·도로·필지의 형상이 달라집니다. 자동 변경하지 않습니다.')
+        if any(plan.component_index[k].component['semantic'] not in allowed for k in changed) or any(old.component_index[k].component['semantic']!='cultivation:'+pid for k in removed) or any(plan.component_index[k].component['semantic']!='cultivation:'+pid for k in created):raise ValueError('선택하지 않은 지형·건물·식생·도로·필지의 형상이 달라집니다. 자동 변경하지 않습니다.')
         q.update(environment=desired,plan=plan,prepared=PreparedEnvironment.capture(env,desired,old,plan,planner));q['report'].update(after=deepcopy(desired.data['parcels'][pid]),changed_components=changed+removed,created_components=created,removed_components=removed)
     except ValueError as exc:q['blocked']=True;q['report']['reasons'].append(str(exc));q['plan']=old
     return q

@@ -5,12 +5,36 @@ _items=[]
 _development_items=[]
 
 
+ENVIRONMENT_KINDS=(
+    ('NONE','거주지 (기본)','비탈진 거주지 환경'),
+    ('VALLEY','계곡','수계·폭포·숲 경사 계곡 환경'),
+    ('SEA','바다·해안','해변·얕은 물·파도 해안 환경'),
+    ('MOUNTAIN','산','능선·등고 도로·고도 식생 산악 환경'),
+    ('COUNTRYSIDE','시골','경작 필지·수로·농가 시골 환경'),
+    ('COMMERCIAL','상업지','교차로·상가·광장·보도 시설 상업지 환경'),
+    ('INDUSTRIAL','공단','공장·하역 마당·담장·전력 공단 환경'),
+    ('GREEN','녹지','산책로·수목 군락·휴게 녹지 환경'),
+)
+MIN_SIZES={
+    'SEA':64.,
+    'VALLEY':96.,
+    'MOUNTAIN':96.,
+    'COUNTRYSIDE':128.,
+    'COMMERCIAL':128.,
+    'GREEN':128.,
+    'INDUSTRIAL':192.,
+}
+
+
 def development_choices(self,context):
-    from building_creator.blender.environment_runtime import _development_regions
-    labels={'VALLEY':'계곡','SEA':'바다','MOUNTAIN':'산','COUNTRYSIDE':'시골','COMMERCIAL':'상업지','GREEN':'녹지','INDUSTRIAL':'공단'}
-    values=[('NONE','기존 거주지 시작','')]
-    values.extend((kind,labels[kind]+' · 비활성 개발','별도 개발 프로세스의 초기 검증 전용') for kind in sorted(_development_regions) if kind in labels)
-    _development_items[:]=values;return _development_items
+    _development_items[:]=ENVIRONMENT_KINDS
+    return _development_items
+
+
+def development_kind_changed(self,context):
+    minimum=MIN_SIZES.get(self.development_kind)
+    if minimum is not None and self.size<minimum:
+        self.size=minimum
 
 
 def choices(self,context):
@@ -29,5 +53,5 @@ LABELS=('수위','해변 폭','해변 높이','육지 기울기','얕은 물 폭
 DEFAULTS=(0.,8.,1.1,.06,12.,2.5,28.,14.,.35,10.,1.2)
 PROPERTIES={'coast_selection':bpy.props.EnumProperty(name='기존 해안',items=choices,update=selected),
             'coast_id':bpy.props.StringProperty(default=''),
-            'development_kind':bpy.props.EnumProperty(name='개발 환경 초안',items=development_choices,options={'SKIP_SAVE'})}
+            'development_kind':bpy.props.EnumProperty(name='환경 유형',items=development_choices,update=development_kind_changed,options={'SKIP_SAVE'})}
 PROPERTIES.update({'coast_'+field:bpy.props.FloatProperty(name=label,default=value,precision=3) for field,label,value in zip(FIELDS,LABELS,DEFAULTS)})

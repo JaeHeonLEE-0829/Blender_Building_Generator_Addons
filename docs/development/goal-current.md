@@ -1,5 +1,15 @@
 # 현재 개발 진행도
 
+## 0.9.0 통합·최적화·8환경 활성화 완료 (2026-11-24)
+
+미병합 상태였던 `0.8.320`–`0.8.321` 및 분기 16–27 변경을 정식 저장소에 통합하고, B1/B2 결함(`ScaledPreview` `ID user count error` 11→0건, HDR EV float32 허용 오차, SceneLook 1.3–1.7 가드·뷰포트 조명 토글, 도시 편집 범위/프리셋 보안, 도로·지면·수계 버전 보존, `village_textures` 단일 건물 프리셋 `KeyError`)을 모두 수정했다. Core·Generator·Blender 런타임 전 계층의 무손실 성능 최적화(`SpatialIndex`, `FlushValidationContext`, 슬라이스 경계 `_apply_index`, `_MaterialSnapshot`, `foreach_set`)를 적용하고 8개 환경(`RESIDENTIAL`·`VALLEY`·`SEA`·`MOUNTAIN`·`COUNTRYSIDE`·`COMMERCIAL`·`INDUSTRIAL`·`GREEN`)을 개발 플래그 없이 정식 활성화했다.
+
+- **F400 전체 네이티브 조립 최초 완주 및 독립 재열기 통과**: 기존 분기 25에서 4,200초 시간 초과로 중단됐던 동일 고정 입력에서 **733.80초** 만에 전체 조립·검증·저장 완료 (`PLAN` 87.43초, `APPLY` 19,737건 136.4초, `RECONCILE` 11.9초). 문서 해시 `50622a5b10bf2dfd3d67cc643d6fc49f5a795598398c5c61b51b9e0e8556daaa`, 계획 해시 `21408f22dc76f957b276de0e19991ee665d7db661b0db6504448d31c7234f24b`, 부품 26,253개·건물 400채·전선 3,120개·식생 100,000개·담장 지지 최대 오차 0.0052mm. 독립 Blender 재열기(열기 6.93초, 정합성 12.21초) 오류 0건.
+- **8개 환경 비합성 렌더 & 477부품 재질 벤치마크**: 8/8 환경 모두 개발 플래그 없이 `ANIME`↔`REALISTIC` 비합성 Eevee 픽셀 차별화 및 Cycles 렌더 통과. F3 477부품 재질 적용 warm 2.52–2.81초(cold 4.26초).
+- **자동 시험**: `tools/verify_repo.py --strict` 통과, 단위 시험 `tests/unit/test_*.py` **195/195 파일 통과**, 핵심 Blender 네이티브 통합 시험 및 `test_package` 통과. [0.9.0 릴리스 노트](../../release/v0.9.0.md).
+
+---
+
 **분기 27 인계 — 분기 25가 F400 전체 생성 계획을 기록하고 실제 APPLY에 진입했다.** [계획 영수증](D:/BuildingCreatorDevelopment/full-goal-20261025/active-evidence/f400-ground-native-branch25/attempt-25/prospective-plan.json): 문서 `50622a5b10bf2dfd3d67cc643d6fc49f5a795598398c5c61b51b9e0e8556daaa`, 계획 `21408f22dc76f957b276de0e19991ee665d7db661b0db6504448d31c7234f24b`, 부품 26,253개. 변경 19,737건 중 515건 이상 적용 로그를 확인했다. 계획과 적용 분모는 다르다. 저장·독립 재열기·사후 보존 영수증 전에는 인수하지 않는다. 기존 실행을 다시 시작하지 않는다.
 
 분기 26 — [설계 수정 범위](D:/BuildingCreatorDevelopment/full-goal-20261025/active-evidence/city-design-scope-branch26/result.json) 및 [도시 패널 출력](D:/BuildingCreatorDevelopment/full-goal-20261025/active-evidence/city-design-scope-branch26/panel.json). 후보 `993308cb791f9b413ba0bd9072cb8d9534f086d51d448030fe4ba46abbcdacb9`. ONE/ALL 선택 전에 모든 참조 장면의 마을·배치 수와 마을 미소속 배치를 구분한다. 같은 이름의 독립 설계 제외, 같은 ID를 가진 복제 장면 구분. 대화 중 수량이 같아도 소속이 바뀌면 차단하며 원래 분리/공유 경로를 유지한다. CityDocument와 레이아웃 호출 기록기로 확인, 설치 UI 미검증.

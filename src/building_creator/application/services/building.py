@@ -31,9 +31,10 @@ def _retain_matching_ids(previous,desired,id_key):
 
 
 class BuildingService:
-    def __init__(self,adapter,diagnostics,generator=None,assets=None,events=None,cache=None,asset_realizations=None,monitor=None):
+    def __init__(self,adapter,diagnostics,generator=None,assets=None,events=None,cache=None,asset_realizations=None,monitor=None,reuse_village_kit=False):
         self.adapter=adapter; self.diagnostics=diagnostics
         self.monitor=monitor
+        self.reuse_village_kit=reuse_village_kit
         from building_creator.application.services.extensions import generator as extension_generator,asset_providers
         self.generator=generator or extension_generator()
         self.assets=assets or AssetRegistry()
@@ -112,7 +113,10 @@ class BuildingService:
             document['distributions'].setdefault(distribution['distribution_id'],distribution)
         blueprint=BuildingBlueprint(document)
         phase('COMPILE')
-        compiled=compile_blueprint(blueprint)
+        if self.reuse_village_kit and self._cacheable and getattr(self.cache,'kit_recipe_enabled',False):
+            compiled=compile_blueprint(blueprint,kit_cache=self.cache)
+        else:
+            compiled=compile_blueprint(blueprint)
         phase('ASSETS')
         compiled,asset_geometry=self.resolve_assets(compiled,metadata_source=blueprint)
         if 'org.buildingcreator.authoring' in compiled.to_dict().get('extensions',{}):
@@ -128,13 +132,14 @@ class BuildingService:
                         key==ref or (ref.endswith('.') and key.startswith(ref)) for ref in stage.get('inputs',[]))})
             compiled=BuildingBlueprint(document)
         validate(compiled.to_dict(),'blueprint')
-        cache_key=digest([compiled.hash,asset_geometry])
-        plan=self.cache.get(cache_key) if self._cacheable else None
+        cacheable=self._cacheable and getattr(self.cache,'plan_cache_enabled',True)
+        cache_key=digest([compiled.hash,asset_geometry]) if cacheable else None
+        plan=self.cache.get(cache_key) if cacheable else None
         if plan is None:
             phase('PLAN')
             plan=self.generator.generate(GenerationContext(compiled,asset_geometry=tuple(
                 (cid,canonical_json(geometry)) for cid,geometry in sorted(asset_geometry.items()))))
-            if self._cacheable:
+            if cacheable:
                 self.cache.put(cache_key,plan)
         # Locked/overridden/detached realization carries forward unchanged geometry.
         if previous:
@@ -355,6 +360,6 @@ class BuildingService:
             raise ValueError('Resolve duplicates, orphans and external edits before restoring missing components')
         missing=sorted({issue[1] for issue in issues})
         changes=ChangeSet(plan.building_id,plan.hash,plan.hash,
-                         tuple(Change('CREATE',cid,None,plan.by_id[cid]) for cid in missing))
+                         tuple(Change('CREATE',cid,None,plan.component_index[cid]) for cid in missing))
         return BuildingTransaction(self.adapter,self.diagnostics).execute(
             blueprint,plan,plan,changes,self.diagnostics.operation(blueprint.building_id))

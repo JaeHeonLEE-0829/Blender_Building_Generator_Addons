@@ -56,7 +56,14 @@ class RoadCrossingTests(unittest.TestCase):
 
     def test_two_connections_order_does_not_change_geometry_and_stale_edit_blocks(self):
         e,c,jid,a,q=self.create();e=q['environment'];q=propose(e,c,jid,'CREATE',road_id=a['road_b']);self.assertFalse(q['blocked'],q['report']['reasons']);e=q['environment'];first=geometry(e.data,e.data['road_junctions'][jid]);reverse=e.edited(lambda d:d['road_junctions'][jid].update(crossings=dict(reversed(list(d['road_junctions'][jid]['crossings'].items())))));self.assertEqual(first,geometry(reverse.data,reverse.data['road_junctions'][jid]))
-        cid=q['report']['crossing_id'];bad=connect(e,c,junction_id=jid,height=.15,width_a=4,walk_a=4,width_b=4,walk_b=4);self.assertTrue(bad['blocked']);self.assertIn('명시적 재연결',str(bad['report']['reasons']));self.assertEqual(e.dumps(),bad['environment'].dumps());self.assertIn(cid,str(e.data['road_junctions'][jid]))
+        raw,town=e.dumps(),c.dumps();children=e.data['road_junctions'][jid]['crossings'];self.assertEqual(2,len(children))
+        bad=connect(e,c,junction_id=jid,height=.15,width_a=4,walk_a=4,width_b=4,walk_b=4)
+        self.assertTrue(bad['blocked']);changes=bad['report']['crossing_changes']
+        self.assertCountEqual([(jid,cid) for cid in children],[(x['junction_id'],x['crossing_id']) for x in changes])
+        for x in changes:
+            cid=x['crossing_id'];self.assertEqual(children[cid],x['before']);self.assertIsNone(x['after'])
+            self.assertTrue(any(jid in msg and cid in msg and '명시적 공동 편집' in msg for msg in bad['report']['reasons']))
+        self.assertEqual((raw,town),(bad['environment'].dumps(),bad['city'].dumps()));self.assertEqual((raw,town),(e.dumps(),c.dumps()))
 
     def test_previous_documents_unchanged_future_crossings_read_only(self):
         e,c,jid,a,q=self.create();raw=e.dumps();self.assertEqual(raw,EnvironmentDocument.loads(raw).dumps());doc=q['environment'];self.assertEqual(doc.dumps(),EnvironmentDocument.loads(doc.dumps()).dumps());d=doc.to_dict();next(iter(d['road_junctions'][jid]['crossings'].values()))['crossing_schema_version']='99.0.0';future=EnvironmentDocument(d);self.assertTrue(future.read_only);self.assertEqual(d,future.to_dict())

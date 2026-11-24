@@ -82,7 +82,7 @@ def prepare(env,city,old,request):
         category='water_nodes' if r['water_mode']=='NODE' else 'water_edges';identity=r['water_node_id'] if category=='water_nodes' else r['water_edge_id'];before=deepcopy(env.data.get(category,{}).get(identity));after=deepcopy(before)
         nodes=[identity] if category=='water_nodes' and before else [];edges=[identity] if category=='water_edges' and before else [];points=[]
         if category=='water_nodes':
-            edges=sorted(eid for eid,e in env.data['water_edges'].items() if identity in (e['source_id'],e['target_id']))
+            edges=sorted(eid for eid,e in env.data.get('water_edges',{}).items() if identity in (e['source_id'],e['target_id']))
             if after and action=='EDIT':after['position']=list(r['local_position'])
         elif before:
             nodes=sorted({before['source_id'],before['target_id']});i=r['water_index']-1
@@ -92,6 +92,9 @@ def prepare(env,city,old,request):
         q={'blocked':True,'environment':env,'city':city,'report':{'action':r['water_mode']+'_'+action,'node_id':identity if category=='water_nodes' else '','edge_id':identity if category=='water_edges' else '','before':before,'after':after,'affected_node_ids':nodes,'affected_edge_ids':edges,'affected_point_ids':points,'reasons':[str(exc)]}}
     from building_creator.core.water_network import report as graph_report
     q['report']['network_before']=graph_report(env.data)
+    from building_creator.application.commands.water_network import level_impact
+    levels=level_impact(env.data,q['report'])
+    if levels is not None:q['report']['level_impact']=levels
     q.update(plan=old,candidate=q['environment']);q['report'].update(changed_components=[],removed_components=[])
     if not q['blocked']:
         try:
@@ -110,10 +113,10 @@ def finalize(scene,env,city,old,request,signature,settings,q):
     try:
         observed(scene,env,city,check)
         if q['blocked']:return q
-        changed={e.component_id for e in plan.components if e.component_id not in old.by_id or e.hash!=old.by_id[e.component_id].hash};removed=set(old.by_id)-set(plan.by_id)
+        changed={e.component_id for e in plan.components if e.component_id not in old.component_index or e.hash!=old.component_index[e.component_id].hash};removed=set(old.component_index)-set(plan.component_index)
         gids={env.data['regions'][request['region']]['ground_id']};allowed=set(r['affected_node_ids'])|set(r['affected_edge_ids'])
         for cid in changed|removed:
-            e=plan.by_id.get(cid) or old.by_id[cid];g=e.payload['geometry'];semantic=e.component['semantic']
+            e=plan.component_index.get(cid) or old.component_index[cid];g=e.payload['geometry'];semantic=e.component['semantic']
             if g.get('water_identity') in allowed:continue
             if any(semantic.startswith('terrain:'+gid+':') for gid in gids):continue
             raise ValueError('명시한 수계·지형 밖의 형상이 달라집니다. 자동 변경하지 않습니다: '+cid)

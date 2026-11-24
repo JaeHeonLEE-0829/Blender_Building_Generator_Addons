@@ -38,8 +38,8 @@ class IndustrialDevelopmentTests(unittest.TestCase):
         self.assertEqual(2,len(d['fences']));self.assertTrue(all(f['gate']['kind']=='SLIDE' and f['gate']['width']==4 for f in d['fences'].values()))
         self.assertEqual(4,sum(len(p['yard']['patches']) for p in d['parcels'].values()))
         self.assertEqual(6,len(d['facilities']));self.assertEqual(4,sum(f['asset_kind'].startswith('POLE_') for f in d['facilities'].values()));self.assertEqual(2,sum(f['asset_kind']=='SIGN_SPEED' for f in d['facilities'].values()));self.assertEqual(3,len(d['utility_spans']));self.assertTrue(all(len(s['channels'])==4 for s in d['utility_spans'].values()))
-        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator().generate(e)
-        plan=EnvironmentGenerator(_development_regions=('INDUSTRIAL',)).generate(e)
+        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(e)
+        plan=EnvironmentGenerator().generate(e)
         for prefix in ('fence:','yard:','wire:'):self.assertTrue(any(x.component['semantic'].startswith(prefix) for x in plan.components),prefix)
         self.assertEqual(raw,e.dumps())
 

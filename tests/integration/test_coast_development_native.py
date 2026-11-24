@@ -30,7 +30,8 @@ class CoastDevelopmentNative(unittest.TestCase):
         consume(EnvironmentService(EnvironmentAdapter(sc),Diagnostics(),EnvironmentGenerator(_development_regions=('SEA',))).execute_steps(None,env))
         city=CityDocument().edited(lambda d:d.update(version='1.2.0'));CityAdapter(sc).persist(city,city.plan(env.data['frames']))
         cid=next(iter(env.data['coasts']));sc.bc_environment.coast_selection=cid
-        self.assertFalse(bpy.ops.building_creator.coast_edit.poll())
+        self.assertTrue(bpy.ops.building_creator.coast_edit.poll())
+        prev=environment_runtime._development_regions
         environment_runtime._development_regions=frozenset(('SEA',))
         try:
             self.assertEqual({'FINISHED'},bpy.ops.building_creator.coast_edit(action='LOAD'))
@@ -46,7 +47,7 @@ class CoastDevelopmentNative(unittest.TestCase):
             self.assertEqual({'FINISHED'},bpy.ops.building_creator.coast_edit(action='APPLY'));self.assertEqual(expected,sc['bc_environment_document']);self.assertNotIn(sc.as_pointer(),_drafts)
             self.assertEqual(city.dumps(),sc['bc_city_document']);self.assertEqual([],reconcile(load_environment_plan(sc),EnvironmentAdapter(sc).bindings(env.building_id)))
             self.assertEqual(env.data['coasts'][cid]['point_ids'],load_environment(sc).data['coasts'][cid]['point_ids'])
-        finally:environment_runtime._development_regions=frozenset()
+        finally:environment_runtime._development_regions=prev
 
     def test_mesh_motion_exact_rollback_direct_edit_protection_and_save(self):
         sc=bpy.data.scenes.new('Inactive sea development');bpy.context.window.scene=sc

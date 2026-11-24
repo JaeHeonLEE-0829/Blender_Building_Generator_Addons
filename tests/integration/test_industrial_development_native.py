@@ -5,6 +5,7 @@ from building_creator.blender.village_runtime import inventory
 
 
 class IndustrialDevelopmentNative(unittest.TestCase):
+    setUp=DistrictDevelopmentNative.setUp
     tearDown=DistrictDevelopmentNative.tearDown
 
     def test_actual_factory_fence_gate_paving_power_and_full_persist_rollback(self):

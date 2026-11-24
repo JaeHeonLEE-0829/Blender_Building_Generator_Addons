@@ -10,8 +10,11 @@ from building_creator.operators import environment
 
 
 class DevelopmentEnvironmentStartNative(unittest.TestCase):
+    def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
+
     def tearDown(self):
-        environment.cancel_all();environment_runtime._development_regions=frozenset()
+        environment.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def scene(self,kind,size):
         scene=bpy.data.scenes.new('Development creation isolated');bpy.context.window.scene=scene

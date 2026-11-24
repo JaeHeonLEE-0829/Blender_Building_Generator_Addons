@@ -26,8 +26,10 @@ class IndustrialUseTests(unittest.TestCase):
     def test_new_draft_factory_offset_and_wire_repetition_preserve_original_assets(self):
         from building_creator.core.utility_connections import layout
         old=industrial(size=192);new=industrial(size=256)
-        self.assertEqual(sorted([v*192 for v in (-.42,-.14,.14,.42)]),sorted(p['position'][0] for p in old.data['facilities'].values()))
-        self.assertEqual(4,len(old.data['facilities']));self.assertEqual(5,len(new.data['facilities']));self.assertEqual(4,len(new.data['utility_spans']))
+        old_poles=[p for p in old.data['facilities'].values() if p['asset_kind'].startswith('POLE_')]
+        new_poles=[p for p in new.data['facilities'].values() if p['asset_kind'].startswith('POLE_')]
+        self.assertEqual(sorted([v*192 for v in (-.42,-.14,.14,.42)]),sorted(p['position'][0] for p in old_poles))
+        self.assertEqual(4,len(old_poles));self.assertEqual(5,len(new_poles));self.assertEqual(4,len(new.data['utility_spans']))
         for span in new.data['utility_spans'].values():
             for curve in layout(new.data,span):self.assertLessEqual(math.dist(curve['points'][0][:2],curve['points'][-1][:2]),curve['asset']['size_range']['max'][0]);self.assertEqual(33,len(curve['points']))
         self.assertTrue(all(p['position'][1]==.24*256+10. for p in self.city.data['placements'].values()))
@@ -36,7 +38,8 @@ class IndustrialUseTests(unittest.TestCase):
 
     def test_ordinary_yard_authority_exact_support_refs_and_only_selected_mesh_changes(self):
         from building_creator.generators.environment import EnvironmentGenerator
-        e,c,pid,y,s,q=self.created();d=q['environment'];self.assertEqual('1.43.0',d.data['version']);self.assertFalse(d.read_only);self.assertEqual(c.dumps(),q['city'].dumps());selected=next(v for v in patches(d.data['parcels'][pid]['yard']) if v['yard_id']==y['yard_id']);self.assertEqual(s['site_id'],selected['extensions'][KEY]['site_id'])
+        from building_creator.core.environment import latest_version
+        e,c,pid,y,s,q=self.created();d=q['environment'];self.assertEqual(latest_version(e.data['version'],'1.43.0'),d.data['version']);self.assertFalse(d.read_only);self.assertEqual(c.dumps(),q['city'].dumps());selected=next(v for v in patches(d.data['parcels'][pid]['yard']) if v['yard_id']==y['yard_id']);self.assertEqual(s['site_id'],selected['extensions'][KEY]['site_id'])
         old=deepcopy(selected);old['extensions'].pop(KEY);self.assertEqual(y,old)
         for name in e.data:
             if name not in ('revision','version','parcels'):self.assertEqual(e.data[name],d.data[name],name)
@@ -62,7 +65,8 @@ class IndustrialUseTests(unittest.TestCase):
     def test_old_reader_unknown_data_and_explicit_reservation_removal_preserve_original_yard(self):
         e,c,pid,y,s,q=self.created();d=q['environment'];raw=d.dumps();archive=Path(__file__).resolve().parents[2]/'dist/building_creator-0.8.293.zip';code='import sys;sys.path.insert(0,sys.argv[1]);from building_creator.core.environment import EnvironmentDocument;s=sys.stdin.read();d=EnvironmentDocument.loads(s);assert d.read_only and d.dumps()==s'
         run=subprocess.run([sys.executable,'-c',code,str(archive)],input=raw,text=True,encoding='utf8',capture_output=True);self.assertEqual(0,run.returncode,run.stderr)
-        new=propose(d,c,pid,'CLEAR_SERVICE',yard_id=y['yard_id'])['environment'];self.assertEqual(e.data['parcels'],new.data['parcels']);self.assertEqual('1.43.0',new.data['version'])
+        from building_creator.core.environment import latest_version
+        new=propose(d,c,pid,'CLEAR_SERVICE',yard_id=y['yard_id'])['environment'];self.assertEqual(e.data['parcels'],new.data['parcels']);self.assertEqual(latest_version(e.data['version'],'1.43.0'),new.data['version'])
         def unknown(x):next(v for v in patches(x['parcels'][pid]['yard']) if v['yard_id']==y['yard_id'])['extensions'][KEY]['future']={'opaque':s['site_id']}
         future=d.edited(unknown);modified=propose(future,c,pid,'SERVICE',yard_id=y['yard_id'],industrial={**s,'loading_yaw':s['loading_yaw']+.01})['environment'];use=next(v for v in patches(modified.data['parcels'][pid]['yard']) if v['yard_id']==y['yard_id'])['extensions'][KEY];self.assertEqual({'opaque':s['site_id']},use['future'])
         with self.assertRaisesRegex(ValueError,'미지'):propose(future,c,pid,'CLEAR_SERVICE',yard_id=y['yard_id'])

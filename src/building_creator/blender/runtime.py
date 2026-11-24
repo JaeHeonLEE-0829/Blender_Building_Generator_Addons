@@ -172,6 +172,11 @@ def after_undo(*args):
                 elif _pending_environments[name] is not None:_pending_environments[name].update(ids)
     finally:
         _boundary=False
+        from building_creator.blender.environment_observations import bump_scene_epoch
+        bump_scene_epoch()
+        if (_pending or _pending_cities or _pending_environments) and bpy.app.timers.is_registered(inspect_pending):
+            bpy.app.timers.unregister(inspect_pending)
+            bpy.app.timers.register(inspect_pending,first_interval=0.,persistent=True)
 
 
 @persistent

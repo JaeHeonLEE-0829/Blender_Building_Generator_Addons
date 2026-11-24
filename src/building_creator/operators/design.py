@@ -59,9 +59,6 @@ class BC_OT_design_load(bpy.types.Operator):
         from building_creator.blender.property_groups.settings import synchronize
         if generation_running():
             return {'CANCELLED'}
-        from building_creator.operators.city import selected
-        if selected(context):
-            return bpy.ops.building_creator.city_edit('INVOKE_DEFAULT',scope=context.scene.bc_city.edit_scope)
         bid=selected_id(context)
         blueprint=load_blueprint(bid)
         if blueprint is None:

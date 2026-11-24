@@ -12,7 +12,8 @@ class EnvironmentTests(unittest.TestCase):
         water=env.edited(lambda d:d['water_nodes'].__setitem__('node',{'height':0}))
         with self.assertRaisesRegex(ValueError,'water_nodes'):EnvironmentGenerator().generate(water)
         mountain=env.edited(lambda d:next(iter(d['regions'].values())).update(kind='MOUNTAIN'))
-        with self.assertRaisesRegex(ValueError,'게이트'):EnvironmentGenerator().generate(mountain)
+        with self.assertRaisesRegex(ValueError,'게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(mountain)
+        self.assertTrue(EnvironmentGenerator().generate(mountain).components)
     def test_cached_scatter_preserves_historical_random_stream(self):
         import random,math
         from building_creator.core.values import seed_for

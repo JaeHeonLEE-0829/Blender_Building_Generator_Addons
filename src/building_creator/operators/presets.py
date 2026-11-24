@@ -192,6 +192,8 @@ class BC_OT_design_transition(bpy.types.Operator):
                     raise ValueError('Switch to Auto editing mode before changing building type / 자동 제작 모드에서 전환하세요')
             else:
                 presets.read(self.preset_path)
+            from building_creator.blender.design_edit_scope import require
+            require(context,source.building_id)
             if self.save_before=='SAVE':
                 path=save_design(pending,self.preset_name)
                 scene.bc_settings.building_preset=path.name

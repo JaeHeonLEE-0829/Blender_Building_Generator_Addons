@@ -41,14 +41,14 @@ class DistrictDevelopmentTests(unittest.TestCase):
         self.assertEqual(3,len(c.data['placements']));self.assertTrue(all(i['blueprint'].to_dict()['parameters']['architecture.ground_use']=='SHOP' for i in items))
         self.assertEqual(1,sum(bool(p.get('yard')) for p in d['parcels'].values()));self.assertEqual(10,len(d['facilities']));self.assertEqual(4,sum(f['asset_kind']=='SIGN_SPEED' for f in d['facilities'].values()))
         self.assertTrue(all(f.get('surface_binding') for f in d['facilities'].values()))
-        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator().generate(e)
-        p=EnvironmentGenerator(_development_regions=('COMMERCIAL',)).generate(e)
+        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(e)
+        p=EnvironmentGenerator().generate(e)
         for prefix in ('junction:','crossing:','facility:','yard:'):self.assertTrue(any(x.component['semantic'].startswith(prefix) for x in p.components))
         self.assertEqual(raw,e.dumps())
 
     def test_green_actual_path_groves_rock_and_rest_assets(self):
         e=green();raw=e.dumps();self.assertTrue(e.data['strokes']);self.assertEqual(4,len(e.data['facilities']))
-        g=EnvironmentGenerator(_development_regions=('GREEN',));p=g.generate(e)
+        g=EnvironmentGenerator();p=g.generate(e)
         groups=next(iter(e.data['vegetation'].values()))['frozen_points'];self.assertTrue(all(groups[k] for k in ('TREE','SHRUB','GRASS','ROCK')))
         self.assertTrue(any(x.component['semantic'].startswith('road:') for x in p.components));self.assertEqual(raw,e.dumps())
 

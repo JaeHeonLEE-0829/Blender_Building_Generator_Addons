@@ -22,6 +22,63 @@ def drain(steps):
         except StopIteration as done:return done.value
 
 
+class PendingImportTests(unittest.TestCase):
+    def test_stale_or_cancelled_requests_cannot_replace_another_preview(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from building_creator.operators import village as operator,environment
+        class Scene(dict):
+            def as_pointer(self):return id(self)
+        class Request:pass
+        scene=Scene(bc_environment_document='A',bc_city_document='B')
+        scene.cursor=SimpleNamespace(location=(4,6,8))
+        scene.bc_environment=SimpleNamespace(village_ground_mode='SELF',ground=None,ground_requested=False)
+        request=Request();request._scene=scene
+        request.filepath=request._import_filepath='chosen.bcvillage.json'
+        request.expected_file_hash=request._import_hash='source'
+        request.yaw=request._import_yaw=.2;request._import_stamp=None
+        request._task=SimpleNamespace(cancelled=Event(),report=lambda *args,**kw:None)
+        request._import_path=request.filepath
+        request._import_selection=operator._import_selection(scene)
+        request._import_raw=operator._scene_documents(scene)
+        request._current_import=lambda:operator.BC_OT_village._current_import(request)
+        class Ready:
+            def done(self):return True
+            def result(self):return {},{'sha256':'source'},{'src':[(0,0,0)]*24},None,None
+        class Pool:
+            def __init__(self,**kw):pass
+            def submit(self,*args):
+                if args[0] is not operator._read_outlines:raise AssertionError('Resolved destination before first outline')
+                return Ready()
+            def shutdown(self,**kw):pass
+        key=scene.as_pointer()
+        def publish(scene,points,**fields):
+            environment._previews[key]=fields
+            return fields
+        with patch.object(operator,'_active',{request}),patch.object(environment,'_previews',{}),patch.object(operator,'_drafts',{}),patch.object(operator,'ThreadPoolExecutor',Pool),patch.object(environment,'_line_preview',publish):
+            steps=operator.BC_OT_village._import_outlines(request,None)
+            self.assertEqual(next(steps),'WAIT')
+            entry=environment._previews[key]
+            self.assertEqual(entry['stage'],'BUILDING_OUTLINES_PENDING')
+            self.assertNotIn(key,operator._drafts)
+            self.assertTrue(entry['current']())
+            scene.cursor.location=(0,0,0)
+            self.assertFalse(entry['current']())
+            scene.cursor.location=(4,6,8)
+            scene['bc_environment_document']='edit'
+            self.assertFalse(entry['current']())
+            scene['bc_environment_document']='A'
+            request._task.cancelled.set()
+            self.assertFalse(entry['current']())
+            request._task.cancelled.clear()
+            replacement={'owner':'REGION'}
+            environment._previews[key]=replacement
+            self.assertFalse(entry['current']())
+            steps.close()
+            self.assertIs(environment._previews[key],replacement)
+
+
 class VillageIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):building_creator.register()
@@ -42,6 +99,53 @@ class VillageIntegrationTests(unittest.TestCase):
         bpy.data.scenes.remove(self.scene)
     def execute(self,old,new,city=None,blueprints=None,**kwargs):
         with runtime.MutationGuard():return drain(commit_steps(self.scene,old,new,load_city(self.scene),city or self.town,blueprints,**kwargs))
+
+    def test_one_source_validation_preserves_independent_merge_and_blockout(self):
+        from copy import deepcopy
+        from itertools import count
+        from unittest.mock import patch
+        from building_creator.blender.persistence import villages
+        from building_creator.core.environment import EnvironmentDocument
+        from building_creator.core.values import digest,stable_id
+        from building_creator.generators.environment import EnvironmentGenerator
+        bp=create_blueprint('HOUSE')
+        town=self.town.edited(lambda d:d['designs'].update({bp.building_id:{
+            'design_id':bp.building_id,'name':'Original','owner_id':self.vid}}))
+        preset=capture(self.grouped,town,self.vid,{bp.building_id:bp})
+        original=deepcopy(preset)
+        source=preset['payload']['environment']
+        init=EnvironmentDocument.__init__
+        def perform(shared):
+            sequence=count()
+            admissions=[]
+            def observed(doc,data=None,**kwargs):
+                if data==source:admissions.append(data)
+                init(doc,data,**kwargs)
+            def fresh(prefix):
+                return stable_id(prefix,'import comparison',str(next(sequence)))
+            with patch.object(EnvironmentDocument,'__init__',observed),patch('building_creator.application.commands.village.new_id',fresh):
+                if shared:
+                    result,resources,textures=villages.merge_transport(self.grouped,self.town,preset,[130,40,0],.4)
+                    self.assertIsNone(resources)
+                    self.assertIsNone(textures)
+                else:
+                    villages.validate_transport(preset)
+                    result=merge(self.grouped,self.town,preset,[130,40,0],.4)
+            env,city,designs,owner=result
+            return (env.dumps(),city.dumps(),{k:v.dumps() for k,v in designs.items()},owner,
+                    EnvironmentGenerator().generate(env,blockout=True).hash),len(admissions)
+        prior,old_calls=perform(False)
+        current,new_calls=perform(True)
+        self.assertEqual((2,1),(old_calls,new_calls))
+        self.assertEqual(prior,current)
+        self.assertEqual(original,preset)
+        preset['payload']['city']['revision']+=1
+        with self.assertRaisesRegex(ValueError,'checksum'):
+            villages.merge_transport(self.grouped,self.town,preset,[130,40,0],.4)
+        preset['payload']['blueprints'][bp.building_id]['schema_version']='99.0.0'
+        preset['sha256']=digest(preset['payload'])
+        with self.assertRaisesRegex(ValueError,'설계 참조'):
+            villages.merge_transport(self.grouped,self.town,preset,[130,40,0],.4)
 
     def test_rigid_move_reuses_every_mesh_and_matches_world_transform(self):
         meshes={o['bc_environment_component']:o.data.as_pointer() for o in self.scene.objects}
@@ -172,6 +276,8 @@ class VillageIntegrationTests(unittest.TestCase):
         self.assertIsNone(source_scene(bp.building_id))
         self.execute(deleted,q['environment'],q['city'],q['blueprints'])
         self.assertIsNotNone(source_scene(bp.building_id));self.assertIn(p['placement_id'],load_city(self.scene).data['placements'])
+        from building_creator.blender.adapters.city import root_for
+        bpy.data.objects.remove(root_for(self.scene,p['placement_id']),do_unlink=True)
         discard_source(bp.building_id)
 
     def test_exact_recovery_lighting_resource_keeps_world_and_rolls_back(self):
@@ -307,7 +413,64 @@ class VillageIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'보호'):
             self.execute(self.grouped,desired,new_city)
         self.assertEqual(before,inventory());self.assertEqual(raw,self.scene['bc_environment_document'])
-        obj['bc_locked']=False;discard_source(bp.building_id)
+        obj['bc_locked']=False
+        from building_creator.blender.adapters.city import root_for
+        bpy.data.objects.remove(root_for(self.scene,p['placement_id']),do_unlink=True)
+        discard_source(bp.building_id)
+
+    def test_source_retirement_preserves_external_users_before_and_after_persist(self):
+        from building_creator.core.city import placement
+        from building_creator.blender.adapters.city import source_collection, root_for
+        from building_creator.application.services.transaction import TransactionFailure
+        bp=create_blueprint('HOUSE',parameters={'building.floor_count':1,'facade.bays':1,'vegetation.count':0})
+        bid=bp.building_id
+        place=placement(bid,(0,5,0))
+        place.update(owner_id=self.vid,frame_id=self.grouped.data['villages'][self.vid]['frame_id'],
+                     environment_id=self.grouped.building_id)
+        town=self.town.edited(lambda d:(d['designs'].update({bid:{'design_id':bid,'name':'House','owner_id':self.vid}}),
+                                        d['placements'].update({place['placement_id']:place})))
+        self.execute(self.grouped,self.grouped,town,{bid:bp})
+        new_env,new_city,_=remove(self.grouped,town,self.vid)
+        collection=source_collection(bid)
+        part=next(iter(collection.objects))
+        root=root_for(self.scene,place['placement_id'])
+        source=source_scene(bid)
+        foreign=bpy.data.objects.new('Foreign source visitor',None)
+        self.scene.collection.objects.link(foreign)
+        note=bpy.data.texts.new('Unrecognized design attachment')
+        note['bc_building_id']=bid;note['bc_role']='third-party';note.write('preserve')
+        def state():
+            return (self.scene['bc_environment_document'],self.scene['bc_environment_plan'],
+                    self.scene['bc_city_document'],self.scene['bc_city_design_bindings'],inventory())
+        before=state()
+        try:
+            collection.objects.link(foreign)
+            self.scene.collection.objects.link(part)
+            with self.assertRaises(ValueError) as caught:
+                self.execute(self.grouped,new_env,new_city)
+            self.assertIn(foreign.name,str(caught.exception));self.assertIn(part['bc_component_id'],str(caught.exception))
+            self.assertEqual(before,state())
+            collection.objects.unlink(foreign);self.scene.collection.objects.unlink(part)
+            references=[]
+            def late(stage,**kwargs):
+                if stage=='COMMIT' and not references:
+                    constraint=foreign.constraints.new('COPY_LOCATION')
+                    constraint.target=part;references.append(constraint)
+            with self.assertRaises(TransactionFailure) as caught:
+                self.execute(self.grouped,new_env,new_city,progress=late)
+            self.assertIn(foreign.name,str(caught.exception))
+            self.assertTrue(caught.exception.receipt['rollback']['succeeded'])
+            self.assertEqual(before,state());self.assertEqual(references[0].target,part)
+            self.assertEqual(root_for(self.scene,place['placement_id']),root)
+            self.assertEqual(source_scene(bid),source)
+            foreign.constraints.remove(references[0])
+            self.execute(self.grouped,new_env,new_city)
+            self.assertIsNone(source_scene(bid))
+            self.assertEqual(bpy.data.objects[foreign.name],foreign)
+            self.assertEqual(bpy.data.texts[note.name].as_string(),'preserve')
+        finally:
+            bpy.data.texts.remove(note)
+            bpy.data.objects.remove(foreign,do_unlink=True)
 
     def test_cancel_import_after_scene_mutation_removes_unpublished_sources_and_all_ids(self):
         from threading import Event
@@ -330,5 +493,5 @@ class VillageIntegrationTests(unittest.TestCase):
 
 
 if __name__=='__main__':
-    result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(VillageIntegrationTests))
+    result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]))
     if not result.wasSuccessful():raise RuntimeError('Village integration failed')

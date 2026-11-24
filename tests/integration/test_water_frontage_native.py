@@ -14,6 +14,7 @@ from building_creator.operators import parcels
 
 class WaterFrontageNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         path=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compositing-bundle\ui-countryside-treebelt-291\Countryside.blend')
         bpy.ops.wm.open_mainfile(filepath=str(path));self.sc=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.sc
         environment_runtime._development_regions=frozenset(('COUNTRYSIDE',));self.env=load_environment(self.sc);self.city=load_city(self.sc)
@@ -21,7 +22,7 @@ class WaterFrontageNative(unittest.TestCase):
         edge=self.env.data['water_edges'][self.eid];a,b=[self.env.data['water_nodes'][edge[k]]['position'] for k in ('source_id','target_id')]
         s=self.sc.bc_environment;s.region=edge['region_id'];s.water_edge=self.eid;s.parcel_operation='WATER_FRONTAGE';s.parcel_name='수로 전면';s.frontage_first=s.frontage_last=s.frontage_count=1;s.frontage_side='LEFT';s.frontage_offset=(math.dist(a[:2],b[:2])-24)/2;s.frontage_width=24;s.frontage_depth=18;s.frontage_setback=5;s.frontage_gap=s.frontage_boundary=s.frontage_entry=0
 
-    def tearDown(self):parcels.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):parcels.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def raw(self):return [self.sc.get(k) for k in ('bc_environment_document','bc_environment_plan','bc_city_document','bc_city_plan')]
 

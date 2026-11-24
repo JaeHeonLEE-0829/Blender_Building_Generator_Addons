@@ -1,4 +1,4 @@
-"""Inactive district recipes composing the existing Environment/City authorities."""
+"""District recipes composing the existing Environment/City authorities."""
 import math
 from building_creator.core.environment import EnvironmentDocument,BRIDGE_VERSION
 from building_creator.core.city import CityDocument
@@ -6,7 +6,7 @@ from building_creator.core.values import stable_id,seed_for,digest
 
 
 def _base(kind,size,seed,expression,origin=(0.,0.,0.)):
-    if type(size) not in (int,float) or not math.isfinite(size) or not 128<=size<=256:raise ValueError('개발 구역 범위는128–256m입니다.')
+    if type(size) not in (int,float) or not math.isfinite(size) or not 128<=size<=256:raise ValueError('구역 범위는 128–256m입니다.')
     if type(seed) is not int or expression not in ('ANIME','REALISTIC'):raise ValueError('지원 표현과 정수 시드를 명시하세요.')
     if not isinstance(origin,(tuple,list)) or len(origin)!=3 or any(type(v) not in (int,float) or not math.isfinite(v) for v in origin):raise ValueError('초기 구역 프레임은 유한한 XYZ입니다.')
     env=EnvironmentDocument();d=env.to_dict();owner=env.building_id;gid=stable_id('gnd',owner,kind+'/ground');rid=stable_id('region',owner,kind+'/region');fid=stable_id('frame',owner,kind+'/frame');scope={'owner_id':owner,'frame_id':fid};bounds=[-size/2,-size/2,size/2,size/2]
@@ -133,7 +133,7 @@ def green(*,size=128.,seed=42,expression='ANIME',**settings):
 
 
 def industrial(*,size=192.,seed=42,expression='ANIME',infrastructure='KR',origin=(0.,0.,0.),plot_gap=None):
-    if size<192:raise ValueError('공장·하역 마당·서비스 도로를 수용할 개발 공단은192m 이상입니다. 건물을 축소하지 않습니다.')
+    if size<192:raise ValueError('공장·하역 마당·서비스 도로를 수용할 공단은 192m 이상입니다. 건물을 축소하지 않습니다.')
     if infrastructure not in ('KR','JP'):raise ValueError('한국/일본 전력 시설 규칙을 명시하세요.')
     d,scope=_base('INDUSTRIAL',size,seed,expression,origin);rid=_road(d,scope,'industrial/service',[[-.44*size,0,.06],[.44*size,0,.06]],7.,0.,2,traffic='LEFT' if infrastructure=='JP' else 'RIGHT')
     from building_creator.core.road_frontage import candidates,bind,KEY,VERSION

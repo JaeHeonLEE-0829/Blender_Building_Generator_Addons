@@ -1,8 +1,7 @@
-"""Inactive development recipe using the existing Environment authority.
+"""Valley environment recipe using the existing Environment authority.
 
 This authors ordinary terrain strokes, connected water and frozen vegetation.
-It adds neither an alternate document nor an enabled environment menu. Once
-authored, the existing editors/PlanDiff/transaction realize those same records.
+Once authored, the existing editors/PlanDiff/transaction realize those same records.
 """
 import math
 import random
@@ -14,13 +13,13 @@ from building_creator.core.values import seed_for, stable_id
 def valley(*, size=128., seed=42, expression='ANIME'):
     """Two wooded slopes, rocky banks, confluence and an explicit waterfall.
 
-    Creation is deliberately a pure, new-document development entry point.
-    Existing documents, sites, roads and protected vegetation are never edited.
-    The channel remains the editable water_nodes/water_edges network, not a
-    decorative plane. All random geometry choices exclude generated IDs.
+    Creation is a pure, new-document entry point. Existing documents, sites,
+    roads and protected vegetation are never edited. The channel remains the
+    editable water_nodes/water_edges network, not a decorative plane. All
+    random geometry choices exclude generated IDs.
     """
     if type(size) not in (int,float) or not math.isfinite(size) or not 96<=size<=256:
-        raise ValueError('개발 계곡의 크기는 96–256m입니다.')
+        raise ValueError('계곡의 크기는 96–256m입니다.')
     if type(seed) is not int or expression not in ('ANIME','REALISTIC'):
         raise ValueError('계곡의 정수 시드와 지원 표현을 명시하세요.')
     document=EnvironmentDocument();d=document.to_dict();owner=document.building_id

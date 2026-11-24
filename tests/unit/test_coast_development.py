@@ -22,8 +22,8 @@ class CoastDevelopmentTests(unittest.TestCase):
         from building_creator.application.commands.coasts import edit
         e=sea(size=64);raw=e.dumps();cid=next(iter(e.data['coasts']))
         self.assertFalse(e.read_only);self.assertEqual(raw,EnvironmentDocument.loads(raw).dumps())
-        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator().generate(e)
-        g=EnvironmentGenerator(_development_regions=('SEA',));p=g.generate(e)
+        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(e)
+        g=EnvironmentGenerator();p=g.generate(e)
         self.assertEqual(1,len([c for c in p.components if c.geometry_value('coast_identity')]))
         changed=edit(e,cid,wave_amplitude=.4);q=g.generate(changed)
         self.assertEqual(0,g.metrics['terrain_generated'])

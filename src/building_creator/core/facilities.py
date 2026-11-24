@@ -7,7 +7,7 @@ import math
 from functools import cache
 from building_creator.assets.living import resolve,PROFILES,BINDING_FIELDS
 from building_creator.core.values import digest,validate_id
-from building_creator.core.frames import point
+from building_creator.core.frames import point,forward_projection
 from building_creator.core.parcels import root,contains_polygon
 from building_creator.core.regions import polygon,overlap,triangles,cross
 from building_creator.core.yards import capture
@@ -129,6 +129,12 @@ class _Footprints:
                 self.envelope = min(left), min(bottom), max(right), max(top)
         return self.boxes[index]
 
+    def ensure_envelope(self):
+        if self.envelope is None and self.polys and len(self.boxes) < len(self.polys):
+            for i in range(len(self.polys)):
+                self._box(i)
+        return self.envelope
+
     def intersects(self, other):
         if self.envelope and other.envelope and _apart(self.envelope, other.envelope):
             return False
@@ -144,17 +150,25 @@ class _Footprints:
 
 def _collision_check(d):
     """Reuse only projections observed during this single synchronous document read."""
-    from building_creator.core.environment import road_strips
+    from building_creator.core.environment import road_strips, SpatialIndex
     from building_creator.core.fences import layout
     from building_creator.core.access import clearance
     from building_creator.core.yards import patches
 
+    @cache
+    def ground_of(gid):
+        return root(d, gid)
+
+    @cache
+    def projector(frame_id):
+        return forward_projection(d['frames'][frame_id])
+
     def pose(item, polys):
-        return _Footprints([[point(d['frames'][item['frame_id']], p)[:2] for p in poly]
-                            for poly in polys])
+        fwd = projector(item['frame_id'])
+        return _Footprints([[fwd(p)[:2] for p in poly] for poly in polys])
 
     def vertical(item):
-        level = point(d['frames'][item['frame_id']], item['position'])[2]
+        level = projector(item['frame_id'])(item['position'])[2]
         if item.get('asset_copy'):
             from building_creator.application.commands.facility_asset_candidates import candidate
             height = candidate(item['asset_copy'], item['asset_kind'])['bounds'][1][2]
@@ -164,7 +178,8 @@ def _collision_check(d):
 
     @cache
     def facility(fid):
-        return _Footprints(world_areas(d, d['facilities'][fid]))
+        item = d['facilities'][fid]
+        return _Footprints(world_areas(d, item))
 
     @cache
     def height(fid):
@@ -205,16 +220,94 @@ def _collision_check(d):
         parcel = d['parcels'][pid]
         return pose(parcel, [p['polygon'] for p in patches(parcel['yard'])])
 
+    def build_index(ids, shape_fn):
+        index = SpatialIndex()
+        unbounded = []
+        for key in ids:
+            fp = shape_fn(key)
+            if not fp.polys:
+                continue
+            env = fp.ensure_envelope()
+            if env is not None:
+                index.insert(key, env)
+            else:
+                unbounded.append(key)
+        return index, tuple(unbounded), tuple(sorted(ids))
+
+    def query_index(bundle, env):
+        index, unbounded, all_ids = bundle
+        if env is None:
+            return all_ids
+        hits = index.query(env)
+        if unbounded:
+            return sorted(set(hits) | set(unbounded))
+        return hits
+
+    fac_bundle = None
+    unrecognized_facilities = None
+    site_bundles = {}
+    road_bundles = {}
+    fence_bundles = {}
+    yard_bundles = {}
+
+    def get_facilities():
+        nonlocal fac_bundle, unrecognized_facilities
+        if fac_bundle is None:
+            unrecognized_facilities = tuple(oid for oid in d.get('facilities', {}) if not recognized(oid))
+            ok_ids = [oid for oid in d.get('facilities', {}) if recognized(oid)]
+            fac_bundle = build_index(ok_ids, facility)
+        return fac_bundle, unrecognized_facilities
+
+    def get_sites(gid):
+        bundle = site_bundles.get(gid)
+        if bundle is None:
+            ids = [sid for sid, site in d['sites'].items() if ground_of(site['ground_id']) == gid]
+            bundle = build_index(ids, site_shape)
+            site_bundles[gid] = bundle
+        return bundle
+
+    def get_roads(gid, exclude=None):
+        if exclude is None:
+            bundle = road_bundles.get(gid)
+            if bundle is None:
+                ids = [rid for rid, road in d['roads'].items() if ground_of(road['ground_id']) == gid]
+                bundle = build_index(ids, road_shape)
+                road_bundles[gid] = bundle
+            return bundle
+        cache_key = (gid, exclude)
+        bundle = road_bundles.get(cache_key)
+        if bundle is None:
+            ids = [rid for rid, road in d['roads'].items() if rid != exclude and ground_of(road['ground_id']) == gid]
+            bundle = build_index(ids, road_shape)
+            road_bundles[cache_key] = bundle
+        return bundle
+
+    def get_fences(gid):
+        bundle = fence_bundles.get(gid)
+        if bundle is None:
+            ids = [fence_id for fence_id, fence in d.get('fences', {}).items() if ground_of(fence['ground_id']) == gid]
+            bundle = build_index(ids, fence_shape)
+            fence_bundles[gid] = bundle
+        return bundle
+
+    def get_yards(gid):
+        bundle = yard_bundles.get(gid)
+        if bundle is None:
+            ids = [pid for pid, parcel in d.get('parcels', {}).items() if parcel.get('yard') and ground_of(parcel['ground_id']) == gid]
+            bundle = build_index(ids, yard_shape)
+            yard_bundles[gid] = bundle
+        return bundle
+
     def check(fid, v):
         stored = d.get('facilities', {}).get(fid) is v
         world = facility(fid) if stored else _Footprints(world_areas(d, v))
-        gid = root(d, v['ground_id'])
+        wenv = world.ensure_envelope()
+        gid = ground_of(v['ground_id'])
         current_height = None
-        for oid in d.get('facilities', {}):
+        bundle, unrecognized = get_facilities()
+        for oid in query_index(bundle, wenv):
             if oid == fid:
                 continue
-            if not recognized(oid):
-                raise ValueError('미지원 생활시설의 물리 여유를 자동 해석하지 않습니다: ' + oid)
             if current_height is None:
                 current_height = height(fid) if stored else vertical(v)
             other_height = height(oid)
@@ -222,19 +315,23 @@ def _collision_check(d):
                 continue
             if world.intersects(facility(oid)):
                 raise ValueError('생활시설·전면 사용/정비 여유가 겹칩니다: ' + fid + ' / ' + oid)
-        for sid, site in d['sites'].items():
-            if root(d, site['ground_id']) == gid and world.intersects(site_shape(sid)):
+        for oid in unrecognized:
+            if oid != fid:
+                raise ValueError('미지원 생활시설의 물리 여유를 자동 해석하지 않습니다: ' + oid)
+        for sid in query_index(get_sites(gid), wenv):
+            if world.intersects(site_shape(sid)):
                 raise ValueError('생활시설·사용 여유가 보호 대지·진입로와 충돌합니다: ' + fid + ' / ' + sid)
-        for rid, road in d['roads'].items():
-            if v.get('surface_binding', {}).get('road_id') == rid:
+        bound_road = v.get('surface_binding', {}).get('road_id')
+        for rid in query_index(get_roads(gid, bound_road), wenv):
+            if bound_road == rid:
                 continue
-            if root(d, road['ground_id']) == gid and world.intersects(road_shape(rid)):
+            if world.intersects(road_shape(rid)):
                 raise ValueError('지면 위 생활시설이 도로·보도를 침범합니다. 도로 표면 부착은 별도 명시적 기능이 필요합니다: ' + fid + ' / ' + rid)
-        for fence_id, fence in d.get('fences', {}).items():
-            if root(d, fence['ground_id']) == gid and world.intersects(fence_shape(fence_id)):
+        for fence_id in query_index(get_fences(gid), wenv):
+            if world.intersects(fence_shape(fence_id)):
                 raise ValueError('생활시설·사용 여유가 담장·대문 통과/동작과 충돌합니다: ' + fid + ' / ' + fence_id)
-        for pid, parcel in d.get('parcels', {}).items():
-            if root(d, parcel['ground_id']) == gid and parcel.get('yard') and world.intersects(yard_shape(pid)):
+        for pid in query_index(get_yards(gid), wenv):
+            if world.intersects(yard_shape(pid)):
                 raise ValueError('기존 마당 위 부착은 마당 표면을 명시적으로 연결해야 합니다. 지면 시설로 대체하지 않습니다: ' + fid + ' / ' + pid)
     return check
 

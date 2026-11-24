@@ -23,7 +23,8 @@ class AccessSurfaceTests(unittest.TestCase):
         args=self.inputs();q=propose(*args,shapes=self.shapes);self.assertFalse(q['blocked'],q['report']['reasons']);return args,q
 
     def test_explicit_conversion_retains_city_door_gate_and_point_ids_without_second_path(self):
-        (e,c,pid,sid,gate),q=self.created();d=q['environment'];s=d.data['sites'][sid];old=e.data['sites'][sid];raw=e.dumps();self.assertEqual('1.45.0',d.data['version']);self.assertFalse(d.read_only)
+        from building_creator.core.environment import latest_version
+        (e,c,pid,sid,gate),q=self.created();d=q['environment'];s=d.data['sites'][sid];old=e.data['sites'][sid];raw=e.dumps();self.assertEqual(latest_version(e.data['version'],'1.45.0'),d.data['version']);self.assertFalse(d.read_only)
         self.assertEqual(c.dumps(),q['city'].dumps());self.assertEqual(old['access'][-3:],s['access'][-3:]);self.assertEqual(old['polygon'],s['polygon']);self.assertEqual(old['height'],s['height']);self.assertAlmostEqual(.04,s['access'][0][2]);self.assertEqual(5,len(s['access']))
         initial=deepcopy(old);ids=initialize(initial,sid)['point_ids'];self.assertEqual(ids,metadata(s)['point_ids'][:1]+metadata(s)['point_ids'][2:]);self.assertEqual(digest(s['access']),metadata(s)['access_hash']);self.assertEqual(2,end_index(s));self.assertNotIn('points',profile(s))
         for fid,f in e.data['fences'].items():

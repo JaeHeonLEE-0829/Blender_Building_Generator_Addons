@@ -23,7 +23,7 @@ class CoastVillageTests(unittest.TestCase):
 
     def grouped(self,doc,kind):
         city=CityDocument().edited(lambda d:d.update(version='1.2.0'))
-        return group_existing(doc,city,kind,_development_regions=(kind,))
+        return group_existing(doc,city,kind)
 
     def test_legacy_sea_explicit_frame_adoption_keeps_geometry_points_and_unknown_data(self):
         e=sea();fid=next(iter(e.data['frames']));cid=next(iter(e.data['coasts']))
@@ -33,8 +33,8 @@ class CoastVillageTests(unittest.TestCase):
         e=e.edited(setup);raw=e.dumps();self.assertEqual(raw,EnvironmentDocument.loads(raw).dumps());self.assertEqual('1.39.0',e.data['version'])
         a,b,v=self.grouped(e,'SEA');validate_change(e,a);self.assertEqual(raw,e.dumps());self.assertEqual('1.39.0',a.data['version'])
         self.assertEqual({**e.data['coasts'][cid],'owner_id':v},a.data['coasts'][cid]);self.assertEqual({**e.data['frames'][fid],'owner_id':v},a.data['frames'][fid])
-        with self.assertRaisesRegex(ValueError,'게이트'):group_existing(e,b,'blocked')
-        with self.assertRaisesRegex(ValueError,'피벗'):group_existing(e,b,'blocked',[0,0,0],_development_regions=('SEA',))
+        with self.assertRaisesRegex(ValueError,'게이트'):group_existing(e,b,'blocked',_development_regions=frozenset())
+        with self.assertRaisesRegex(ValueError,'피벗'):group_existing(e,b,'blocked',[0,0,0])
 
     def test_two_independent_coasts_mixed_crop_groves_and_frame_reuse(self):
         sea_env,sea_city,sv=self.grouped(sea(),'SEA');source=sea_env.dumps();preset=capture(sea_env,sea_city,sv,{})
@@ -74,4 +74,5 @@ class CoastVillageTests(unittest.TestCase):
         module_path=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compositing-bundle\installed-before-0273/core/environment.py')
         spec=importlib.util.spec_from_file_location('legacy_environment_before_mixed',module_path);legacy=importlib.util.module_from_spec(spec);spec.loader.exec_module(legacy)
         old=legacy.EnvironmentDocument(mixed.to_dict());self.assertTrue(old.read_only);self.assertEqual(raw,old.dumps());self.assertFalse(EnvironmentDocument.loads(raw).read_only)
-        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator().generate(mixed)
+        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(mixed)
+        self.assertTrue(EnvironmentGenerator().generate(mixed).components)

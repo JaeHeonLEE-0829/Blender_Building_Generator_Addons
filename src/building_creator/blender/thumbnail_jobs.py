@@ -158,9 +158,10 @@ def village(path,force=False,*,prepared=None):
     if prepared is None:preset,binding=villages.read(path)
     elif type(prepared) is villages._Prepared:preset,binding=prepared.verify(path)
     else:raise ValueError('검증된 마을 저장 바이트가 필요합니다.')
+    from building_creator.core.environment import REGIONS
     from building_creator.blender.environment_runtime import _development_regions
-    development={'development_regions':sorted(_development_regions)} if _development_regions else {}
-    return _enqueue({'village_preset':str(path),'preset_sha256':binding['sha256'],'hash':village_key(preset),'output':str(village_path(preset)),'derived':True,**development},force)
+    regions=sorted(_development_regions) if _development_regions else sorted(set(REGIONS)-{'RESIDENTIAL'})
+    return _enqueue({'village_preset':str(path),'preset_sha256':binding['sha256'],'hash':village_key(preset),'output':str(village_path(preset)),'derived':True,'development_regions':regions},force)
 
 
 def tick():

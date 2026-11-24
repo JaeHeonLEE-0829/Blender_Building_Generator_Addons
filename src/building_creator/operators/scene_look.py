@@ -26,7 +26,7 @@ class BC_OT_scene_look(bpy.types.Operator):
             from building_creator.operators.jobs import generation_running
             if generation_running():raise ValueError('다른 작업·조명 미리보기를 먼저 확정하거나 취소하세요.')
             old=load_look(context.scene);desired=old or SceneLookDocument()
-            if old and old.data['version']=='1.2.0' and old.data['compositing']['enabled']:raise ValueError('현재 합성을 먼저 복원한 뒤 조명을 바꾸고 다시 캡처하세요.')
+            if old and not old.read_only and old.data.get('compositing',{}).get('enabled'):raise ValueError('현재 합성을 먼저 복원한 뒤 조명을 바꾸고 다시 캡처하세요.')
             if self.preset=='RESTORE':desired=desired.restore_lighting()
             elif self.preset=='HDRI':
                 from building_creator.blender.adapters.scene_look import source_binding
@@ -56,11 +56,10 @@ class BC_OT_scene_look_controls(bpy.types.Operator):
             elif self.action=='LOAD':look.load_controls(scene)
             elif self.action=='PRESET':look.load_controls(scene,scene.bc_environment.look_mode)
             elif self.action=='VIEW':
-                draft=look._drafts.get(scene.as_pointer())
-                if not draft:raise ValueError('조명 미리보기부터 만드세요.')
-                if context.area.type!='VIEW_3D':raise ValueError('3D 뷰에서 조명 표시를 선택하세요.')
+                if not context.area or context.area.type!='VIEW_3D':raise ValueError('3D 뷰에서 조명 표시를 선택하세요.')
                 space=context.area.spaces.active
-                if 'view' not in draft:draft['view']=(space,space.shading.type,space.shading.use_scene_world,space.shading.use_scene_lights)
+                draft=look._drafts.get(scene.as_pointer())
+                if draft and 'view' not in draft:draft['view']=(space,space.shading.type,space.shading.use_scene_world,space.shading.use_scene_lights)
                 space.shading.type='MATERIAL';space.shading.use_scene_world=True;space.shading.use_scene_lights=True
             else:
                 look.preview(scene);self._scene=scene;self._scene_pointer=scene.as_pointer()

@@ -52,22 +52,9 @@ def create_source(design_id):
 
 
 def discard_source(design_id):
-    """Only for unpublished, newly-owned sources after cancellation/failure."""
-    scene=source_scene(design_id)
-    if scene is None:
-        return
-    collection=source_collection(design_id)
-    owned_data={obj.data for obj in scene.objects if isinstance(obj.data,(bpy.types.Mesh,bpy.types.Light)) and obj.data.get('bc_owned')}
-    for obj in list(scene.objects):
-        bpy.data.objects.remove(obj,do_unlink=True)
-    bpy.data.scenes.remove(scene)
-    bpy.data.collections.remove(collection)
-    for text in list(bpy.data.texts):
-        if text.get('bc_building_id')==design_id:
-            bpy.data.texts.remove(text)
-    for data in owned_data:
-        if data.get('bc_owned') and data.users==0:
-            (bpy.data.meshes if isinstance(data,bpy.types.Mesh) else bpy.data.lights).remove(data)
+    """Discard an isolated source only after proving its exact native ownership."""
+    from building_creator.blender.source_retirement import prepare, release
+    release(prepare((design_id,)))
 
 
 def roots(scene):
@@ -225,8 +212,9 @@ class CityAdapter:
             if component_ids is not None and key not in component_ids:continue
             facts=source_facts(b['design_id'])
             result.append({'component_id':key,**b,'actual_hash':digest(facts)})
+        pending_ptrs={o.as_pointer() for o in self.pending_delete}
         for obj in roots(self.scene):
-            if obj in self.pending_delete:
+            if obj.as_pointer() in pending_ptrs:
                 continue
             key=stable_id('cmp',cid,'placement',obj['bc_city_placement_id'])
             if component_ids is not None and key not in component_ids:continue
@@ -267,18 +255,13 @@ class CityAdapter:
             for c in collections:
                 c.objects.link(obj)
         for did in self.created_sources:
-            discard_source(did) if source_scene(did) and len(source_scene(did).objects) else self._empty_source(did)
+            # Migrated design Texts predate this source scene.
+            from building_creator.blender.source_retirement import prepare, release
+            release(prepare((did,), documents=False))
         for key,value in ((DOCUMENT,snapshot['document']),('bc_city_design_bindings',snapshot['design_bindings'])):
             scene_property(self.scene,key,value)
         if evaluate:self.scene.view_layers[0].update()
         self._release(snapshot)
-
-    @staticmethod
-    def _empty_source(did):
-        scene=source_scene(did)
-        if scene:
-            collection=source_collection(did)
-            bpy.data.scenes.remove(scene); bpy.data.collections.remove(collection)
 
     def _release(self,snapshot=None):
         self.created_sources=[]; self.migrations=[]

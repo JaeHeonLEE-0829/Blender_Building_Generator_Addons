@@ -12,8 +12,8 @@ class CountrysideDevelopmentTests(unittest.TestCase):
         self.assertEqual(2,len(d['water_edges']));self.assertEqual(18,len(next(iter(d['vegetation'].values()))['frozen_points']['TREE']))
         self.assertEqual(1,len(items));placement=next(iter(city.data['placements'].values()));site=d['sites'][placement['site_id']]
         self.assertIn(site['parcel_id'],d['parcels']);self.assertIsNone(record(d['parcels'][site['parcel_id']]))
-        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator().generate(env)
-        plan=EnvironmentGenerator(_development_regions=('COUNTRYSIDE',)).generate(env)
+        with self.assertRaisesRegex(ValueError,'최종 게이트'):EnvironmentGenerator(_development_regions=frozenset()).generate(env)
+        plan=EnvironmentGenerator().generate(env)
         fields=[e for e in plan.components if e.geometry_value('cultivation')]
         self.assertEqual(4,len(fields));self.assertTrue(all(e.geometry_value('crop_count')>200 and e.geometry_value('rows')>10 for e in fields))
         self.assertEqual(raw,env.dumps());self.assertEqual(raw,EnvironmentDocument.loads(raw).dumps())

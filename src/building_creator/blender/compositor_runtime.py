@@ -4,6 +4,7 @@ Transient jobs/drafts contain native references, never a parallel document.
 The authoritative SceneLook is persisted only by the undoable confirmation.
 """
 from copy import deepcopy
+import math
 import bpy
 
 from building_creator.core.scene_look import SceneLookDocument,lighting_enabled
@@ -42,12 +43,20 @@ def verify_render(scene):
 
 def _controls(scene):
     s=ui_settings(scene)
-    return {'preset':s.preset,'background':effect_values(s.background),'global':effect_values(s.whole),'vfx_glow':effect_values(s.vfx)['glow']}
+    return {'preset':s.preset,'preview_scale':s.preview_scale,'background':effect_values(s.background),'global':effect_values(s.whole),'vfx_glow':effect_values(s.vfx)['glow']}
 
 
 def _selection(scene):
     s=ui_settings(scene)
-    return s.vfx_collection,s.layer,s.isolated_output,s.capture_mode,s.frame_start,s.frame_end,s.frame_step
+    return s.vfx_collection,s.layer,s.isolated_output,s.capture_mode,s.frame_start,s.frame_end,s.frame_step,s.background_response,s.background_response_ev if s.background_response else None
+
+
+def response_status(config):
+    ref=config.get('inputs',{}).get('EXPOSED_FULL')
+    if not ref:return ''
+    from building_creator.core.compositing import uses_exposure_response
+    ev=str(ref['background_response_ev'])
+    return ('실제 배경 응답 '+ev+' EV 사용' if uses_exposure_response(config) else '측정 '+ev+' EV 보관 · 현재 효과는 기존 분리 합성')
 
 
 def external_glow(scene):
@@ -55,19 +64,61 @@ def external_glow(scene):
         import json
         if not json.loads(scene['bc_compositor_original_flags'])['use_compositing']:return False
     elif not scene.render.use_compositing:return False
-    tree=scene.get('bc_compositor_original') if scene.get('bc_compositor_original_set') else scene.compositing_node_group;seen=set()
-    def visit(t):
-        if t is None or t.as_pointer() in seen:return False
-        seen.add(t.as_pointer())
-        return any(n.bl_idname=='CompositorNodeGlare' and not n.mute and any(s.is_linked for s in n.outputs) or getattr(n,'node_tree',None) and visit(n.node_tree) for n in t.nodes)
-    return bool(visit(tree))
+    tree=scene.get('bc_compositor_original') if scene.get('bc_compositor_original_set') else scene.compositing_node_group
+    if tree is None:return False
+    out=next((n for n in tree.nodes if n.type=='GROUP_OUTPUT' and n.is_active_output and not n.mute),None)
+    image=out.inputs.get('Image') if out else None
+    if out and image is None:
+        colors=[s for s in out.inputs if s.type=='RGBA' and not s.is_unavailable]
+        if len(colors)==1:image=colors[0]
+    if image is None:return False
+    pending=[(image,())];seen=set();links={}
+    while pending:
+        socket,parents=pending.pop()
+        key=socket.as_pointer(),tuple(n.as_pointer() for n in parents)
+        if key in seen or socket.is_unavailable:continue
+        seen.add(key)
+        node=socket.node
+        if not socket.is_output:
+            graph=node.id_data
+            if graph not in links:
+                incoming={}
+                for link in graph.links:
+                    if link.is_valid and not link.is_muted:
+                        incoming.setdefault(link.to_socket.as_pointer(),[]).append(link.from_socket)
+                links[graph]=incoming
+            pending.extend((s,parents) for s in links[graph].get(socket.as_pointer(),()))
+        elif node.mute:
+            pending.extend((link.from_socket,parents) for link in node.internal_links if link.to_socket==socket)
+        elif node.type=='GLARE':
+            strength=node.inputs.get('Strength')
+            if socket.identifier in ('Image','Glare') and (strength is None or strength.is_linked or strength.default_value>0):return True
+            if socket.identifier!='Glare':pending.append((node.inputs['Image'],parents))
+        elif node.bl_idname=='ShaderNodeMix' and node.data_type=='RGBA' and node.blend_type=='MIX':
+            factor=next(s for s in node.inputs if s.identifier=='Factor_Float')
+            inputs=[s for s in node.inputs if not s.is_unavailable]
+            if not factor.is_linked and factor.default_value in (0.,1.):
+                selected='B_Color' if factor.default_value else 'A_Color'
+                inputs=[s for s in inputs if s.identifier==selected]
+            pending.extend((s,parents) for s in inputs if s.is_linked)
+        elif node.type=='GROUP':
+            child=node.node_tree
+            if child and all(n.node_tree!=child for n in parents):
+                active=next((n for n in child.nodes if n.type=='GROUP_OUTPUT' and n.is_active_output and not n.mute),None)
+                if active:pending.extend((s,(*parents,node)) for s in active.inputs if s.identifier==socket.identifier)
+        elif node.type=='GROUP_INPUT':
+            if parents:pending.extend((s,parents[:-1]) for s in parents[-1].inputs if s.identifier==socket.identifier)
+        else:pending.extend((s,parents) for s in node.inputs if s.is_linked)
+    return False
 
 
 def load_controls(scene):
     doc=load_look(scene);c=doc.data['compositing'] if doc and doc.data['version'] in ('1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0') else defaults();s=ui_settings(scene)
-    s.preset=c['preset'];assign_effects(s.background,c['background']);assign_effects(s.whole,c['global']);assign_glow(s.vfx,c['vfx_glow']);source=scene.get('bc_compositor_vfx_collection')
+    s.preset=c['preset'];s.preview_scale=c['preview_scale'];assign_effects(s.background,c['background']);assign_effects(s.whole,c['global']);assign_glow(s.vfx,c['vfx_glow']);source=scene.get('bc_compositor_vfx_collection')
     if source is not None:s.vfx_collection=source
     s.layer=c.get('capture',{}).get('layer',scene.view_layers[0].name);s.isolated_output=bool(c.get('prepared_tail'))
+    measured=c.get('inputs',{}).get('EXPOSED_FULL',{}).get('background_response_ev');s.background_response=measured is not None
+    if measured is not None:s.background_response_ev=measured
     from building_creator.core.compositor_sequence import is_sequence
     s.capture_mode='RANGE' if is_sequence(c) else 'FRAME'
     if is_sequence(c):
@@ -80,6 +131,10 @@ def load_preset(scene):
 
 def start(scene):
     _not_exporting()
+    s=ui_settings(scene)
+    if s.background_response and s.capture_mode=='RANGE':raise ValueError('배경 응답 측정은 현재 고정 프레임만 지원합니다. 범위 캡처 전에 측정을 해제하세요.')
+    from building_creator.blender.compositor_capture import response_ev
+    measured_ev=response_ev(s.background_response_ev) if s.background_response else None
     cancel(scene);s=ui_settings(scene)
     if s.vfx_collection is None:raise ValueError('실제 VFX 컬렉션을 명시적으로 선택하세요. 배경은 해당 VFX를 제외한 현재 장면입니다.')
     layer=scene.view_layers.get(s.layer)
@@ -96,7 +151,7 @@ def start(scene):
         from building_creator.blender.compositor_batch import Batch
         output=old.data.get('compositing',{}).get('capture',{}).get('output_scene_id') if old else None
         job=Batch(scene,s.vfx_collection,layer,s.frame_start,s.frame_end,s.frame_step,source_set,output or stable_id('cscene',base.building_id,'COMPOSITION'))
-    else:job=Capture(scene,s.vfx_collection,layer,isolated=s.isolated_output,tree_id=stable_id('ctail',source_set,'FINAL_PROVIDER_TAIL'))
+    else:job=Capture(scene,s.vfx_collection,layer,isolated=s.isolated_output,tree_id=stable_id('ctail',source_set,'FINAL_PROVIDER_TAIL'),background_response_ev=measured_ev)
     d={'scene':scene,'job':job,'base':base,'old':old,'refs':None,'receipt':None,'source_set_id':source_set,'selection':_selection(scene),'raw':scene.get(DOCUMENT)};_captures[scene.as_pointer()]=d;s.message='분리 렌더 · '+('범위 '+str(s.frame_start)+'–'+str(s.frame_end) if s.capture_mode=='RANGE' else '현재 프레임')+' · 보조 장면 입력 '+str(len(job.tail_sources))+'개 · 원본 시간/문서 유지';s.recovery_path='';return d
 
 
@@ -124,6 +179,7 @@ def _restore_preview(scene):
 def preview(scene):
     d=_captures.get(scene.as_pointer())
     if not d:return controls_preview(scene)
+    if _selection(scene)!=d['selection']:raise ValueError('캡처 입력/배경 응답 EV 선택이 달라졌습니다. 다시 캡처하세요.')
     if d['refs'] is None:raise ValueError('원본 프레임 분리 캡처를 먼저 완료하세요.')
     if _restore_preview(scene):raise ValueError('직접 수정한 미리보기를 bc_compositor_recovered_*로 보존했습니다. 새 캡처부터 시작하세요.')
     d['job'].unchanged();c=_controls(scene);receipt=d['receipt']
@@ -151,6 +207,8 @@ def preview(scene):
     d['job'].unchanged(compositor=adapter.saved['compositor']);message=('범위 '+str(receipt['frame_count'])+'개 프레임' if series else '프레임 '+str(receipt['frame']))+' 실제 합성 미리보기 · 확정 전 문서 유지'
     auxiliary=receipt.get('auxiliary_scene_renders',0)
     message+='\n장면 '+str(receipt['scene_renders']-auxiliary)+'회 + 보조 '+str(auxiliary)+'회 + 합성 '+str(receipt['compositor_renders'])+'회 · 입력 '+str(round(receipt['payload_bytes']/1048576,2))+'MiB'
+    status=response_status(doc.data['compositing'])
+    if status:message+='\n'+status
     if settings['external_glow'] and (settings['vfx_glow']['enabled'] or any(settings[scope]['glow']['enabled'] for scope in ('background','global'))):message+='\n기존 후속 발광과 추가 발광이 함께 켜져 있습니다. 중복 번짐을 확인하세요.'
     if settings['global']['paint']['enabled']:message+='\n전체 화면 회화 효과가 VFX에도 적용됩니다.'
     ui_settings(scene).message=message;return draft
@@ -233,8 +291,14 @@ def controls_preview(scene):
     expected_mode='RANGE' if is_sequence(c) else 'FRAME'
     if capture and (s.vfx_collection!=scene.get('bc_compositor_vfx_collection') or s.layer!=capture['layer'] or s.capture_mode!=expected_mode or s.isolated_output!=bool(c.get('prepared_tail') or is_sequence(c))):raise ValueError('저장된 VFX/레이어/범위 선택이 다릅니다. 입력 변경에는 다시 캡처하세요.')
     if is_sequence(c) and (s.frame_start,s.frame_end,s.frame_step)!=(c['sequence']['start'],c['sequence']['end'],c['sequence']['step']):raise ValueError('프레임 범위 변경에는 새 캡처가 필요합니다.')
-    doc=old.composite(_controls(scene),lighting_active=lighting_enabled(old));draft=_saved_preview(scene,old,doc,'CONTROLS')
-    ui_settings(scene).message='저장된 분리 입력으로 효과 미리보기 · 재캡처 없음 · 확정 전 문서 유지';return draft
+    measured=c.get('inputs',{}).get('EXPOSED_FULL',{}).get('background_response_ev')
+    selected=s.background_response_ev if s.background_response else None
+    if (selected is None)!=(measured is None) or (selected is not None and not math.isclose(selected,measured,rel_tol=0.0,abs_tol=1e-5)):raise ValueError('배경 응답 측정 선택/EV 변경에는 새 캡처가 필요합니다.')
+    doc=old.composite({**_controls(scene),'external_glow':external_glow(scene)},lighting_active=lighting_enabled(old));draft=_saved_preview(scene,old,doc,'CONTROLS')
+    ui_settings(scene).message='저장된 분리 입력으로 효과 미리보기 · 재캡처 없음 · 확정 전 문서 유지'
+    status=response_status(doc.data['compositing'])
+    if status:ui_settings(scene).message+='\n'+status
+    return draft
 
 
 def preview_frame(scene,frame):

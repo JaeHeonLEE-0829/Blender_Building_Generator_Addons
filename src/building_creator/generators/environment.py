@@ -4,13 +4,17 @@ The cache contains immutable plans only. Terrain seams sample the same world-spa
 height function; a building move never recompiles its shared building geometry.
 """
 import math
+import json
+from hashlib import sha256
 from functools import lru_cache
 import random
 from copy import deepcopy
 from collections import OrderedDict
 from threading import RLock
 from building_creator.core.environment import (
-    EnvironmentDocument, SpatialIndex, bounds_of, contains, intersects, polygon_distance, segment_distance)
+    EnvironmentDocument, SpatialIndex, bounds_of, contains, intersects, polygon_distance, segment_distance,
+    version_at_least, VILLAGE_VERSION)
+from building_creator.core.road_support import support_session
 from building_creator.core.values import digest, stable_id, new_id, seed_for
 from building_creator.core.contracts.generation import GenerationPlan, PlannedComponent
 from building_creator.generators.geometry import combine, box
@@ -63,14 +67,17 @@ def raw_height(ground, x, y, strokes=()):
 def constrained_height(ground, x, y, sites=(), roads=(), strokes=()):
     height = raw_height(ground, x, y, strokes)
     constraints = []
+    v3_grades = None
     if ground.get('surface_version',1)>=2:
         # Road grades are protected including beneath the sidewalk. An access
         # ramp is allowed to meet its edge, never raise soil into the carriageway.
+        v3_grades = []
         for road in roads:
             if road.get('surface_version',1)>=3:
                 from building_creator.core.roads import support
                 distance,z=support(road,x,y)
                 if distance<=1e-8:return z-.06
+                v3_grades.append((distance,z))
                 continue
             for a,b in zip(road['points'],road['points'][1:]):
                 distance,t=segment_distance(x,y,a,b)
@@ -89,10 +96,15 @@ def constrained_height(ground, x, y, sites=(), roads=(), strokes=()):
         if distance < blend:
             t = 1-distance/blend
             constraints.append((t*t*(3-2*t), site['height']))
+    v3_idx = 0
     for road in roads:
         if road.get('surface_version',1)>=3:
-            from building_creator.core.roads import support
-            distance,z=support(road,x,y);blend=road.get('blend',3.)
+            if v3_grades is not None:
+                distance,z=v3_grades[v3_idx];v3_idx+=1
+            else:
+                from building_creator.core.roads import support
+                distance,z=support(road,x,y)
+            blend=road.get('blend',3.)
             if distance<=1e-8:return z-.06
             if blend>0 and distance<blend:
                 t=1-distance/blend;constraints.append((t*t*(3-2*t),z-.06))
@@ -177,97 +189,100 @@ def _conforming_surface(vertices,polygons,index,cell):
 
 
 def tile_mesh(ground, bounds, sites, roads, strokes):
-    x0, y0, x1, y1 = bounds
-    nx, ny = math.ceil((x1-x0)/ground['cell_size']), math.ceil((y1-y0)/ground['cell_size'])
-    vertices = [[x0+(x1-x0)*i/nx, y0+(y1-y0)*j/ny, 0] for j in range(ny+1) for i in range(nx+1)]
-    for v in vertices:
-        v[2] = constrained_height(ground, *v[:2], sites, roads, strokes)
-    faces = []
-    for j in range(ny):
-        for i in range(nx):
-            k = j*(nx+1)+i
-            if ground.get('surface_version',1)>=2:
-                faces.extend([[k,k+1,k+nx+2],[k,k+nx+2,k+nx+1]])
-            else:faces.append([k, k+1, k+nx+2, k+nx+1])
-    if any(r.get('surface_version',1)>=3 for r in roads):
-        # Conform the existing grid to the authored road's planar triangles.
-        # Merely sampling their heights at coarse grid vertices bridges grade
-        # breaks and creates soil protrusions at miter joins and road ends.
-        from building_creator.core.roads import bands
-        from building_creator.core.ground_surface import clip_halfplane,polygon_area
-        from building_creator.core.road_curves import segments
-        curved_roads=[r for r in roads if r.get('_curve_surface') or segments(r)]
-        cuts=[]
-        for r in roads:
-            if r.get('surface_version',1)<3:continue
-            for q in bands(r):
-                cuts.extend([[q[i][:2] for i in ids] for ids in ((0,1,2),(0,2,3))])
-        base_vertices=list(vertices)
-        def base_height(x,y):
-            u=(x-x0)*nx/(x1-x0);v=(y-y0)*ny/(y1-y0);i=min(nx-1,max(0,math.floor(u)));j=min(ny-1,max(0,math.floor(v)));u-=i;v-=j;k=j*(nx+1)+i
-            a,b,c,d=[base_vertices[q][2] for q in (k,k+1,k+nx+2,k+nx+1)]
-            return a*(1-u)+b*(u-v)+c*v if u>=v else a*(1-v)+c*u+d*(v-u)
-        def refined_height(x,y):
-            from building_creator.core.roads import support
-            for r in roads:
-                if r.get('surface_version',1)>=3:
+    with support_session():
+        x0, y0, x1, y1 = bounds
+        nx, ny = math.ceil((x1-x0)/ground['cell_size']), math.ceil((y1-y0)/ground['cell_size'])
+        vertices = [[x0+(x1-x0)*i/nx, y0+(y1-y0)*j/ny, 0] for j in range(ny+1) for i in range(nx+1)]
+        for v in vertices:
+            v[2] = constrained_height(ground, *v[:2], sites, roads, strokes)
+        faces = []
+        for j in range(ny):
+            for i in range(nx):
+                k = j*(nx+1)+i
+                if ground.get('surface_version',1)>=2:
+                    faces.extend([[k,k+1,k+nx+2],[k,k+nx+2,k+nx+1]])
+                else:faces.append([k, k+1, k+nx+2, k+nx+1])
+        if any(r.get('surface_version',1)>=3 for r in roads):
+            # Conform the existing grid to the authored road's planar triangles.
+            # Merely sampling their heights at coarse grid vertices bridges grade
+            # breaks and creates soil protrusions at miter joins and road ends.
+            from building_creator.core.roads import bands,support
+            from building_creator.core.ground_surface import clip_halfplane,polygon_area
+            from building_creator.core.road_curves import segments
+            v3_roads=[r for r in roads if r.get('surface_version',1)>=3]
+            curved_roads=[r for r in roads if r.get('_curve_surface') or segments(r)]
+            cut_boxes=[]
+            for r in v3_roads:
+                for q in bands(r):
+                    for ids in ((0,1,2),(0,2,3)):
+                        tri=[q[i][:2] for i in ids]
+                        tri_box=bounds_of(tri)
+                        if intersects(bounds,tri_box):
+                            cut_boxes.append((tri,tri_box))
+            base_vertices=list(vertices)
+            def base_height(x,y):
+                u=(x-x0)*nx/(x1-x0);v=(y-y0)*ny/(y1-y0);i=min(nx-1,max(0,math.floor(u)));j=min(ny-1,max(0,math.floor(v)));u-=i;v-=j;k=j*(nx+1)+i
+                a,b,c,d=[base_vertices[q][2] for q in (k,k+1,k+nx+2,k+nx+1)]
+                return a*(1-u)+b*(u-v)+c*v if u>=v else a*(1-v)+c*u+d*(v-u)
+            def refined_height(x,y):
+                for r in v3_roads:
                     distance,z=support(r,x,y)
                     if distance<=1e-8:return z-.06
-            if any(support(r,x,y)[0]<r.get('blend',3.) for r in curved_roads):
-                # A curved boundary introduces narrow cut triangles. Coarse
-                # grid interpolation immediately outside that boundary can
-                # differ from its protected level by centimetres, creating
-                # almost vertical slivers after native float32 realization.
-                # Use the SAME constrained profile as the grid vertices in
-                # this explicit curve transition, including protected sites.
-                return constrained_height(ground,x,y,sites,roads,strokes)
-            # Preserve established grid interpolation outside the road; do not
-            # resample an access ramp or protected pad simply to add vertices.
-            return base_height(x,y)
-        lookup={(round(v[0],10),round(v[1],10)):i for i,v in enumerate(vertices)}
-        def index(p):
-            key=round(p[0],10),round(p[1],10)
-            if key not in lookup:
-                lookup[key]=len(vertices);vertices.append([*key,refined_height(*key)])
-            return lookup[key]
-        refined=[];polygons=[]
-        for face in faces:
-            base=[vertices[i][:2] for i in face];box=bounds_of(base);pieces=[base]
-            for tri in cuts:
-                if not intersects(box,bounds_of(tri)):continue
-                if curved_roads:
-                    # A sampled curve has hundreds of finite top triangles.
-                    # Extending each edge through every existing fragment
-                    # needlessly cuts soil far outside that triangle. Keep
-                    # the same actual triangle boundaries with fewer pieces.
-                    pieces=[piece for poly in pieces for piece in _partition_surface_triangle(poly,tri)]
-                    continue
-                for a,b in zip(tri,tri[1:]+tri[:1]):
-                    next_pieces=[]
-                    for poly in pieces:
-                        distances=[(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]) for p in poly]
-                        if min(distances)<-1e-9 and max(distances)>1e-9:
-                            for inside in (True,False):
-                                piece=clip_halfplane(poly,a,b,inside)
-                                if polygon_area(piece)>1e-10:next_pieces.append(piece)
-                        else:next_pieces.append(poly)
-                    pieces=next_pieces
-            for poly in pieces:
-                ids=[]
-                for p in poly:
-                    k=index(p)
-                    if not ids or ids[-1]!=k:ids.append(k)
-                if len(ids)>1 and ids[0]==ids[-1]:ids.pop()
-                if curved_roads:polygons.append(ids)
-                else:refined.extend([ids[0],ids[i],ids[i+1]] for i in range(1,len(ids)-1) if polygon_area([vertices[k][:2] for k in (ids[0],ids[i],ids[i+1])])>1e-10)
-        faces=_conforming_surface(vertices,polygons,index,ground['cell_size']) if curved_roads else refined
-    if ground.get('surface_version',1)==4 and sites:
-        if ground['kind']=='TERRAIN':
-            from building_creator.generators.native_pad_support import native_support_sites
-            sites=native_support_sites(sites,roads)
-        vertices,faces=_protected_site_surface(vertices,faces,sites,ground['cell_size'])
-    return {'kind': 'ENV_MESH', 'vertices': vertices, 'faces': faces, 'materials': ['ground'],
-            'face_materials': [0]*len(faces), 'smooth': True}
+                if any(support(r,x,y)[0]<r.get('blend',3.) for r in curved_roads):
+                    # A curved boundary introduces narrow cut triangles. Coarse
+                    # grid interpolation immediately outside that boundary can
+                    # differ from its protected level by centimetres, creating
+                    # almost vertical slivers after native float32 realization.
+                    # Use the SAME constrained profile as the grid vertices in
+                    # this explicit curve transition, including protected sites.
+                    return constrained_height(ground,x,y,sites,roads,strokes)
+                # Preserve established grid interpolation outside the road; do not
+                # resample an access ramp or protected pad simply to add vertices.
+                return base_height(x,y)
+            lookup={(round(v[0],10),round(v[1],10)):i for i,v in enumerate(vertices)}
+            def index(p):
+                key=round(p[0],10),round(p[1],10)
+                if key not in lookup:
+                    lookup[key]=len(vertices);vertices.append([*key,refined_height(*key)])
+                return lookup[key]
+            refined=[];polygons=[]
+            for face in faces:
+                base=[vertices[i][:2] for i in face];box=bounds_of(base);pieces=[base]
+                for tri,tri_box in cut_boxes:
+                    if not intersects(box,tri_box):continue
+                    if curved_roads:
+                        # A sampled curve has hundreds of finite top triangles.
+                        # Extending each edge through every existing fragment
+                        # needlessly cuts soil far outside that triangle. Keep
+                        # the same actual triangle boundaries with fewer pieces.
+                        pieces=[piece for poly in pieces for piece in _partition_surface_triangle(poly,tri)]
+                        continue
+                    for a,b in zip(tri,tri[1:]+tri[:1]):
+                        next_pieces=[]
+                        for poly in pieces:
+                            distances=[(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]) for p in poly]
+                            if min(distances)<-1e-9 and max(distances)>1e-9:
+                                for inside in (True,False):
+                                    piece=clip_halfplane(poly,a,b,inside)
+                                    if polygon_area(piece)>1e-10:next_pieces.append(piece)
+                            else:next_pieces.append(poly)
+                        pieces=next_pieces
+                for poly in pieces:
+                    ids=[]
+                    for p in poly:
+                        k=index(p)
+                        if not ids or ids[-1]!=k:ids.append(k)
+                    if len(ids)>1 and ids[0]==ids[-1]:ids.pop()
+                    if curved_roads:polygons.append(ids)
+                    else:refined.extend([ids[0],ids[i],ids[i+1]] for i in range(1,len(ids)-1) if polygon_area([vertices[k][:2] for k in (ids[0],ids[i],ids[i+1])])>1e-10)
+            faces=_conforming_surface(vertices,polygons,index,ground['cell_size']) if curved_roads else refined
+        if ground.get('surface_version',1)==4 and sites:
+            if ground['kind']=='TERRAIN':
+                from building_creator.generators.native_pad_support import native_support_sites
+                sites=native_support_sites(sites,roads)
+            vertices,faces=_protected_site_surface(vertices,faces,sites,ground['cell_size'])
+        return {'kind': 'ENV_MESH', 'vertices': vertices, 'faces': faces, 'materials': ['ground'],
+                'face_materials': [0]*len(faces), 'smooth': True}
 
 
 def _protected_site_surface(vertices,faces,sites,cell):
@@ -277,22 +292,31 @@ def _protected_site_surface(vertices,faces,sites,cell):
     are partitioned; exterior values retain the original triangle interpolation.
     """
     from building_creator.core.regions import triangles
-    from building_creator.core.ground_surface import mesh_height,polygon_area
-    base={'vertices':vertices,'triangles':faces};result=[];lookup={};polygons=[]
+    from building_creator.core.ground_surface import tile_height_query,polygon_area
+    base_height=tile_height_query({'vertices':vertices,'triangles':faces},cell);result=[];lookup={};polygons=[]
     ordered=sorted(sites,key=lambda s:digest([s['polygon'],s['height']]))
-    cuts=[triangle for s in ordered for triangle in triangles(s['polygon'])]
+    site_boxes=[(s,bounds_of(s['polygon'],1e-8)) for s in ordered]
+    tile_box=bounds_of(vertices) if vertices else None
+    cut_boxes=[]
+    for s in ordered:
+        for triangle in triangles(s['polygon']):
+            cbox=bounds_of(triangle)
+            if tile_box is None or intersects(tile_box,cbox):
+                cut_boxes.append((triangle,cbox))
     def index(p):
         key=round(p[0],10),round(p[1],10)
         if key not in lookup:
-            levels=[s['height'] for s in ordered if polygon_distance(*key,s['polygon'])<=1e-9]
+            x,y=key
+            levels=[s['height'] for s,sbox in site_boxes
+                    if sbox[0]<=x<=sbox[2] and sbox[1]<=y<=sbox[3] and polygon_distance(x,y,s['polygon'])<=1e-9]
             if levels and max(levels)-min(levels)>1e-9:raise ValueError('보호 대지의 접합 높이가 서로 다릅니다.')
-            z=levels[0] if levels else mesh_height(base,*key)
-            lookup[key]=len(result);result.append([*key,z])
+            z=levels[0] if levels else base_height(x,y)
+            lookup[key]=len(result);result.append([x,y,z])
         return lookup[key]
     for face in faces:
         polygon=[vertices[i][:2] for i in face];pieces=[polygon];bounds=bounds_of(polygon)
-        for cut in cuts:
-            if intersects(bounds,bounds_of(cut)):
+        for cut,cut_box in cut_boxes:
+            if intersects(bounds,cut_box):
                 pieces=[part for poly in pieces for part in _partition_surface_triangle(poly,cut)]
         for poly in pieces:
             ids=[]
@@ -304,16 +328,17 @@ def _protected_site_surface(vertices,faces,sites,cell):
     return result,_conforming_surface(result,polygons,index,cell)
 
 
-def surface_sampler(ground,bounds,sites,roads,strokes):
+def surface_sampler(ground,bounds,sites,roads,strokes,*,tile=None):
     """Sample the realized triangles, not the analytic height between vertices.
 
     Instances must touch the rendered mesh after a brush stroke. Sampling the
     continuous brush function can otherwise float grass above a coarse tile.
     """
     if ground.get('surface_version',1)==4 or any(r.get('surface_version',1)>=3 for r in roads):
-        from building_creator.core.ground_surface import mesh_height
-        mesh=tile_mesh(ground,bounds,sites,roads,strokes);mesh['triangles']=mesh['faces']
-        return lambda x,y:mesh_height(mesh,x,y)
+        from building_creator.core.ground_surface import tile_height_query
+        if tile is None:tile=tile_mesh(ground,bounds,sites,roads,strokes)
+        mesh={'vertices':tile['vertices'],'triangles':tile['faces']}
+        return tile_height_query(mesh,ground['cell_size'])
     x0,y0,x1,y1=bounds
     nx,ny=math.ceil((x1-x0)/ground['cell_size']),math.ceil((y1-y0)/ground['cell_size'])
     heights={}
@@ -362,14 +387,15 @@ def _road_marking(road,p,offset,role):
         from building_creator.core.roads import normals,support
         from building_creator.core.ground_surface import clip_halfplane,polygon_area
         normal=normals(p);mv=[];mf=[]
-        for i,(a,b) in enumerate(zip(p,p[1:])):
-            quad=[[q[0]+normal[j][0]*o,q[1]+normal[j][1]*o] for q,j,o in ((a,i,half),(a,i,-half),(b,i+1,-half),(b,i+1,half))]
-            stripe=[marking['vertices'][j][:2] for j in marking['faces'][i]]
-            for ids in ((0,1,2),(0,2,3)):
-                tri=[quad[j] for j in ids];poly=stripe
-                for x,y in zip(tri,tri[1:]+tri[:1]):poly=clip_halfplane(poly,x,y)
-                if polygon_area(poly)<1e-12:continue
-                offset=len(mv);mv.extend([[*q,support(road,*q)[1]+.008] for q in poly]);mf.extend([[offset,offset+j,offset+j+1] for j in range(1,len(poly)-1)])
+        with support_session():
+            for i,(a,b) in enumerate(zip(p,p[1:])):
+                quad=[[q[0]+normal[j][0]*o,q[1]+normal[j][1]*o] for q,j,o in ((a,i,half),(a,i,-half),(b,i+1,-half),(b,i+1,half))]
+                stripe=[marking['vertices'][j][:2] for j in marking['faces'][i]]
+                for ids in ((0,1,2),(0,2,3)):
+                    tri=[quad[j] for j in ids];poly=stripe
+                    for x,y in zip(tri,tri[1:]+tri[:1]):poly=clip_halfplane(poly,x,y)
+                    if polygon_area(poly)<1e-12:continue
+                    offset=len(mv);mv.extend([[*q,support(road,*q)[1]+.008] for q in poly]);mf.extend([[offset,offset+j,offset+j+1] for j in range(1,len(poly)-1)])
         marking={'vertices':mv,'faces':mf,'material':role}
     return marking
 
@@ -488,14 +514,14 @@ def scatter_candidate(seed,ix,iy):
     return rng.random(),rng.random(),rng.random(),rng.random(),rng.uniform(.8,1.2),rng.random()*math.tau
 
 
-def scatter_points(ground, bounds, settings, sites, roads, strokes, seed):
+def scatter_points(ground, bounds, settings, sites, roads, strokes, seed,*,tile=None):
     """World-grid candidates: distribution outside edits is bit-for-bit stable."""
     cell = settings.get('candidate_spacing',2.)
     resource_version=settings.get('resource_version',1)
     groups = {kind: [] for kind in (('TREE','SHRUB','GRASS','ROCK') if resource_version>=2 else ('TREE','SHRUB','GRASS'))}
     mix=settings.get('mix',[.12,.23,.65]);tree,shrub=mix[:2]
     density = settings.get('density', .035)
-    sample=surface_sampler(ground,bounds,sites,roads,strokes) if ground.get('surface_version',1)>=2 else lambda x,y:constrained_height(ground,x,y,sites,roads,strokes)
+    sample=surface_sampler(ground,bounds,sites,roads,strokes,tile=tile) if ground.get('surface_version',1)>=2 else lambda x,y:constrained_height(ground,x,y,sites,roads,strokes)
     if 'frozen_points' in settings:
         for kind,points in settings['frozen_points'].items():
             for row in points:
@@ -519,6 +545,30 @@ def scatter_points(ground, bounds, settings, sites, roads, strokes, seed):
                         else:value[2]=height
                     groups[kind].append(value)
         return groups
+    from building_creator.core.access_surface import profile,half_width
+    from building_creator.core.road_curves import segments
+    from building_creator.core.roads import strip_polygons
+    site_polys=[(site['polygon'],bounds_of(site['polygon'])) for site in sites]
+    access_segs=[]
+    for site in sites:
+        acc=site.get('access',[])
+        if len(acc)<2:continue
+        has_profile=profile(site) is not None
+        for i,(a,b) in enumerate(zip(acc,acc[1:])):
+            hw=half_width(site,i,clearance=True) if has_profile else .95
+            access_segs.append((a,b,hw,(min(a[0],b[0])-hw,min(a[1],b[1])-hw,max(a[0],b[0])+hw,max(a[1],b[1])+hw)))
+    curved_road_polys=[]
+    straight_road_segs=[]
+    for r in roads:
+        if segments(r):
+            for poly in strip_polygons(r):
+                curved_road_polys.append((poly,bounds_of(poly)))
+        else:
+            edge=r['width']/2+r.get('sidewalk',0)
+            pts=r['points']
+            for a,b in zip(pts,pts[1:]):
+                straight_road_segs.append((a,b,edge,(min(a[0],b[0])-edge,min(a[1],b[1])-edge,max(a[0],b[0])+edge,max(a[1],b[1])+edge)))
+    excl_polys=[(poly,bounds_of(poly)) for poly in settings.get('exclusions',[])]
     for ix in range(math.floor(bounds[0]/cell), math.ceil(bounds[2]/cell)):
         for iy in range(math.floor(bounds[1]/cell), math.ceil(bounds[3]/cell)):
             probability,u,v,choice,scale,yaw=scatter_candidate(seed,ix,iy)
@@ -529,17 +579,15 @@ def scatter_points(ground, bounds, settings, sites, roads, strokes, seed):
                 continue
             kind = 'TREE' if choice < tree else 'SHRUB' if choice < tree+shrub else 'ROCK' if resource_version>=2 and choice>1-(mix[3] if len(mix)>3 else .12) else 'GRASS'
             radius = 1.5 if kind == 'TREE' else .7
-            if any(polygon_distance(x, y, site['polygon']) < radius for site in sites):
+            if any(box[0]-radius<=x<=box[2]+radius and box[1]-radius<=y<=box[3]+radius and polygon_distance(x, y, poly) < radius for poly,box in site_polys):
                 continue
-            from building_creator.core.access_surface import profile,half_width
-            if any(segment_distance(x,y,a,b)[0]<radius+(half_width(site,i,clearance=True) if profile(site) is not None else .95) for site in sites for i,(a,b) in enumerate(zip(site.get('access',[]),site.get('access',[])[1:]))):
+            if any(box[0]-radius<=x<=box[2]+radius and box[1]-radius<=y<=box[3]+radius and segment_distance(x,y,a,b)[0]<radius+hw for a,b,hw,box in access_segs):
                 continue
-            from building_creator.core.road_curves import segments
-            from building_creator.core.roads import strip_polygons
-            if any((any(polygon_distance(x,y,poly)<radius for poly in strip_polygons(r)) if segments(r) else
-                    any(segment_distance(x,y,a,b)[0]<r['width']/2+r.get('sidewalk',0)+radius for a,b in zip(r['points'],r['points'][1:]))) for r in roads):
+            if any(box[0]-radius<=x<=box[2]+radius and box[1]-radius<=y<=box[3]+radius and polygon_distance(x,y,poly)<radius for poly,box in curved_road_polys):
                 continue
-            if any(polygon_distance(x, y, polygon) < radius for polygon in settings.get('exclusions', [])):
+            if any(box[0]-radius<=x<=box[2]+radius and box[1]-radius<=y<=box[3]+radius and segment_distance(x,y,a,b)[0]<edge+radius for a,b,edge,box in straight_road_segs):
+                continue
+            if any(box[0]-radius<=x<=box[2]+radius and box[1]-radius<=y<=box[3]+radius and polygon_distance(x, y, polygon) < radius for polygon,box in excl_polys):
                 continue
             z = sample(x,y)
             groups[kind].append([x, y, z, scale, yaw])
@@ -633,12 +681,77 @@ def mesh_scatter_tiles(ground,settings,mesh):
         yield cell,result
 
 
+class _FrameInputs:
+    """One detached scene snapshot, partitioned by authoritative ownership."""
+    def __init__(self, document):
+        from building_creator.core.road_connections import project,typed
+        self.data=document.to_dict()
+        self.roads_by_frame={}
+        for connection in typed(self.data).values():
+            self.roads_by_frame.setdefault(connection['frame_id'],[]).append(connection['road_id'])
+        categories=('grounds','regions','roads','sites','water_nodes','water_edges','vegetation',
+                    'parcels','fences','facilities','coasts','road_junctions')
+        if 'bridges' in self.data:categories+=('bridges',)
+        self.tables={}
+        self.shared=dict(self.data)
+        for category in categories:
+            records=project(self.data) if category=='roads' else self.data.get(category,{})
+            by_frame={}
+            for key,item in records.items():
+                by_frame.setdefault(item['frame_id'],{})[key]=item
+            self.tables[category]=by_frame
+            self.shared.pop(category,None)
+        self.strokes={}
+        for stroke in self.data['strokes']:
+            self.strokes.setdefault(stroke['frame_id'],[]).append(stroke)
+        for key in ('frames','villages','connections','utility_spans','_connection_ground_immutable','strokes'):
+            self.shared.pop(key,None)
+
+    def identity(self):
+        from building_creator.application.commands.vegetation_resources import KEY,environment_json
+        if any(KEY in v.get('extensions',{}) for v in self.data.get('vegetation',{}).values()):
+            return sha256(environment_json(self.data).encode('utf8')).hexdigest()
+        return digest(self.data)
+
+    def local_data(self,fid):
+        from building_creator.core.road_junctions import project
+        d=dict(self.shared,version='1.0.0')
+        preserved=self.roads_by_frame.get(fid)
+        if preserved:d['_connection_ground_immutable']=sorted(preserved)
+        village=self.data['villages'].get(self.data['frames'][fid]['owner_id'])
+        if village:
+            for key in ('seed','expression','resource_version'):
+                if key in village:d[key]=village[key]
+        for category,by_frame in self.tables.items():
+            d[category]=by_frame.get(fid,{})
+        d['roads']=project(d)
+        d['strokes']=self.strokes.get(fid,[])
+        d['grounds']={gid:({**g,'target_projection':{'kind':self.data['grounds'][g['target_ground_id']]['kind']}}
+                          if g['kind']=='LINK' else g) for gid,g in d['grounds'].items()}
+        return d
+
+    def local(self,fid):
+        return EnvironmentDocument(self.local_data(fid),local=True)
+
+
+def _blockout_key(local_data,frame):
+    # Revision identifies an edit to the whole document; it has no geometry
+    # meaning. Keep order, numeric types, signed zero, unknown data and pose.
+    data={k:v for k,v in local_data.items() if k!='revision'}
+    encoded=json.dumps([data,frame],sort_keys=False,ensure_ascii=False,separators=(',',':'),allow_nan=False)
+    return sha256(encoded.encode('utf8')).digest()
+
+
+_ALL_DEVELOPMENT_REGIONS=frozenset({'VALLEY','SEA','MOUNTAIN','COUNTRYSIDE','COMMERCIAL','GREEN','INDUSTRIAL'})
+
+
 class EnvironmentGenerator:
-    def __init__(self,tile_cache=None,*,_development_regions=()):
-        # Only explicit, isolated development callers opt into implemented C
-        # recipes. Normal services/operators retain the residential-only gate.
-        if not set(_development_regions)<= {'VALLEY','SEA','MOUNTAIN','COUNTRYSIDE','COMMERCIAL','GREEN','INDUSTRIAL'}:raise ValueError('미구현 개발 환경은 활성화하지 않습니다.')
-        self._development_regions=frozenset(_development_regions)
+    def __init__(self,tile_cache=None,*,_development_regions=None):
+        if _development_regions is None:
+            self._development_regions=_ALL_DEVELOPMENT_REGIONS
+        else:
+            if not set(_development_regions)<= _ALL_DEVELOPMENT_REGIONS:raise ValueError('미구현 개발 환경은 활성화하지 않습니다.')
+            self._development_regions=frozenset(_development_regions)
         self.tile_cache=tile_cache
         self.cache = {}
         self.metrics = {}
@@ -646,16 +759,19 @@ class EnvironmentGenerator:
         self.frame_planners = {}
         self.framed_cache = {}
         self.water_profiles = {}
+        self._preview_planner = None
+        self._blockout_frames = {}
 
     def seed(self, document, plan):
         """Reopen/undo can reuse persisted pure plans without regenerating remote tiles."""
         if plan is None or plan.input_hash != document.hash or plan.building_id != document.building_id:
             return
-        if document.data['version'] in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.39.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0'):
+        if version_at_least(document.data['version'],VILLAGE_VERSION):
             from building_creator.core.frames import resolve
-            for fid in document.data['frames']:
+            views=_FrameInputs(document)
+            for fid in views.data['frames']:
                 frame=resolve(document.data['frames'],fid)
-                local=self.local_document(document,fid)
+                local=views.local(fid)
                 entries=[]
                 for entry in plan.components:
                     if entry.component.get('frame_id')!=fid:continue
@@ -714,9 +830,18 @@ class EnvironmentGenerator:
         return result
 
     def generate(self, document, blockout=False):
-        if self.tile_cache is not None:
-            with self.tile_cache.read_session():return self._generate(document,blockout)
-        return self._generate(document,blockout)
+        planner=self
+        if blockout:
+            # Preview metadata and component membership differ from a final plan.
+            # Never overwrite final dirty state or seed preview from saved final bytes.
+            if self._preview_planner is None:
+                self._preview_planner=EnvironmentGenerator(_development_regions=self._development_regions)
+            planner=self._preview_planner
+        if planner.tile_cache is not None:
+            with planner.tile_cache.read_session():plan=planner._generate(document,blockout)
+        else:plan=planner._generate(document,blockout)
+        self.metrics=planner.metrics
+        return plan
 
     def _generate(self, document, blockout=False):
         if document.read_only:
@@ -731,13 +856,39 @@ class EnvironmentGenerator:
             raise ValueError('현재 생성기가 아직 지원하지 않는 환경 데이터를 보존합니다: '+', '.join(unsupported))
         if any(r.get('kind') not in {'RESIDENTIAL',*self._development_regions} for r in document.data['regions'].values()):
             raise ValueError('거주지 최종 게이트 이전에는 다른 환경 생성기를 사용할 수 없습니다.')
-        if document.data['version'] in ('1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.39.0','1.40.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0') and not document._local:
+        if version_at_least(document.data['version'],VILLAGE_VERSION) and not document._local:
             return self.generate_frames(document,blockout)
+        with support_session():
+            return self._generate_local(document,blockout)
+
+    def _generate_local(self, document, blockout=False):
         d = document.data
+        if blockout:self.cache.clear()
         from building_creator.core.bridges import project_roads as bridge_roads
         rendered_roads=bridge_roads(d,d['roads'])
+        prev_roads=bridge_roads(self.previous,self.previous['roads']) if (not blockout and self.previous) else None
         from building_creator.core.water_surface import layout as water_layout
         water_specs=water_layout(d)
+        immutable_roads=set(d.get('_connection_ground_immutable',()))
+        sites_by_gid={};site_items_by_gid={};roads_by_gid={};mutable_roads_by_gid={};road_items_by_gid={};rendered_roads_by_gid={};strokes_by_gid={};coasts_by_gid={};water_by_gid={}
+        for sid,s in d['sites'].items():
+            sites_by_gid.setdefault(s['ground_id'],[]).append(s)
+        for sid,s in sorted(d['sites'].items()):
+            site_items_by_gid.setdefault(s['ground_id'],[]).append((sid,s))
+        for rid,r in d['roads'].items():
+            roads_by_gid.setdefault(r['ground_id'],[]).append(r)
+            if rid not in immutable_roads:mutable_roads_by_gid.setdefault(r['ground_id'],[]).append((rid,r))
+        for rid,r in sorted(d['roads'].items()):
+            road_items_by_gid.setdefault(r['ground_id'],[]).append((rid,r))
+        for rid,r in sorted(rendered_roads.items()):
+            rendered_roads_by_gid.setdefault(r['ground_id'],[]).append((rid,r))
+        for s in d['strokes']:
+            strokes_by_gid.setdefault(s['ground_id'],[]).append(s)
+        for cid,c in d.get('coasts',{}).items():
+            coasts_by_gid.setdefault(c['ground_id'],[]).append((cid,c))
+        for k,s in water_specs.items():
+            water_by_gid.setdefault(s['ground_id'],{})[k]=s
+        has_v3_roads=any(r.get('surface_version',1)>=3 for r in d['roads'].values())
         components = []
         counts = {'terrain_generated': 0, 'terrain_reused': 0, 'scatter_generated': 0, 'components_hashed': 0,
                   'shared_buildings_compiled': 0,'site_generated':0,'road_generated':0,'frozen_points_evaluated':0,
@@ -746,7 +897,7 @@ class EnvironmentGenerator:
         active = set()
         def cached(key, inputs, factory):
             fingerprint = digest([inputs,d.get('resource_version',1)])
-            if any(r.get('surface_version',1)>=3 for r in d['roads'].values()):fingerprint=digest([fingerprint,'road-1.7-conform-1'])
+            if has_v3_roads:fingerprint=digest([fingerprint,'road-1.7-conform-1'])
             counts['components_hashed'] += 1
             active.add(key)
             old = self.cache.get(key)
@@ -769,7 +920,7 @@ class EnvironmentGenerator:
             return component, False
         water_active=set()
         for gid, ground in sorted(d['grounds'].items()):
-            coasts=[(cid,c) for cid,c in d.get('coasts',{}).items() if c['ground_id']==gid]
+            coasts=coasts_by_gid.get(gid,())
             if coasts:
                 cid,coast=coasts[0]
                 from building_creator.core.coasts import ground_profile
@@ -783,14 +934,14 @@ class EnvironmentGenerator:
                         return result
                     entry,_=cached('coast:'+cid,[coast,ground['bounds'],d['expression']],sea_factory);components.append(entry)
             water=[]
-            specs={k:s for k,s in water_specs.items() if s['ground_id']==gid}
+            specs=water_by_gid.get(gid,{})
             if specs:
                 from building_creator.generators.water_network import GroundSurface,resolve as resolve_water,geometry as water_geometry,cut_input,check_vegetation
                 from building_creator.generators.water_network import conform as water_conform
                 if ground.get('applications') or ground.get('application_target'):raise ValueError('지형 적용을 Undo한 뒤 수계를 편집하세요. 기존 적용 지형 제한을 유지합니다: '+gid)
-                source_sites=[s for s in d['sites'].values() if s['ground_id']==gid]
-                source_roads=[r for rid,r in d['roads'].items() if r['ground_id']==gid and rid not in d.get('_connection_ground_immutable',())]
-                source_strokes=[s for s in d['strokes'] if s['ground_id']==gid]
+                source_sites=sites_by_gid.get(gid,[])
+                source_roads=[r for _,r in mutable_roads_by_gid.get(gid,())]
+                source_strokes=strokes_by_gid.get(gid,[])
                 base=GroundSurface(ground,source_sites,source_roads,source_strokes)
                 settings=d['vegetation'].get(gid)
                 for key,spec in specs.items():
@@ -809,9 +960,9 @@ class EnvironmentGenerator:
                     component,reused=cached(key,profile,lambda profile=profile:water_geometry(profile));components.append(component)
                     metric='water_reused' if reused else 'water_generated';counts[metric]=counts.get(metric,0)+1
             if ground['kind'] in ('MESH','LINK'):
-                sites=[s for s in d['sites'].values() if s['ground_id']==gid]
-                roads=[r for rid,r in d['roads'].items() if r['ground_id']==gid and rid not in d.get('_connection_ground_immutable',())]
-                strokes=[s for s in d['strokes'] if s['ground_id']==gid]
+                sites=sites_by_gid.get(gid,[])
+                roads=[r for _,r in mutable_roads_by_gid.get(gid,())]
+                strokes=strokes_by_gid.get(gid,[])
                 if ground['kind']=='MESH':
                     from building_creator.core.ground_surface import deformed_mesh
                     def mesh_factory():
@@ -867,16 +1018,14 @@ class EnvironmentGenerator:
                             key='scatter:'+gid+':'+str(cell)
                             component,_=cached(key,[settings,bounds],lambda groups=groups:{'kind':'ENV_SCATTER','resource_version':settings.get('resource_version',1),**({'resource_base':settings['resource_base']} if settings.get('resource_version') in (5,6) else {}),'groups':groups})
                             if not blockout:components.append(component)
-                for rid,r in sorted(d['roads'].items()):
-                    if r['ground_id']==gid:
-                        component,_=cached('road:'+rid,[r,d['expression'],blockout],lambda r=r:road_mesh(r));components.append(component)
-                for sid,s in sorted(d['sites'].items()):
-                    if s['ground_id']==gid:
-                        from building_creator.core.vehicle_entry import derived
-                        from building_creator.core.industrial_service import physical as service_physical,derived as service_derived
-                        deps=[s,source_ground,d['expression'],blockout];connection=service_physical(d,sid)
-                        if connection:deps.append(connection)
-                        component,_=cached('site:'+sid,deps,lambda s=s,sid=sid:site_geometry(s,source_ground,entry=derived(d,s),service=service_derived(d,sid,local=document._local)));components.append(component)
+                for rid,r in road_items_by_gid.get(gid,()):
+                    component,_=cached('road:'+rid,[r,d['expression'],blockout],lambda r=r:road_mesh(r));components.append(component)
+                for sid,s in site_items_by_gid.get(gid,()):
+                    from building_creator.core.vehicle_entry import derived
+                    from building_creator.core.industrial_service import physical as service_physical,derived as service_derived
+                    deps=[s,source_ground,d['expression'],blockout];connection=service_physical(d,sid)
+                    if connection:deps.append(connection)
+                    component,_=cached('site:'+sid,deps,lambda s=s,sid=sid:site_geometry(s,source_ground,entry=derived(d,s),service=service_derived(d,sid,local=document._local)));components.append(component)
                 continue
             if ground['kind'] == 'EXTERNAL':
                 component,_=cached('external:'+gid,ground,lambda:{'kind':'ENV_EXTERNAL','ground_id':gid,
@@ -897,24 +1046,22 @@ class EnvironmentGenerator:
             frozen=frozen_tile_settings(ground,d['vegetation'][gid]) if not blockout and gid in d['vegetation'] else None
             if frozen is not None:counts['frozen_index_points_scanned']+=frozen[2]
             index = SpatialIndex()
-            for sid, site in d['sites'].items():
-                if site['ground_id'] == gid:
-                    local[sid] = ('site', site)
-                    index.insert(sid, bounds_of(site['polygon']+site.get('access', []), max(site.get('blend', 3.), 2.)))
-            for rid, road in d['roads'].items():
-                if road['ground_id'] == gid and rid not in d.get('_connection_ground_immutable',()):
-                    local[rid] = ('road', road)
-                    from building_creator.core.roads import influence_bounds
-                    index.insert(rid,influence_bounds(road))
-            for i, stroke in enumerate(d['strokes']):
-                if stroke['ground_id'] == gid:
-                    key = 'stroke:'+str(i)
-                    local[key] = ('stroke', stroke)
-                    index.insert(key, bounds_of([stroke['center']], stroke['radius']))
+            for sid, site in site_items_by_gid.get(gid,()):
+                local[sid] = ('site', site)
+                index.insert(sid, bounds_of(site['polygon']+site.get('access', []), max(site.get('blend', 3.), 2.)))
+            from building_creator.core.roads import influence_bounds
+            for rid, road in mutable_roads_by_gid.get(gid,()):
+                local[rid] = ('road', road)
+                index.insert(rid,influence_bounds(road))
+            for i, stroke in enumerate(strokes_by_gid.get(gid,())):
+                key = 'stroke:'+str(i)
+                local[key] = ('stroke', stroke)
+                index.insert(key, bounds_of([stroke['center']], stroke['radius']))
             for profile in water:
                 key='water:'+profile['identity'];local[key]=('water',profile);index.insert(key,bounds_of(profile['outline']))
             for cell, bounds in tile_layout(ground):
                 key = 'terrain:'+gid+':'+str(cell)
+                fresh_tile=None
                 affected = dirty is None or any(intersects(bounds,b) for b in dirty)
                 scatter_key='scatter:'+gid+':'+str(cell)
                 needs_terrain=blockout or affected or key not in self.cache
@@ -933,7 +1080,11 @@ class EnvironmentGenerator:
                     component,reused=self.cache[key][1],True;active.add(key)
                 else:
                     def terrain_factory():
+                        nonlocal fresh_tile
                         mesh=tile_mesh(ground,bounds,sites,roads,strokes)
+                        # Only the just-built, same-cell source surface is eligible.
+                        # Water realization may transform the terrain mesh.
+                        if not water_dependencies:fresh_tile=mesh
                         if coasts:
                             from building_creator.core.coasts import coordinates
                             materials=['coast_dry','coast_sand','coast_wet','coast_bed'];mesh['materials']=materials;assignments=[]
@@ -944,6 +1095,7 @@ class EnvironmentGenerator:
                             mesh['face_materials']=assignments
                         return water_conform(mesh,water_dependencies,ground['cell_size']) if water_dependencies else mesh
                     component, reused = cached(key, inputs, terrain_factory)
+                terrain_component, terrain_reused = component, reused
                 components.append(component)
                 counts['terrain_reused' if reused else 'terrain_generated'] += 1
                 if not blockout and gid in d['vegetation']:
@@ -954,40 +1106,45 @@ class EnvironmentGenerator:
                         settings = d['vegetation'][gid]
                         if frozen is not None:settings={**frozen[0],'frozen_points':frozen[1].get(cell,{})}
                         seed = seed_for(d['seed'], 'layout' if settings.get('layout_version',1)>=2 else gid, settings.get('seed', 0))
-                        component, reused = cached(key, [inputs, settings, seed], lambda: {
-                            'kind': 'ENV_SCATTER','resource_version':settings.get('resource_version',1),**({'resource_base':settings['resource_base']} if settings.get('resource_version') in (5,6) else {}), 'groups': scatter_points(ground, bounds, settings, sites, roads, strokes, seed)})
+                        def scatter_factory():
+                            tile = fresh_tile
+                            if tile is None and terrain_reused and not water_dependencies:
+                                tile = terrain_component.payload['geometry']
+                            return {
+                                'kind': 'ENV_SCATTER','resource_version':settings.get('resource_version',1),
+                                **({'resource_base':settings['resource_base']} if settings.get('resource_version') in (5,6) else {}),
+                                'groups': scatter_points(ground, bounds, settings, sites, roads, strokes, seed,tile=tile)}
+                        component, reused = cached(key, [inputs, settings, seed], scatter_factory)
                     components.append(component)
                     counts['scatter_generated'] += not reused
                     if not reused and frozen is not None:
                         counts['frozen_points_evaluated']+=sum(len(rows) for rows in settings['frozen_points'].values())
-            for rid, road in sorted(rendered_roads.items()):
-                if road['ground_id'] == gid:
-                    key='road:'+rid
-                    if (not blockout and self.previous and key in self.cache and
-                            bridge_roads(self.previous,self.previous['roads']).get(rid)==road and self.previous['expression']==d['expression'] and
-                            self.previous.get('resource_version',1)==d.get('resource_version',1)):
-                        component=self.cache[key][1];active.add(key)
-                    else:
-                        component,reused=cached(key,[road,d['expression'],blockout],lambda:road_mesh(road))
-                        counts['road_generated']+=not reused
-                    components.append(component)
-            for sid, site in sorted(d['sites'].items()):
-                if site['ground_id'] == gid:
-                    key='site:'+sid
-                    from building_creator.core.industrial_service import physical as service_physical,derived as service_derived
-                    connection=service_physical(d,sid)
-                    if (not blockout and self.previous and key in self.cache and self.previous['sites'].get(sid)==site and
-                            service_physical(self.previous,sid)==connection and
-                            self.previous['grounds'].get(gid)==ground and self.previous['expression']==d['expression'] and
-                            self.previous.get('resource_version',1)==d.get('resource_version',1)):
-                        component=self.cache[key][1];active.add(key)
-                    else:
-                        from building_creator.core.vehicle_entry import derived
-                        deps=[site,ground,d['expression'],blockout]
-                        if connection:deps.append(connection)
-                        component,reused=cached(key,deps,lambda:site_geometry(site,ground,entry=derived(d,site),service=service_derived(d,sid,local=document._local)))
-                        counts['site_generated']+=not reused
-                    components.append(component)
+            for rid, road in rendered_roads_by_gid.get(gid,()):
+                key='road:'+rid
+                if (not blockout and self.previous and key in self.cache and
+                        prev_roads.get(rid)==road and self.previous['expression']==d['expression'] and
+                        self.previous.get('resource_version',1)==d.get('resource_version',1)):
+                    component=self.cache[key][1];active.add(key)
+                else:
+                    component,reused=cached(key,[road,d['expression'],blockout],lambda road=road:road_mesh(road))
+                    counts['road_generated']+=not reused
+                components.append(component)
+            for sid, site in site_items_by_gid.get(gid,()):
+                key='site:'+sid
+                from building_creator.core.industrial_service import physical as service_physical,derived as service_derived
+                connection=service_physical(d,sid)
+                if (not blockout and self.previous and key in self.cache and self.previous['sites'].get(sid)==site and
+                        service_physical(self.previous,sid)==connection and
+                        self.previous['grounds'].get(gid)==ground and self.previous['expression']==d['expression'] and
+                        self.previous.get('resource_version',1)==d.get('resource_version',1)):
+                    component=self.cache[key][1];active.add(key)
+                else:
+                    from building_creator.core.vehicle_entry import derived
+                    deps=[site,ground,d['expression'],blockout]
+                    if connection:deps.append(connection)
+                    component,reused=cached(key,deps,lambda site=site,sid=sid:site_geometry(site,ground,entry=derived(d,site),service=service_derived(d,sid,local=document._local)))
+                    counts['site_generated']+=not reused
+                components.append(component)
         self.water_profiles={k:v for k,v in self.water_profiles.items() if k in water_active}
         from building_creator.generators.bridges import geometry as bridge_geometry,verify_plan_seams
         for bid,bridge in sorted(d.get('bridges',{}).items()):
@@ -1003,20 +1160,44 @@ class EnvironmentGenerator:
                 entry,reused=cached('bridge:'+bid+':'+part['part_id'],part,lambda part=part:part['geometry']);components.append(entry)
                 metric='bridge_reused' if reused else 'bridge_generated';counts[metric]=counts.get(metric,0)+1
         from building_creator.generators.regions import geometry as region_geometry
+        from building_creator.core.regions import polygon as region_polygon
+        annotation_indices={}
+        def local_dependencies(gid,ground,poly,extra_margin=0.):
+            source=ground.get('template',ground)
+            if source['kind']!='TERRAIN':
+                return [],[],[]
+            bundle=annotation_indices.get(gid)
+            if bundle is None:
+                from building_creator.core.roads import influence_bounds
+                idx=SpatialIndex()
+                g_sites=sites_by_gid.get(gid,[])
+                g_roads=roads_by_gid.get(gid,[])
+                g_strokes=strokes_by_gid.get(gid,[])
+                access_margin=.95+source.get('cell_size',2.)*math.sqrt(2)
+                for i,s in enumerate(g_sites):
+                    idx.insert(('site',i),bounds_of(s['polygon']+s.get('access',[]),max(s.get('blend',3.),access_margin)+1e-6))
+                for i,r in enumerate(g_roads):
+                    idx.insert(('road',i),influence_bounds(r))
+                for i,st in enumerate(g_strokes):
+                    idx.insert(('stroke',i),bounds_of([st['center']],st['radius']))
+                bundle=(idx,g_sites,g_roads,g_strokes)
+                annotation_indices[gid]=bundle
+            idx,g_sites,g_roads,g_strokes=bundle
+            hits=idx.query(bounds_of(poly,extra_margin))
+            l_sites=[g_sites[i] for kind,i in hits if kind=='site']
+            l_roads=[g_roads[i] for kind,i in hits if kind=='road']
+            l_strokes=[g_strokes[i] for kind,i in hits if kind=='stroke']
+            return l_sites,l_roads,l_strokes
         for rid,region in sorted(d['regions'].items()):
             if 'polygon' not in region:continue
             gid=region['ground_id'];ground=d['grounds'][gid]
-            sites=[s for s in d['sites'].values() if s['ground_id']==gid]
-            roads=[r for r in d['roads'].values() if r['ground_id']==gid]
-            strokes=[s for s in d['strokes'] if s['ground_id']==gid]
-            entry,_=cached('region:'+rid,[region,ground,sites,roads,strokes],lambda:region_geometry(region,ground,sites,roads,strokes))
+            sites,roads,strokes=local_dependencies(gid,ground,region_polygon(region))
+            entry,_=cached('region:'+rid,[region,ground,sites,roads,strokes],lambda region=region,ground=ground,sites=sites,roads=roads,strokes=strokes:region_geometry(region,ground,sites,roads,strokes))
             components.append(entry)
         for pid,parcel in sorted(d.get('parcels',{}).items()):
             gid=parcel['ground_id'];ground=d['grounds'][gid]
-            sites=[s for s in d['sites'].values() if s['ground_id']==gid]
-            roads=[r for r in d['roads'].values() if r['ground_id']==gid]
-            strokes=[s for s in d['strokes'] if s['ground_id']==gid]
-            def geometry(parcel=parcel,ground=ground,sites=sites,roads=roads,strokes=strokes):
+            sites,roads,strokes=local_dependencies(gid,ground,parcel['polygon'])
+            def geometry(parcel=parcel,ground=ground,sites=sites,roads=roads,strokes=strokes,pid=pid):
                 value=region_geometry(parcel,ground,sites,roads,strokes);value.pop('region_annotation');value['parcel_annotation']=True
                 value.update(parcel_id=pid,region_id=parcel['region_id'])
                 return value
@@ -1029,7 +1210,9 @@ class EnvironmentGenerator:
                     from building_creator.generators.cultivation_surface import geometry as surface_crops
                     from building_creator.core.cultivation_surface import support
                     from types import SimpleNamespace
-                    entry,_=cached('cultivation:'+pid,[parcel,ground,sites,roads,strokes,d['expression'],blockout],lambda parcel=parcel,pid=pid:{**surface_crops(parcel,d['expression'],support(SimpleNamespace(data=d),parcel),blockout=blockout),'parcel_id':pid})
+                    step=ground['cell_size']*ground['tile_cells'] if ground.get('kind')=='TERRAIN' else 0.
+                    c_sites,c_roads,c_strokes=local_dependencies(gid,ground,parcel['polygon'],step)
+                    entry,_=cached('cultivation:'+pid,[parcel,ground,c_sites,c_roads,c_strokes,d['expression'],blockout],lambda parcel=parcel,pid=pid:{**surface_crops(parcel,d['expression'],support(SimpleNamespace(data=d),parcel),blockout=blockout),'parcel_id':pid})
                 else:entry,_=cached('cultivation:'+pid,[parcel,d['expression'],blockout],lambda parcel=parcel,pid=pid:{**crop_geometry(parcel,d['expression'],blockout=blockout),'parcel_id':pid})
                 components.append(entry)
             from building_creator.core.yards import patches
@@ -1097,39 +1280,37 @@ class EnvironmentGenerator:
 
     @staticmethod
     def local_document(document,fid):
-        d=document.to_dict();d['version']='1.0.0'
-        from building_creator.core.road_connections import project as connected_roads,typed
-        preserved=[c['road_id'] for c in typed(d).values() if c['frame_id']==fid]
-        d.pop('_connection_ground_immutable',None)
-        if preserved:d['_connection_ground_immutable']=sorted(preserved)
-        d['roads']=connected_roads(d)
-        d.pop('utility_spans',None)  # Scene links are not village-owned projections.
-        village=d['villages'].get(d['frames'][fid]['owner_id'])
-        if village:
-            for key in ('seed','expression','resource_version'):
-                if key in village:d[key]=village[key]
-        for category in ('grounds','regions','roads','sites','water_nodes','water_edges','vegetation','parcels','fences','facilities','coasts'):
-            d[category]={key:value for key,value in d.get(category,{}).items() if value['frame_id']==fid}
-        if 'bridges' in d:d['bridges']={key:value for key,value in d['bridges'].items() if value['frame_id']==fid}
-        d['road_junctions']={k:j for k,j in d.get('road_junctions',{}).items() if j['frame_id']==fid}
-        from building_creator.core.road_junctions import project
-        d['roads']=project(d)
-        d['strokes']=[s for s in d['strokes'] if s['frame_id']==fid]
-        for key in ('frames','villages','connections'):d.pop(key,None)
-        for g in d['grounds'].values():
-            if g['kind']=='LINK':g['target_projection']={'kind':document.data['grounds'][g['target_ground_id']]['kind']}
-        return EnvironmentDocument(d,local=True)
+        return _FrameInputs(document).local(fid)
 
     def generate_frames(self,document,blockout):
         from building_creator.core.frames import resolve
         result=[];metrics={'frame_wrapped':0,'frame_reused':0};active=set()
-        for fid in sorted(document.data['frames']):
-            frame=resolve(document.data['frames'],fid)
-            local=self.local_document(document,fid)
-            planner=self.frame_planners.setdefault(fid,EnvironmentGenerator(self.tile_cache,_development_regions=self._development_regions))
-            plan=planner.generate(local,blockout)
+        views=_FrameInputs(document)
+        source_hash=views.identity()
+        owner=views.data['environment_id']
+        retained={}
+        for fid in sorted(views.data['frames']):
+            frame=resolve(views.data['frames'],fid)
+            data=views.local_data(fid)
+            if blockout:
+                signature=_blockout_key(data,frame)
+                prior=self._blockout_frames.get(fid)
+                if prior is not None and prior[0]==signature and type(data['revision']) is int and data['revision']>=0:
+                    retained[fid]=prior
+                    for key in prior[2]:metrics.setdefault(key,0)
+                    result.extend(prior[1])
+                    metrics['frame_reused']+=len(prior[1])
+                    metrics['blockout_frames_reused']=metrics.get('blockout_frames_reused',0)+1
+                    continue
+                start=len(result)
+                planner=EnvironmentGenerator(_development_regions=self._development_regions)
+                plan=planner._generate(EnvironmentDocument(data,local=True),True)
+            else:
+                planner=self.frame_planners.setdefault(fid,EnvironmentGenerator(self.tile_cache,_development_regions=self._development_regions))
+                plan=planner.generate(EnvironmentDocument(data,local=True))
+            frame_hash=digest(frame)
             for entry in plan.components:
-                key=(fid,entry.hash,digest(frame));active.add(key)
+                key=(fid,entry.hash,frame_hash);active.add(key)
                 if key not in self.framed_cache:
                     component=dict(entry.component,owner_id=frame['owner_id'],frame_id=fid)
                     framed=entry.with_geometry_fields(component,{'frame':{'origin':frame['origin'],'yaw':frame['yaw']}})
@@ -1139,22 +1320,25 @@ class EnvironmentGenerator:
                     metrics['frame_wrapped']+=1
                 else:metrics['frame_reused']+=1
                 result.append(self.framed_cache[key])
+            if blockout:retained[fid]=(signature,tuple(result[start:]),tuple(planner.metrics))
             for key,value in planner.metrics.items():metrics[key]=metrics.get(key,0)+value
-        self.frame_planners={fid:p for fid,p in self.frame_planners.items() if fid in document.data['frames']}
+        if blockout:self._blockout_frames=retained
+        self.frame_planners={fid:p for fid,p in self.frame_planners.items() if fid in views.data['frames']}
         self.framed_cache={key:value for key,value in self.framed_cache.items() if key in active}
         from building_creator.generators.utility_wires import geometry as utility_geometry
         old_cache=getattr(self,'utility_cache',{});new_cache={}
-        for sid,span in sorted(document.data.get('utility_spans',{}).items()):
-            fingerprint=digest([span,document.data['expression'],document.data.get('resource_version',1),blockout]);previous=old_cache.get(sid)
+        for sid,span in sorted(views.data.get('utility_spans',{}).items()):
+            fingerprint=(source_hash if blockout else digest([span,views.data['expression'],views.data.get('resource_version',1),False]))
+            previous=old_cache.get(sid)
             if previous and previous[0]==fingerprint:
                 entries=previous[1];metrics['wire_curves_reused']=metrics.get('wire_curves_reused',0)+len(entries)
             else:
                 entries=[]
-                for g in utility_geometry(document.data,span):
-                    g.update(expression=document.data['expression'],blockout=blockout,material_version=document.data.get('resource_version',1));cid=stable_id('cmp',document.building_id,'wire:'+g['wire_id'])
-                    entries.append(PlannedComponent.create({'component_id':cid,'state':{'generation':'GENERATED'},'semantic':'wire:'+g['wire_id'],'environment_id':document.building_id,'scope':'SCENE','span_id':sid},g))
+                for g in utility_geometry(views.data,span):
+                    g.update(expression=views.data['expression'],blockout=blockout,material_version=views.data.get('resource_version',1));cid=stable_id('cmp',owner,'wire:'+g['wire_id'])
+                    entries.append(PlannedComponent.create({'component_id':cid,'state':{'generation':'GENERATED'},'semantic':'wire:'+g['wire_id'],'environment_id':owner,'scope':'SCENE','span_id':sid},g))
                 entries=tuple(entries);metrics['wire_curves_generated']=metrics.get('wire_curves_generated',0)+len(entries)
             new_cache[sid]=(fingerprint,entries);result.extend(entries)
         self.utility_cache=new_cache
-        self.metrics=metrics;self.previous=document.to_dict() if not blockout else None
-        return GenerationPlan(document.building_id,document.hash,tuple(result))
+        self.metrics=metrics;self.previous=views.data if not blockout else None
+        return GenerationPlan(owner,source_hash,tuple(result))

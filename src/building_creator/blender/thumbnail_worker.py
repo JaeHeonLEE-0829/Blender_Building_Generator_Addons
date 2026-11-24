@@ -55,8 +55,12 @@ def main(job):
     try:
         if 'village_preset' in job:
             from building_creator.core.environment import REGIONS
-            development=job.get('development_regions',[])
-            if not isinstance(development,list) or any(type(k) is not str or k not in set(REGIONS)-{'RESIDENTIAL'} for k in development):raise ValueError('썸네일의 명시적 개발 환경 범위가 잘못됐습니다.')
+            all_regions=set(REGIONS)-{'RESIDENTIAL'}
+            if 'development_regions' in job:
+                development=job['development_regions']
+                if not isinstance(development,list) or any(type(k) is not str or k not in all_regions for k in development):raise ValueError('썸네일의 명시적 개발 환경 범위가 잘못됐습니다.')
+            else:
+                development=sorted(all_regions)
             import building_creator
             building_creator.register()
             from building_creator.blender.persistence.villages import read

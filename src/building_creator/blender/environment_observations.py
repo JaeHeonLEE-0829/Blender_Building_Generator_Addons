@@ -3,14 +3,32 @@
 No Blender object references are retained. Unrecognized lifecycle boundaries clear
 all records; known Undo restores are reconciled by their transaction ID scopes.
 """
-_verified=set()
+_verified={}
 _users={}
 _headers={}
+_scene_epoch=0
+_adapter_apply_depth=0
 metrics={'read':0,'reused':0}
 invalidations=[]
 
+def scene_epoch():
+    return _scene_epoch
+
+def bump_scene_epoch():
+    global _scene_epoch
+    _scene_epoch+=1
+
+def begin_adapter_apply():
+    global _adapter_apply_depth
+    _adapter_apply_depth+=1
+
+def end_adapter_apply():
+    global _adapter_apply_depth
+    _adapter_apply_depth=max(0,_adapter_apply_depth-1)
+
 def clear():
     _verified.clear();_users.clear();_headers.clear()
+    bump_scene_epoch()
 
 def header(value):
     import bpy
@@ -26,14 +44,14 @@ def header(value):
     return None
 
 def invalidate(owner,cid):
-    _verified.difference_update(k for k in tuple(_verified) if k[:2]==(owner,cid))
+    _verified.pop((owner,cid),None)
 
 def observe(owner,obj,actual):
     metrics['read']+=1
     cid=obj.get('bc_environment_component');expected=obj.get('bc_environment_realized')
     if cid and actual==expected:
         if len(_verified)>50000:clear()
-        _verified.add((owner,cid,expected))
+        _verified[(owner,cid)]=expected
         resources=[obj,obj.data,*getattr(obj.data,'materials',())]
         if getattr(obj.data,'node_tree',None):resources.append(obj.data.node_tree)
         for modifier in obj.modifiers:
@@ -61,11 +79,14 @@ def observe(owner,obj,actual):
     else:invalidate(owner,cid)
 
 def trusted(owner,obj):
-    result=(owner,obj.get('bc_environment_component'),obj.get('bc_environment_realized')) in _verified
+    cid=obj.get('bc_environment_component')
+    result=bool(cid) and _verified.get((owner,cid))==obj.get('bc_environment_realized')
     if result:metrics['reused']+=1
     return result
 
 def updates(graph):
+    if _adapter_apply_depth==0 and len(graph.updates)>0:
+        bump_scene_epoch()
     for update in graph.updates:
         before=len(_verified)
         value=update.id.original

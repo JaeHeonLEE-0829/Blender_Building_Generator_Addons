@@ -46,7 +46,7 @@ def validate(scene, before, desired, changes, planned, adapter=None):
         if adapter:
             from array import array
             from mathutils import Matrix,Euler,Vector
-            entry=plan.by_id[cid];g=entry.payload['geometry'];coords=array('f',[0])*len(obj.data.vertices)*3;obj.data.vertices.foreach_get('co',coords)
+            entry=plan.component_index[cid];g=entry.payload['geometry'];coords=array('f',[0])*len(obj.data.vertices)*3;obj.data.vertices.foreach_get('co',coords)
             frame=g.get('frame',{'origin':[0,0,0],'yaw':0});matrix=Matrix.Translation(Vector(frame['origin']))@Euler((0,0,frame['yaw']),'XYZ').to_matrix().to_4x4()
             if coords.tobytes()!=array('f',[v for row in g['vertices'] for v in row]).tobytes() or [list(v.vertices) for v in obj.data.polygons]!=g['faces'] or [v.material_index for v in obj.data.polygons]!=g.get('face_materials',[0]*len(g['faces'])) or tuple(map(tuple,obj.matrix_world))!=tuple(map(tuple,matrix)) or obj.get('bc_environment_plan_hash')!=entry.hash:
                 raise ValueError('실제 마당 절단 결과가 면·높이·재질 인덱스·변환 계획과 다릅니다: '+entry.component_id)

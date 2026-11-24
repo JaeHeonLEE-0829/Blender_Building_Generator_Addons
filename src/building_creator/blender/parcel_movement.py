@@ -8,6 +8,20 @@ from building_creator.core.parcels import root
 from building_creator.core.values import digest
 
 FIELDS=('move_mode','move_placement_id','move_parcel_id','move_delta','move_follow')
+_envelope_cache={}
+
+def _cached_envelope(bid):
+    from building_creator.blender.adapters.execution import load_plan
+    from building_creator.core.parcel_layout import envelope
+    plan=load_plan(bid)
+    key=(bid,plan.input_hash)
+    cached=_envelope_cache.get(key)
+    if cached is None:
+        if len(_envelope_cache)>=128:_envelope_cache.clear()
+        cached=envelope(plan)
+        _envelope_cache[key]=cached
+    return cached
+
 def inputs(scene):
     s=scene.bc_environment
     return (s.move_mode,s.move_placement_id,s.move_parcel_id,tuple(s.move_delta),s.move_follow,s.reconnect_road_id,s.reconnect_segment_id,s.reconnect_site_id,s.reconnect_gate_id,s.reconnect_along,s.move_group_ids,s.access_action,s.access_index,tuple(s.access_position),s.access_vehicle_width,s.access_vehicle_transition,s.access_vehicle_end,s.access_surface_action,s.access_entry_radius,s.access_entry_arrival)
@@ -15,17 +29,18 @@ def inputs(scene):
 def proposal(scene,*,mode=None,placement_id=None,parcel_id=None,delta=None,follow=None):
     from building_creator.operators.city import shapes
     from building_creator.blender.adapters.execution import load_plan
-    from building_creator.core.parcel_layout import envelope,placed
+    from building_creator.core.parcel_layout import placed
     from building_creator.core.regions import overlap
     from building_creator.application.commands.parcel_movement import propose
     from building_creator.blender.environment_runtime import prepare_environment
+    from building_creator.blender import environment_observations as observations
     from building_creator.core.fences import layout,access,sample_points
     from building_creator.core.vegetation import layout_conflicts
     from copy import deepcopy
     env,city=load_environment(scene),load_city(scene);s=scene.bc_environment
     if env is None or city is None:raise ValueError('기존 환경·도시 문서가 필요합니다.')
     signature=raw(scene);settings=inputs(scene);info=deepcopy(shapes(scene,city))
-    for bid,shape in info.items():shape['body']=envelope(load_plan(bid))
+    for bid,shape in info.items():shape['body']=_cached_envelope(bid)
     if (mode or s.move_mode)=='ACCESS_SURFACE':
         from building_creator.application.commands.access_surface import propose as paving
         # Explicit UI millimetres: canonicalise RNA float transport at the
@@ -51,7 +66,7 @@ def proposal(scene,*,mode=None,placement_id=None,parcel_id=None,delta=None,follo
             references.extend({'parcel_id':m['parcel_id']} for m in f.get('shared',{}).get('members',[]))
         check_report={'road_id':'','road_ids':r['road_ids'],'after':item,'references':references}
         plan,_=prepare_environment(p['environment'],env,old_plan)
-        changed={e.component_id for e in plan.components if e.component_id not in old_plan.by_id or e.hash!=old_plan.by_id[e.component_id].hash};removed=set(old_plan.by_id)-set(plan.by_id)
+        changed={e.component_id for e in plan.components if e.component_id not in old_plan.component_index or e.hash!=old_plan.component_index[e.component_id].hash};removed=set(old_plan.component_index)-set(plan.component_index)
         if removed:raise ValueError('이동이 기존 환경 ID를 제거합니다: '+str(sorted(removed)))
         allowed={'site:'+sid for sid in r['site_ids']}|({'parcel:'+pid for pid in r.get('parcel_ids',[r['parcel_id']])} if r['action'] in ('PARCEL','GROUP') else set())
         from building_creator.core.fence_topology import identities as fence_identities
@@ -63,15 +78,22 @@ def proposal(scene,*,mode=None,placement_id=None,parcel_id=None,delta=None,follo
             f=p['environment'].data['fences'][fid];fence_semantics.update(fence_identities(f,fence_layout(p['environment'].data,f)))
         gids={root(env.data,env.data['sites'][sid]['ground_id']) for sid in r['site_ids']}
         for cid in changed:
-            e=plan.by_id[cid];sem=e.component['semantic']
+            e=plan.component_index[cid];sem=e.component['semantic']
             if sem in allowed or any(sem.startswith('terrain:'+gid+':') or sem=='mesh:'+gid for gid in gids):continue
             if r['action'] in ('PARCEL','GROUP') and sem in fence_semantics:continue
             if r['action'] in ('PARCEL','GROUP') and sem in {'yard:'+y['yard_id'] for y in r.get('yards',[]) if y['moved']}:continue
             raise ValueError('이동 범위 밖의 형상이 달라집니다: '+sem)
-        if {e.component_id:e.payload['geometry'] for e in old_plan.components if e.geometry_value('kind')=='ENV_SCATTER'}!={e.component_id:e.payload['geometry'] for e in plan.components if e.geometry_value('kind')=='ENV_SCATTER'}:raise ValueError('기존 식생의 위치·변형·크기·회전을 보존할 수 없습니다. 명시적으로 식생을 먼저 편집하세요.')
+        old_scatter={e.component_id:e for e in old_plan.components if '"kind":"ENV_SCATTER"' in e.canonical_payload and e.geometry_value('kind')=='ENV_SCATTER'}
+        new_scatter={e.component_id:e for e in plan.components if '"kind":"ENV_SCATTER"' in e.canonical_payload and e.geometry_value('kind')=='ENV_SCATTER'}
+        if set(old_scatter)!=set(new_scatter) or any(
+            old_e.hash!=new_scatter[cid].hash and old_e.payload['geometry']!=new_scatter[cid].payload['geometry']
+            for cid,old_e in old_scatter.items()):
+            raise ValueError('기존 식생의 위치·변형·크기·회전을 보존할 수 없습니다. 명시적으로 식생을 먼저 편집하세요.')
         protected={e.component_id for e in old_plan.components if e.component['semantic'] in {'site:'+sid for sid in r['site_ids']} or e.component['semantic'] in protected_fences}
         observed(scene,env,city,check_report,changed|protected)
-        before_native={o.as_pointer():facts(o) for o in EnvironmentAdapter(scene).objects(env.building_id)}
+        def native_digests():
+            return {o.as_pointer():o.get('bc_environment_realized') if observations.trusted(env.building_id,o) else digest(facts(o)) for o in EnvironmentAdapter(scene).objects(env.building_id)}
+        before_native=native_digests()
         def environment_properties():
             from building_creator.blender.adapters.restoration import value
             return {o.as_pointer():value(dict(o.items())) for o in EnvironmentAdapter(scene).objects(env.building_id)}
@@ -158,21 +180,30 @@ def proposal(scene,*,mode=None,placement_id=None,parcel_id=None,delta=None,follo
             if raw(scene)!=signature or inputs(scene)!=settings:raise ValueError('이동 미리보기 이후 문서·입력이 변경됐습니다. 다시 미리보기하세요.')
             observed(scene,env,city,check_report,changed|protected)
             if root_before!={o['bc_city_placement_id']:root_state(o) for o in roots(scene)}:raise ValueError('미리보기 이후 실제 건물 변환·속성·부착물이 변경됐습니다.')
-            if before_native!={o.as_pointer():facts(o) for o in EnvironmentAdapter(scene).objects(env.building_id)}:raise ValueError('미리보기 이후 실제 지면·담장·필지 속성이 변경됐습니다.')
+            if before_native!=native_digests():raise ValueError('미리보기 이후 실제 지면·담장·필지 속성이 변경됐습니다.')
             if properties_before!=environment_properties():raise ValueError('미리보기 이후 실제 환경의 사용자 속성·부착물이 변경됐습니다.')
         def after_apply(adapter):
             from array import array
             from mathutils import Matrix,Euler,Vector
             if raw(scene)!=signature:raise ValueError('이동 적용 도중 문서가 변경됐습니다.')
             verified={}
+            pending_ptrs={o.as_pointer() for o in adapter.pending_delete}
+            env_objects=adapter.objects(env.building_id)
+            by_cid={}
+            for o in env_objects:
+                if o.as_pointer() not in pending_ptrs:
+                    by_cid.setdefault(o.get('bc_environment_component'),[]).append(o)
             for e in adapter.ground_plan.components:
-                g=e.payload['geometry'];objs=[o for o in adapter.objects(env.building_id) if o.get('bc_environment_component')==e.component_id and o not in adapter.pending_delete]
-                if g['kind'] in ('ENV_GROUND_LINK','ENV_EXTERNAL'):continue
+                raw_payload=e.canonical_payload
+                if ('"kind":"ENV_GROUND_LINK"' in raw_payload or '"kind":"ENV_EXTERNAL"' in raw_payload) and e.geometry_value('kind') in ('ENV_GROUND_LINK','ENV_EXTERNAL'):continue
+                objs=by_cid.get(e.component_id,())
                 if len(objs)!=1:raise ValueError('이동 결과 환경 오브젝트가 누락·중복됐습니다: '+e.component_id)
                 obj=objs[0]
                 if e.component_id not in changed:
-                    if facts(obj)!=before_native.get(obj.as_pointer()):raise ValueError('유지할 환경이 변경됐습니다: '+e.component_id)
+                    actual=obj.get('bc_environment_realized') if observations.trusted(env.building_id,obj) else digest(facts(obj))
+                    if actual!=before_native.get(obj.as_pointer()):raise ValueError('유지할 환경이 변경됐습니다: '+e.component_id)
                     continue
+                g=e.payload['geometry']
                 vertices=array('f',[0])*len(obj.data.vertices)*3;obj.data.vertices.foreach_get('co',vertices);fr=g.get('frame',{'origin':[0,0,0],'yaw':0});matrix=Matrix.Translation(Vector(fr['origin']))@Euler((0,0,fr['yaw']),'XYZ').to_matrix().to_4x4()
                 if vertices.tobytes()!=array('f',[v for q in g['vertices'] for v in q]).tobytes() or [list(x.vertices) for x in obj.data.polygons]!=g['faces'] or tuple(v for row in obj.matrix_world for v in row)!=tuple(v for row in matrix for v in row):raise ValueError('실제 이동 형상이 계획과 다릅니다: '+e.component_id)
                 # The adapter has not published its new observation hashes yet.
@@ -193,8 +224,8 @@ def proposal(scene,*,mode=None,placement_id=None,parcel_id=None,delta=None,follo
             yard_contacts(scene,p['environment'],adapter.ground_plan,accepted=verified)
             managed={'bc_environment_id','bc_environment_component','bc_environment_plan_hash','bc_environment_realized','bc_environment_owned','bc_locked','bc_detached'}
             properties_current=environment_properties()
-            for obj in adapter.objects(env.building_id):
-                if obj in adapter.pending_delete:continue
+            for obj in env_objects:
+                if obj.as_pointer() in pending_ptrs:continue
                 original=properties_before.get(obj.as_pointer())
                 if original is None:raise ValueError('기존 환경 오브젝트 ID가 조용히 교체됐습니다.')
                 current=properties_current[obj.as_pointer()]

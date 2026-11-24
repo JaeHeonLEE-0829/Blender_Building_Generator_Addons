@@ -12,7 +12,8 @@ E=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compos
 
 
 class LandscapeVillagesNative(unittest.TestCase):
-    def tearDown(self):village.cancel_all();environment_runtime._development_regions=frozenset()
+    def setUp(self):self._prev_dev_regions=environment_runtime._development_regions
+    def tearDown(self):village.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def opened(self,path,kind):
         bpy.ops.wm.open_mainfile(filepath=str(E/path));sc=next(s for s in bpy.data.scenes if s.get('bc_environment_document') and any(r['kind']==kind for r in load_environment(s).data['regions'].values()));bpy.context.window.scene=sc;environment_runtime._development_regions=frozenset((kind,));return sc

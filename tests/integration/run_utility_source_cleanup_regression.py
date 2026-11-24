@@ -1,6 +1,6 @@
 from pathlib import Path
 import sys,json,unittest,os,tempfile,traceback
-R=Path(r'C:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]);status=1
+R=Path(r'D:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]);status=1
 try:
  import bpy
  assert Path(tempfile.gettempdir()).resolve()==(O/'private-temp').resolve()

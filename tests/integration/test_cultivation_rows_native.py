@@ -14,12 +14,13 @@ from building_creator.operators import cultivation
 
 class CultivationRowsNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         bpy.ops.wm.open_mainfile(filepath=str(Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compositing-bundle\ui-drainage-display-289\Drainage.blend')))
         self.scene=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.scene;environment_runtime._development_regions=frozenset(('COUNTRYSIDE',))
         self.env=load_environment(self.scene);self.city=load_city(self.scene);self.pid=next(pid for pid,p in self.env.data['parcels'].items() if follows(p));s=self.scene.bc_environment;s.cultivation_selection=self.pid;s.cultivation_operation='EDIT'
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.cultivation_edit(action='LOAD'));s.cultivation_row_yaw=math.radians(37)
 
-    def tearDown(self):cultivation.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):cultivation.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def preview(self):
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.cultivation_edit(action='PREVIEW'),self.scene.bc_environment.message);q=cultivation._drafts[self.scene.as_pointer()];self.assertFalse(q['blocked'],q['report']);return q

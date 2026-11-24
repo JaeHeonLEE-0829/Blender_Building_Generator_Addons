@@ -1,7 +1,7 @@
 """One observational reproduction; retain the failure, never bypass validation."""
 from pathlib import Path
 import sys,json,os,traceback,unittest,tempfile
-R=Path(r'C:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]);status=1
+R=Path(r'D:\blender_background_generator_addon');O=Path(sys.argv[sys.argv.index('--')+1]);status=1
 try:
  import bpy
  installed=Path(bpy.utils.user_resource('SCRIPTS',path='addons'));sys.path[:0]=[str(installed),str(R/'tests/integration'),str(R/'tests'),str(R/'tests/unit')]

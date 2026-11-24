@@ -34,6 +34,21 @@ def _unused(d,city,category,key,ids):
     if mentions(city.data,ids):raise ValueError('도시가 삭제할 수계 대상을 참조합니다: '+key)
 
 
+def level_impact(data,report):
+    """Display witness from the captured authority, never a solver or a stored water level."""
+    a,b=report.get('before'),report.get('after')
+    if report['action']!='NODE_EDIT' or not a or not b:return None
+    if a['position'][2]==b['position'][2]:return None
+    def height(node):return data['frames'][node['frame_id']]['origin'][2]+node['position'][2]
+    nid=report['node_id'];fixed={}
+    for eid in report['affected_edge_ids']:
+        edge=data.get('water_edges',{}).get(eid)
+        if not edge or nid not in (edge['source_id'],edge['target_id']):continue
+        other=edge['target_id'] if edge['source_id']==nid else edge['source_id'];v=data['water_nodes'][other]
+        if v.get('locked'):fixed[other]=height(v)
+    return dict(before=height(a),requested=height(b),fixed=sorted(fixed.items()))
+
+
 def _finish(environment,city,d,report):
     d['version']=latest_version(d['version'],ENVIRONMENT_VERSION);d['revision']=environment.data['revision']+1
     result={'environment':environment,'city':city,'report':report,'blocked':True}

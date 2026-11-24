@@ -84,9 +84,28 @@ def line_height(query,p):
 
 def clipped_points(polygon,triangles):
     """Every vertex of each exact triangle/convex region intersection."""
+    if not polygon:
+        for tri in triangles:
+            piece=[list(p) for p in tri]
+            if polygon_area(piece)>1e-12:
+                yield from piece
+        return
+    px0=min(p[0] for p in polygon);px1=max(p[0] for p in polygon)
+    py0=min(p[1] for p in polygon);py1=max(p[1] for p in polygon)
+    edges=tuple(zip(polygon,polygon[1:]+polygon[:1]))
     for tri in triangles:
+        if len(tri)==3:
+            a0,b0,c0=tri
+            if (max(a0[0],b0[0],c0[0])<px0 or min(a0[0],b0[0],c0[0])>px1 or
+                    max(a0[1],b0[1],c0[1])<py0 or min(a0[1],b0[1],c0[1])>py1):
+                continue
+        else:
+            tx0=min(p[0] for p in tri);tx1=max(p[0] for p in tri)
+            ty0=min(p[1] for p in tri);ty1=max(p[1] for p in tri)
+            if tx1<px0 or tx0>px1 or ty1<py0 or ty0>py1:
+                continue
         piece=[list(p) for p in tri]
-        for a,b in zip(polygon,polygon[1:]+polygon[:1]):
+        for a,b in edges:
             piece=clip_halfplane(piece,a,b)
             if polygon_area(piece)<=1e-12:break
         if polygon_area(piece)>1e-12:

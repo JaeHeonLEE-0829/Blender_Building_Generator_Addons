@@ -1,4 +1,4 @@
-"""Inactive sea recipe; all ground and coastal records belong to Environment."""
+"""Sea and coast recipe; all ground and coastal records belong to Environment."""
 import math
 from building_creator.core.environment import EnvironmentDocument
 from building_creator.core.coasts import ENVIRONMENT_VERSION,VERSION
@@ -6,7 +6,7 @@ from building_creator.core.values import stable_id
 
 
 def sea(*,size=128.,seed=42,expression='ANIME'):
-    if type(size) not in (int,float) or not math.isfinite(size) or not 64<=size<=256 or not (size/4).is_integer():raise ValueError('개발 해안 크기는 4m 배수의 64–256m입니다.')
+    if type(size) not in (int,float) or not math.isfinite(size) or not 64<=size<=256 or not (size/4).is_integer():raise ValueError('해안 크기는 4m 배수의 64–256m입니다.')
     if type(seed) is not int or expression not in ('ANIME','REALISTIC'):raise ValueError('지원 해안 표현과 정수 시드를 명시하세요.')
     env=EnvironmentDocument();d=env.to_dict();owner=env.building_id
     gid=stable_id('gnd',owner,'sea/ground');rid=stable_id('region',owner,'sea/region');fid=stable_id('frame',owner,'sea/frame');cid=stable_id('coast',owner,'sea/coast')

@@ -6,7 +6,7 @@ from building_creator.core.industrial_service import arc,line,derive,pose,angle_
 class IndustrialServiceReverseTests(unittest.TestCase):
  def test_legacy_forward_recipe_and_primitives_match_immutable305_bytes(self):
   old={}
-  with zipfile.ZipFile(r'C:\blender_background_generator_addon\dist\building_creator-0.8.305.zip') as z:exec(compile(z.read('building_creator/core/industrial_service.py').decode('utf8'),'immutable305','exec'),old)
+  with zipfile.ZipFile(r'D:\blender_background_generator_addon\dist\building_creator-0.8.305.zip') as z:exec(compile(z.read('building_creator/core/industrial_service.py').decode('utf8'),'immutable305','exec'),old)
   source=fixture.IndustrialServiceTests().source();binding=source[0]['asset']['binding'];canonical=lambda x:json.dumps(x,sort_keys=True,separators=(',',':'))
   self.assertEqual(canonical(old['derive'](*source)),canonical(derive(*source)))
   for sign in (-1,1):self.assertEqual(canonical(old['arc']([2.3,-4.7],8.2,.31,sign*2.712,binding=binding)),canonical(arc([2.3,-4.7],8.2,.31,sign*2.712,binding=binding)))

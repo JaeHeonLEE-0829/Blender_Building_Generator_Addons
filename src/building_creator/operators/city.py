@@ -7,7 +7,7 @@ import bpy
 from bpy.props import StringProperty,EnumProperty,FloatVectorProperty,FloatProperty
 from mathutils import Vector
 from building_creator.core.city import placement,corners,collisions,snap
-from building_creator.blender.adapters.city import load_city,root_for,source_collection,roots,frames
+from building_creator.blender.adapters.city import load_city,root_for,source_collection,source_scene,roots,frames
 from building_creator.blender import runtime,city_catalog
 from building_creator.operators.city_jobs import commit_city
 
@@ -272,6 +272,9 @@ class BC_OT_city_edit(bpy.types.Operator):
         obj=selected(context)
         if not obj: return {'CANCELLED'}
         self._pid=obj['bc_city_placement_id']; self._did=obj['bc_city_design_id']
+        from building_creator.blender.design_edit_scope import preview_scope
+        try:self._impact=preview_scope(context.scene,load_city(context.scene),self._pid,self._did,self.scope)
+        except ValueError as exc:self.report({'WARNING'},str(exc));return {'CANCELLED'}
         settings=context.scene.bc_settings; old=load_blueprint(settings.building_id)
         self._pending=None
         if old:
@@ -282,9 +285,13 @@ class BC_OT_city_edit(bpy.types.Operator):
                 self._pending=old.edited(lambda d:d['parameters'].update(values))
                 self.preset_name=old.to_dict()['metadata']['display_name']
                 return context.window_manager.invoke_props_dialog(self,width=440)
+        if self.scope=='ALL' and len(self._impact['placements'])>1:return context.window_manager.invoke_props_dialog(self,width=440)
         return self.execute(context)
 
     def draw(self,context):
+        from building_creator.blender.design_edit_scope import impact_label
+        self.layout.label(text=impact_label(self._impact),icon='LINKED')
+        if self._pending is None:return
         self.layout.label(text='설계를 전환하기 전에 적용 전 변경을 보관할 수 있습니다.')
         self.layout.prop(self,'save_before',expand=True)
         if self.save_before=='SAVE': self.layout.prop(self,'preset_name')
@@ -299,6 +306,15 @@ class BC_OT_city_edit(bpy.types.Operator):
         if not obj: return {'CANCELLED'}
         if hasattr(self,'_pid') and (obj['bc_city_placement_id']!=self._pid or obj['bc_city_design_id']!=self._did):
             self.report({'WARNING'},'선택이 변경되었습니다'); return {'CANCELLED'}
+        from building_creator.blender.design_edit_scope import preview_scope,_references
+        city=load_city(context.scene)
+        pid=obj['bc_city_placement_id']; did=obj['bc_city_design_id']
+        try:
+            impact=preview_scope(context.scene,city,pid,did,self.scope)
+            all_refs=_references(context.scene,city,did) if self.scope=='ONE' else None
+        except ValueError as exc:self.report({'WARNING'},str(exc));return {'CANCELLED'}
+        if hasattr(self,'_impact') and impact!=self._impact:
+            self.report({'WARNING'},'영향받는 마을 또는 배치가 변경됐습니다. 수정 범위를 다시 확인하세요.');return {'CANCELLED'}
         if getattr(self,'_pending',None) is not None:
             from building_creator.blender.property_groups.settings import parameter_values
             bid,expected,values=self._editing
@@ -310,8 +326,23 @@ class BC_OT_city_edit(bpy.types.Operator):
         if getattr(self,'_pending',None) is not None and self.save_before=='SAVE':
             from building_creator.operators.presets import save_design
             save_design(self._pending,self.preset_name)
-        pid=obj['bc_city_placement_id']; did=obj['bc_city_design_id']
         if self.scope=='ONE':
+            bp=load_blueprint(did)
+            design=city.data['designs'].get(did,{})
+            placed=city.data['placements'].get(pid,{})
+            other_scene=any(
+                target!=context.scene and (
+                    ((other:=load_city(target)) is not None and did in other.data.get('designs',{})) or
+                    (target.get('bc_city_design_id')!=did and any(o.get('bc_building_id')==did for o in target.objects))
+                )
+                for target in bpy.data.scenes
+            )
+            if (bp is not None and source_scene(did) is not None and len(all_refs)==1 and
+                    all_refs[0]['placement_id']==pid and all_refs[0]['scene_uid']==context.scene.session_uid and
+                    not other_scene and design.get('owner_id')==placed.get('owner_id')):
+                synchronize(context.scene.bc_settings,bp)
+                context.scene.bc_city.editing_placement=pid; context.scene.bc_city.edit_scope='ONE'
+                return {'FINISHED'}
             return bpy.ops.building_creator.city_prepare(mode='FORK',design_id=did,placement_id=pid)
         synchronize(context.scene.bc_settings,load_blueprint(did))
         context.scene.bc_city.editing_placement=pid; context.scene.bc_city.edit_scope='ALL'

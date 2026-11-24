@@ -14,6 +14,7 @@ E=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compos
 
 class BenchSupportNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         bpy.ops.wm.open_mainfile(filepath=str(E/'ui-landscape-villages-271/Landscapes.blend'))
         self.sc=bpy.data.scenes['Green isolated creation'];environment_runtime._development_regions=frozenset(('GREEN','INDUSTRIAL'))
         self.e=load_environment(self.sc);self.fid=next(fid for fid,v in self.e.data['facilities'].items() if v['asset_kind']=='BENCH')
@@ -22,7 +23,7 @@ class BenchSupportNative(unittest.TestCase):
         self.s=self.sc.bc_environment;self.s.facility_action='MOVE';self.s.facility_selection_id=self.fid
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.facility_edit(action='LOAD'));self.s.facility_upgrade_asset=True
 
-    def tearDown(self):facilities.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):facilities.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def snapshot(self):
         return (tuple(self.sc.get(k) for k in ('bc_environment_document','bc_environment_plan','bc_city_document','bc_city_plan')),inventory(),EnvironmentAdapter(self.sc).snapshot_signature(self.e.building_id))

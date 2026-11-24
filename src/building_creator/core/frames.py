@@ -4,13 +4,52 @@ import math
 from building_creator.core.values import canonical_json
 
 
+_SCALAR_TYPES = (int, str, bool, type(None))
+
+
+def _fast_json_ok(frame):
+    if type(frame) is not dict:
+        return False
+    for k, v in frame.items():
+        if type(k) is not str:
+            return False
+        t = type(v)
+        if t is float:
+            if not math.isfinite(v):
+                return False
+        elif t in _SCALAR_TYPES:
+            continue
+        elif k == 'origin' and t in (list, tuple):
+            for x in v:
+                xt = type(x)
+                if xt is float:
+                    if not math.isfinite(x):
+                        return False
+                elif xt is not int:
+                    return False
+        elif t is dict and not v:
+            continue
+        else:
+            return False
+    return True
+
+
 def validate(frame):
-    canonical_json(frame)
-    if len(frame.get('origin', ())) != 3 or type(frame.get('yaw')) not in (int, float):
+    if not _fast_json_ok(frame):
+        canonical_json(frame)
+    origin = frame.get('origin', ())
+    yaw = frame.get('yaw')
+    if len(origin) != 3 or type(yaw) not in (int, float):
         raise ValueError('좌표계의 위치와 수평 회전이 필요합니다.')
-    if frame.get('scale', 1) != 1 or any(frame.get(k, 0) != 0 for k in ('pitch', 'roll')):
+    if frame.get('scale', 1) != 1 or frame.get('pitch', 0) != 0 or frame.get('roll', 0) != 0:
         raise ValueError('마을은 이동과 Z축 회전만 지원합니다. 배율은 1입니다.')
-    if not all(type(v) in (int, float) and math.isfinite(v) for v in (*frame['origin'], frame['yaw'])):
+    if type(origin) in (list, tuple):
+        if not (type(origin[0]) in (int, float) and math.isfinite(origin[0]) and
+                type(origin[1]) in (int, float) and math.isfinite(origin[1]) and
+                type(origin[2]) in (int, float) and math.isfinite(origin[2]) and
+                math.isfinite(yaw)):
+            raise ValueError('Invalid village frame')
+    elif not all(type(v) in (int, float) and math.isfinite(v) for v in (*origin, yaw)):
         raise ValueError('Invalid village frame')
     return frame
 
@@ -33,6 +72,33 @@ def point(frame, p, inverse=False):
     else:
         result = [ox+c*x-s*y, oy+s*x+c*y, oz+z]
     return result if len(p) > 2 else result[:2]
+
+
+def forward_projection(frame):
+    """Snapshot a validated rigid frame for a batch of local coordinates."""
+    validate(frame)
+    ox,oy,oz=frame['origin']
+    c,s=math.cos(frame['yaw']),math.sin(frame['yaw'])
+    def project(p):
+        x,y=p[:2]
+        xy=[ox+c*x-s*y,oy+s*x+c*y]
+        if len(p)>2:xy.append(oz+p[2])
+        return xy
+    return project
+
+
+def inverse_projection(frame):
+    """Snapshot a validated rigid frame for a batch of world coordinates."""
+    validate(frame)
+    ox,oy,oz=frame['origin']
+    c,s=math.cos(frame['yaw']),math.sin(frame['yaw'])
+    def project(p):
+        x,y=p[:2]
+        x-=ox;y-=oy
+        xy=[c*x+s*y,-s*x+c*y]
+        if len(p)>2:xy.append(p[2]-oz)
+        return xy
+    return project
 
 
 def edited_point(frame,local,shown,current):

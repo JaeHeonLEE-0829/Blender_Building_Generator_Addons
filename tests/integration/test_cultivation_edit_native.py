@@ -11,12 +11,13 @@ from building_creator.core.cultivation import record
 
 class CultivationEditNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         path=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compositing-bundle\ui-countryside-267\Countryside.blend')
         bpy.ops.wm.open_mainfile(filepath=str(path));self.scene=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.scene
         environment_runtime._development_regions=frozenset(('COUNTRYSIDE',));self.env=load_environment(self.scene);self.pid=next(pid for pid,p in self.env.data['parcels'].items() if record(p));self.scene.bc_environment.cultivation_selection=self.pid
 
     def tearDown(self):
-        cultivation.cancel_all();environment_runtime._development_regions=frozenset()
+        cultivation.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def test_existing_operator_crop_boundary_preserves_other_actual_resources_and_large_seed(self):
         from building_creator.blender.cultivation_runtime import contacts

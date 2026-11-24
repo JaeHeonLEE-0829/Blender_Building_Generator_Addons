@@ -16,18 +16,23 @@ class IndustrialUseNative(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import sys
-        cls.out=Path(sys.argv[sys.argv.index('--')+1]);cls.path=cls.out/'Native-industrial-base.blend';sc=bpy.data.scenes.new('Industrial operational space native');bpy.context.window.scene=sc
-        environment_runtime._development_regions=frozenset(('INDUSTRIAL',));s=sc.bc_environment;s.development_kind='INDUSTRIAL';s.size=256;s.industrial_factory_offset=10
-        assert bpy.ops.building_creator.environment(action='PREVIEW')=={'FINISHED'},s.message
-        assert bpy.ops.building_creator.environment(action='APPLY')=={'FINISHED'},s.message
-        bpy.ops.wm.save_as_mainfile(filepath=str(cls.path),check_existing=False)
+        prev=environment_runtime._development_regions
+        try:
+            cls.out=Path(sys.argv[sys.argv.index('--')+1]);cls.path=cls.out/'Native-industrial-base.blend';sc=bpy.data.scenes.new('Industrial operational space native');bpy.context.window.scene=sc
+            environment_runtime._development_regions=frozenset(('INDUSTRIAL',));s=sc.bc_environment;s.development_kind='INDUSTRIAL';s.size=256;s.industrial_factory_offset=10
+            assert bpy.ops.building_creator.environment(action='PREVIEW')=={'FINISHED'},s.message
+            assert bpy.ops.building_creator.environment(action='APPLY')=={'FINISHED'},s.message
+            bpy.ops.wm.save_as_mainfile(filepath=str(cls.path),check_existing=False)
+        finally:
+            environment_runtime._development_regions=prev
 
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         bpy.ops.wm.open_mainfile(filepath=str(self.path));self.sc=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.sc;environment_runtime._development_regions=frozenset(('INDUSTRIAL',));self.env=load_environment(self.sc);self.city=load_city(self.sc);self.pid,p=next(iter(self.env.data['parcels'].items()));self.yard=patches(p['yard'])[0];sid=next(k for k,v in self.env.data['sites'].items() if v.get('parcel_id')==self.pid);f=next(f for f in self.env.data['fences'].values() if f.get('parcel_id')==self.pid)
         lo,hi=min(v[0] for v in self.yard['polygon']),max(v[0] for v in self.yard['polygon']);front=min(v[1] for v in self.yard['polygon']);value={'version':'1.0.0','vehicle_kind':KIND,'asset_binding':resolve()['binding'],'turn_center':[0,0],'turn_radius':8.,'loading_center':[0,0],'loading_length':10.,'loading_width':4.,'loading_yaw':math.pi/2};radius=zones(value)['outer_radius']
         s=self.sc.bc_environment;s.yard_parcel_id=self.pid;s.yard_selection_id=self.yard['yard_id'];s.yard_action='SERVICE';s.industrial_site_id=sid;s.industrial_gate_id=f['gate']['gate_id'];s.industrial_turn_center=(lo+radius+.5,front+radius+.5);s.industrial_turn_radius=8;s.industrial_loading_center=(hi-2.5,front+radius+.5);s.industrial_loading_length=10;s.industrial_loading_width=4;s.industrial_loading_yaw=90
 
-    def tearDown(self):yards.cancel_all();environment.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):yards.cancel_all();environment.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
     def raw(self):return [self.sc.get(k) for k in ('bc_environment_document','bc_environment_plan','bc_city_document','bc_city_plan')]
     def preview(self):
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.yard_edit(action='PREVIEW'),self.sc.bc_environment.message)

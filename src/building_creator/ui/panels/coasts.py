@@ -2,7 +2,7 @@ import bpy
 
 
 class BC_PT_coasts(bpy.types.Panel):
-    bl_label='해안·바다 · 비활성 C 개발';bl_idname='BC_PT_coasts';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='Building Creator';bl_options={'DEFAULT_CLOSED'}
+    bl_label='해안 · 바다';bl_idname='BC_PT_coasts';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='Building Creator';bl_options={'DEFAULT_CLOSED'}
 
     @classmethod
     def poll(cls,context):
@@ -13,7 +13,6 @@ class BC_PT_coasts(bpy.types.Panel):
         from building_creator.application.commands.coasts import FIELDS
         from building_creator.operators.coasts import _drafts
         layout=self.layout;s=context.scene.bc_environment;column=layout.column();column.enabled=not s.busy
-        column.label(text='일반 환경 활성화·최종 게이트와 구분')
         column.prop(s,'coast_selection');column.operator('building_creator.coast_edit',text='기존 해안 값 읽기').action='LOAD'
         for field in FIELDS:column.prop(s,'coast_'+field)
         column.operator('building_creator.coast_edit',text='해안 변경 미리보기').action='PREVIEW'

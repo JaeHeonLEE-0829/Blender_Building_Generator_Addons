@@ -11,7 +11,21 @@ LIMIT=128*1024**2
 def directory():
     return Path(bpy.utils.user_resource('CONFIG',path='building_creator/villages'))
 
-def decode(raw):
+class _VerifiedTransport(dict):
+    __slots__=('_verified_sha256','_verified_payload')
+
+    def __init__(self,data,sha256):
+        super().__init__(data)
+        self._verified_sha256=sha256
+        self._verified_payload=data['payload']
+
+
+def _file_sha256(path):
+    with path.open('rb') as handle:
+        return hashlib.file_digest(handle,'sha256').hexdigest()
+
+
+def _decode_transport(raw):
     def unique(items):
         out={}
         for k,v in items:
@@ -22,6 +36,20 @@ def decode(raw):
     v=json.loads(raw.decode('utf8'),object_pairs_hook=unique)
     if v.get('format')!=FORMAT or v.get('version') not in ('1.0.0','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0'):raise ValueError('지원하지 않는 마을 묶음 형식입니다. 원본을 유지합니다.')
     if digest(v['payload'])!=v['sha256']:raise ValueError('마을 묶음 내용 해시가 다릅니다.')
+    return _VerifiedTransport(v,v['sha256'])
+
+
+def decode(raw):
+    return validate_transport(_decode_transport(raw))
+
+
+def validate_transport(v):
+    _source_documents(v)
+    return v
+
+
+def _source_documents(v):
+    """Complete resource, environment, city and blueprint validation after transport integrity."""
     if v['version']=='1.2.0' or (v['version'] in ('1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0') and 'resources' in v['payload']):
         from building_creator.application.commands.village_resources import validate
         validate(v['payload'].get('resources'))
@@ -48,21 +76,56 @@ def decode(raw):
         if ground['kind']=='MESH':
             if v['version'] not in ('1.5.0','1.6.0','1.7.0','1.8.0') or ground_resources.KEY not in ground.get('extensions',{}):raise ValueError('독립 사용자 지면에는 명시적인1.5 마을 묶음과 실제 재질 원본이 필요합니다.')
             ground_resources.validate(ground['extensions'][ground_resources.KEY],ground['material_refs'])
+    designs={}
     for bid in c.data['designs']:
         bp=BuildingBlueprint(v['payload']['blueprints'][bid])
         if bp.building_id!=bid or bp.read_only:raise ValueError('마을 건물 설계 참조가 다릅니다: '+bid)
-    return v
+        designs[bid]=bp
+    return e,c,designs
 
-def read(path,expected=''):
+
+def merge_transport(environment,city,preset,origin,yaw,*,validate=True):
+    """Use one private payload for source validation, remapping and resource handoff."""
+    from copy import deepcopy
+    from building_creator.application.commands.village import _independent_format,_merge_documents
+    from building_creator.core.environment import EnvironmentDocument
+    trusted=(isinstance(preset,_VerifiedTransport) and preset._verified_sha256 is not None
+             and preset.get('sha256')==preset._verified_sha256 and preset.get('payload') is preset._verified_payload)
+    if trusted:
+        preset._verified_sha256=None
+        snapshot=preset
+        payload=snapshot['payload']
+    else:
+        snapshot=preset
+        payload=snapshot['payload']
+        if digest(payload)!=snapshot['sha256']:raise ValueError('Village checksum mismatch')
+    incoming,town,designs=_source_documents(snapshot)
+    _independent_format(snapshot)
+    result=_merge_documents(environment or EnvironmentDocument(),city,snapshot,payload,incoming,town,
+                            designs,origin,yaw,validate)
+    resources=payload.get('resources') if snapshot['version'] in ('1.2.0','1.3.0','1.4.0','1.5.0','1.6.0') else None
+    textures=payload.get('texture_resources') if snapshot['version'] in ('1.4.0','1.5.0','1.6.0') else None
+    if not trusted:
+        if resources is not None:resources=deepcopy(resources)
+        if textures is not None:textures=deepcopy(textures)
+    return result,resources,textures
+
+
+def read_transport(path,expected=''):
     path=Path(path).resolve()
     if path.stat().st_size>LIMIT:raise ValueError('마을 묶음은 128MiB 이하로 저장하세요.')
     raw=path.read_bytes();token=hashlib.sha256(raw).hexdigest()
     if expected and token!=expected:raise ValueError('선택 후 마을 묶음 원본이 변경됐습니다. 이미지를 다시 선택하세요: '+str(path))
-    return decode(raw),{'path':str(path),'sha256':token}
+    return _decode_transport(raw),{'path':str(path),'sha256':token}
+
+
+def read(path,expected=''):
+    preset,binding=read_transport(path,expected)
+    return validate_transport(preset),binding
 
 def verify(binding):
     path=Path(binding['path'])
-    if not path.is_file() or path.stat().st_size>LIMIT or hashlib.sha256(path.read_bytes()).hexdigest()!=binding['sha256']:raise ValueError('마을 미리보기 후 원본이 변경/누락됐습니다. 원본을 추측으로 대체하지 않습니다: '+str(path))
+    if not path.is_file() or path.stat().st_size>LIMIT or _file_sha256(path)!=binding['sha256']:raise ValueError('마을 미리보기 후 원본이 변경/누락됐습니다. 원본을 추측으로 대체하지 않습니다: '+str(path))
 
 @dataclass(frozen=True)
 class _Prepared:
@@ -84,6 +147,18 @@ class _Prepared:
 def prepare(preset):
     """Pure validation/serialization; no file or Blender access in a worker."""
     return _Prepared(canonical_json(preset).encode('utf8'))
+
+
+def prepare_with_blockout(preset,source,raw_documents,cancelled):
+    from building_creator.blender.village_blockout import attach
+    from building_creator.application.commands.village_blockout import without_known,KEY
+    preset=without_known(preset)
+    result=attach(preset,source,raw_documents,cancelled)
+    if cancelled():raise ValueError('마을 저장 취소')
+    data=canonical_json(result).encode('utf8')
+    if len(data)>LIMIT and result is not preset and KEY in result:
+        return prepare(preset)
+    return _Prepared(data)
 
 
 def write(path,preset):
@@ -110,7 +185,7 @@ def write_prepared(path,prepared):
     except BaseException:
         if identity is not None:
             try:
-                if path.stat().st_ino==identity and hashlib.sha256(path.read_bytes()).hexdigest()==written.hexdigest():path.unlink()
+                if path.stat().st_ino==identity and _file_sha256(path)==written.hexdigest():path.unlink()
             except OSError:pass
         raise
     return path

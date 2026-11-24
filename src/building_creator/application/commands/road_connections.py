@@ -1,7 +1,7 @@
 """Explicit inter-village endpoint connection using existing roads and scene refs."""
 from copy import deepcopy
 from building_creator.core.values import new_id
-from building_creator.core.environment import EnvironmentDocument,conflicts
+from building_creator.core.environment import EnvironmentDocument,conflicts,latest_version
 from building_creator.core.frames import point
 from building_creator.core.road_connections import VERSION,ENVIRONMENT_VERSION,endpoint,typed,known
 from building_creator.core.parcels import root
@@ -68,7 +68,7 @@ def propose(env,city,region_id,road_a,point_a,road_b='',point_b='',*,remove=Fals
         connection={'kind':'ROAD','road_connection_version':VERSION,'connection_id':cid,'road_id':rid,
             'village_ids':sorted([a['owner_id'],b['owner_id']]),'endpoints':[{'road_id':e['road_id'],'point_id':e['point_id']} for e in (a,b)],
             'endpoint_binding':[a,b],**{k:road[k] for k in ('owner_id','frame_id','ground_id')},'region_id':region_id,'locked':False,'extensions':{}}
-        d['roads'][rid]=road;d.setdefault('connections',{})[cid]=connection;d['version']=ENVIRONMENT_VERSION
+        d['roads'][rid]=road;d.setdefault('connections',{})[cid]=connection;d['version']=latest_version(d['version'],ENVIRONMENT_VERSION)
     region=d['regions'][region_id];ends=[endpoint(env.data,e['road_id'],e['point_id']) for e in connection['endpoints']]
     protected(d,[(cid,connection),(road_a if remove else connection['road_id'],road),(region_id,region),(road['ground_id'],d['grounds'][road['ground_id']]),
         *[(e['road_id'],d['roads'][e['road_id']]) for e in ends],*[(e['region_id'],d['regions'][e['region_id']]) for e in ends],

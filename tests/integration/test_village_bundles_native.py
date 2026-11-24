@@ -42,6 +42,28 @@ class VillageBundlesNative(unittest.TestCase):
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.village(action='IMPORT',filepath=str(p)));planned=_drafts[self.scene.as_pointer()]['result'][0].dumps()
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.village(action='APPLY'));self.assertEqual(planned,load_environment(self.scene).dumps());self.assertEqual(2,len(load_environment(self.scene).data['fences']));self.assertFalse(_drafts)
         self.assertFalse(reconcile(load_environment_plan(self.scene),EnvironmentAdapter(self.scene).bindings(e.building_id)));verify_capture(self.scene,load_environment(self.scene),load_city(self.scene))
+    def test_owner_attachment_delete_after_persist_failure_restores_both_villages(self):
+        from test_facilities import fixture,FLAT
+        from building_creator.application.commands.facilities import propose
+        from building_creator.application.commands.village import remove
+        e,c,owner,region=fixture()
+        q=propose(e,c,region,'CREATE',position=[20,30],surface_triangles=FLAT)
+        self.assertFalse(q['blocked'],q['report']);e=q['environment']
+        e,c,_,other=merge(e,c,capture(e,c,owner,{}),[200,0,0])
+        self.publish(e,c)
+        raw=self.raw();ids=inventory();native={o.as_pointer():facts(o) for o in self.scene.objects}
+        d,t,_=remove(e,c,owner,True,remove_owned_attachments=True)
+        persist=EnvironmentAdapter.persist
+        def fail_after_native_deletion(adapter,*args):
+            persist(adapter,*args)
+            raise RuntimeError('Injected owned-attachment publication failure')
+        with patch.object(EnvironmentAdapter,'persist',fail_after_native_deletion),self.assertRaises(Exception):
+            self.publish(d,t)
+        self.assertEqual(raw,self.raw());self.assertEqual(ids,inventory())
+        self.assertEqual(native,{o.as_pointer():facts(o) for o in self.scene.objects})
+        verify_capture(self.scene,load_environment(self.scene),load_city(self.scene))
+        self.assertIn(other,load_environment(self.scene).data['villages'])
+
     def test_village_import_phase_apply_and_persist_faults_restore_exact_resources_and_raw(self):
         e,c,owner=self.shared();preset=capture(e,c,owner,{});d,t,_,_=merge(e,c,preset,[150,0,0]);raw=self.raw();ids=inventory();native={o.as_pointer():facts(o) for o in self.scene.objects}
         for phase in ('BEFORE','PRECOMMIT'):

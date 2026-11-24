@@ -9,6 +9,8 @@ class EnvironmentCityAdapter:
         self.environment = EnvironmentAdapter(scene)
         self.city = CityAdapter(scene)
         self.city_id = city_id
+        self.retiring_designs = frozenset()
+        self.retirement_identity = frozenset()
 
     def snapshot(self, owner):
         a = self.environment.snapshot(owner)
@@ -45,9 +47,16 @@ class EnvironmentCityAdapter:
     def observation_slice(self):
         self.environment.observation_slice()
 
+    def end_observation_slice(self):
+        self.environment.end_observation_slice()
+
     def apply(self, change, context):
         kind = (change.after or change.before).geometry_value('kind')
-        (self.city if kind.startswith('CITY_') else self.environment).apply(change, context)
+        if kind.startswith('CITY_'):
+            self.environment._in_apply_slice = False
+            self.city.apply(change, context)
+        else:
+            self.environment.apply(change, context)
 
     def flush(self):
         self.city.flush(); self.environment.flush()
@@ -65,14 +74,38 @@ class EnvironmentCityAdapter:
     def bindings(self, owner):
         return self.environment.bindings(owner)+self.city.bindings(self.city_id)
 
+    def _retirement(self, *, final=False):
+        from building_creator.blender.source_retirement import prepare, identity
+        receipt = prepare(self.retiring_designs, owner_scene=self.city.scene, deleting_roots=self.city.pending_delete,
+                          final=final)
+        changed = identity(receipt) ^ self.retirement_identity
+        if changed:
+            raise ValueError("삭제 준비 이후 설계 원본이 변경되었습니다: " + ", ".join(name for _, name, _ in sorted(changed)))
+        return receipt
+
     def persist(self, document, plan):
+        if self.retiring_designs:
+            self._retirement()
         self.environment.persist(document.environment, self.environment_plan)
         self.city.persist(document.city, document.city.plan(document.environment.data.get('frames')))
 
     def commit(self, context):
-        self.city.commit(context); self.environment.commit(context)
+        if self.retiring_designs:
+            from building_creator.blender.source_retirement import release
+            # Neither placement unlink nor source disposal can precede this final
+            # user-graph check. No modal yield separates it from native destruction.
+            receipt = self._retirement(final=True)
+            self.environment.commit(context)
+            release(receipt, self.city.pending_delete)
+            self.city.pending_delete.clear()
+            self.city._release()
+        else:
+            self.city.commit(context); self.environment.commit(context)
 
     def commit_steps(self,context,time_budget=.012):
+        if self.retiring_designs:
+            self.commit(context)
+            return
         self.city.commit(context)
         yield
         yield from self.environment.commit_steps(context,time_budget)

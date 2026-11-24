@@ -21,7 +21,7 @@ _PREPARED = dict(_fields('version tree_id sha256'), inputs=_CHANNELS)
 _RATE = _fields('fps fps_base')
 _FRAME = dict(_fields('frame source_set_id'), inputs=_CHANNELS, prepared_tail=_PREPARED, extensions={})
 _BINDINGS = {
-    'inputs': _CHANNELS,
+    'inputs': {'*': _REF, 'EXPOSED_FULL': dict(_REF, background_response_ev=None)},
     'tail_inputs': [dict(_fields('source_id layer'), node_path=[None], inputs=_CHANNELS)],
     'prepared_tail': _PREPARED,
     'capture': dict(_fields('version mode source_set_id engine layer frame subframe output output_scene_id source_frame source_subframe'),
@@ -61,15 +61,19 @@ def merge_opaque(target,source,path):
 
 def compositing_opaque(value):
     """A lighting template never transports another frame's plate bindings."""
-    from building_creator.core.compositing import defaults,ROLES
+    from building_creator.core.compositing import defaults,ROLES,EXPOSURE_VERSION
     schema=defaults();schema['scope']='BACKGROUND'
     portable=dict(value)
     for key,binding in _BINDINGS.items():
         if key not in portable:continue
         if key=='sequence' and portable[key] and value.get('composition_version')!='1.5.0':
             raise ValueError('이전 합성의 미지 sequence 데이터를 먼저 보존하세요.')
-        if key=='inputs' and isinstance(portable[key],dict) and set(portable[key])-set(ROLES):
-            raise ValueError('미지 합성 입력 역할을 먼저 보존하세요.')
+        if key=='inputs' and isinstance(portable[key],dict):
+            if 'EXPOSED_FULL' in portable[key] and value.get('composition_version') != EXPOSURE_VERSION:
+                raise ValueError('이전 합성의 미지 EXPOSED_FULL 입력을 먼저 보존하세요.')
+            allowed=set(ROLES)|({'EXPOSED_FULL'} if value.get('composition_version') == EXPOSURE_VERSION else set())
+            if set(portable[key])-allowed:
+                raise ValueError('미지 합성 입력 역할을 먼저 보존하세요.')
         _check_binding(portable.pop(key),binding,key)
     def unknown(record,known):
         out={}

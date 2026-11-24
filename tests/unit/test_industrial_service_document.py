@@ -64,7 +64,7 @@ class IndustrialServiceDocumentTests(unittest.TestCase):
             y=next(y for y in patches(data['parcels'][self.pid]['yard']) if y['yard_id']==self.yid);y['extensions'][USE]['turn_radius']+=.1
         with self.assertRaisesRegex(ValueError,'참조가 변경'):d.edited(stale)
         old={}
-        with zipfile.ZipFile(Path(r'C:\blender_background_generator_addon\dist\building_creator-0.8.300.zip')) as z:exec(compile(z.read('building_creator/core/environment.py').decode('utf8'),'old300-environment','exec'),old)
+        with zipfile.ZipFile(Path(r'D:\blender_background_generator_addon\dist\building_creator-0.8.300.zip')) as z:exec(compile(z.read('building_creator/core/environment.py').decode('utf8'),'old300-environment','exec'),old)
         reader=old['EnvironmentDocument'].loads(raw);self.assertTrue(reader.read_only);self.assertEqual(raw,reader.dumps());self.assertEqual(raw,d.dumps())
 
     def test_convex_sweep_overlap_matches_generic_concave_and_corner_contacts(self):

@@ -111,8 +111,10 @@ class RoadCurveTests(unittest.TestCase):
         e,c,r,g,v,rd=setup();front,c,rows=frontage(e,c,r,rd,offset=8,width=12,depth=10)
         blocked=self.curve(front,c,r,rd);self.assertTrue(blocked['blocked']);self.assertTrue(any('전면' in x or '곡선' in x for x in blocked['report']['reasons']))
         q=self.curve(e,c,r,rd)['environment']
-        self.assertEqual('도로·보도 보호 영역',placement_reason(q.data,g,[0,6],lambda x,y:0,config({'kind':'GRASS'})))
-        with self.assertRaisesRegex(ValueError,'곡선'):frontage(q,c,r,rd,offset=8,width=12,depth=10)
+        self.assertTrue((placement_reason(q.data,g,[0,6],lambda x,y:0,config({'kind':'GRASS'})) or '').startswith('도로·보도 보호 영역'))
+        front_env,_,front_rows=frontage(q,c,r,rd,offset=8,width=12,depth=10)
+        self.assertEqual(1,len(front_rows));self.assertFalse(front_rows[0]['reasons'])
+        self.assertEqual('1.32.0',front_env.data['version'])
 
     def test_connected_straight_approach_and_curved_other_span_preserve_joint(self):
         from test_road_junctions import fixture

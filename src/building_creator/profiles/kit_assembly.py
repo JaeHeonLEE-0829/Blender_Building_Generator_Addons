@@ -222,6 +222,55 @@ def assemble(doc, style, add):
     return levels
 
 
+def assemble_cached(doc, style, add, cache):
+    """Reuse layout of the built-in kit. Replay owner-sensitive work in add()."""
+    if not cache.kit_recipe_enabled:return assemble(doc,style,add)
+    from copy import deepcopy
+    import json
+    # This is an exact typed JSON input key. In particular 1 and 1.0 stay
+    # distinct because several dimension/count validators distinguish them.
+    key=json.dumps([doc['parameters'],style],ensure_ascii=False,allow_nan=False,separators=(',',':'))
+    if style.get('revision',1) not in (1,2) or len(key)>65536:
+        return assemble(doc,style,add)
+    arch=doc['extensions']['org.buildingcreator.architecture']
+    recipe=cache.kit_recipe(key)
+    if recipe is not None:
+        calls,output=recipe
+        ids={}
+        for slot,typ,semantic,stage,host_slot,pos,angle,params in calls:
+            host=ids[host_slot] if host_slot is not None else None
+            ids[slot]=add(slot,typ,semantic,stage,host,pos,angle,params)
+        for face in output['faces']:
+            face['component_id']=ids[face['component_id']]
+        arch.update(output)
+        return output['levels']
+
+    calls=[]
+    slots={}
+    portable=True
+    def record(slot,typ,semantic,stage,host,pos,angle,params):
+        # The existing authoring closure still applies lock/override/extension
+        # handling and generates physical component IDs for the current owner.
+        nonlocal portable
+        physical_id=add(slot,typ,semantic,stage,host,pos,angle,params)
+        if not portable:return physical_id
+        if len(calls)>=min(cache.max_components,2048) or physical_id in slots or (host is not None and host not in slots):
+            portable=False
+            return physical_id
+        calls.append((slot,typ,semantic,stage,slots[host] if host is not None else None,pos,angle,params))
+        slots[physical_id]=slot
+        return physical_id
+    levels=assemble(doc,style,record)
+    if not portable or any(face['component_id'] not in slots for face in arch['faces']):return levels
+    output={k:deepcopy(arch[k]) for k in ('faces','omitted','levels','module_contract')}
+    # The only owner-bearing output is the documented face component pointer.
+    # No recursive or textual replacement is made in parameters or extensions.
+    for face in output['faces']:
+        face['component_id']=slots[face['component_id']]
+    cache.store_kit_recipe(key,(calls,output))
+    return levels
+
+
 def self_contained_rooftop(add,block,floor,host,xy,z,style):
     """Small stair head with a real opening; it is never an unfenestrated proxy."""
     w,d,h=2.,1.8,2.25

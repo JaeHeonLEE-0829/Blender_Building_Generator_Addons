@@ -70,9 +70,10 @@ class SceneLookDocument:
         The boundary must say whether lighting is already realized. Adding
         compositing to a user's unowned World must not install default lighting.
         """
-        from building_creator.core.compositing import defaults,validate,VERSION,SUPPORTED_VERSIONS
+        from building_creator.core.compositing import defaults,validate,EXPOSURE_VERSION,VERSION,SUPPORTED_VERSIONS
         if type(lighting_active) is not bool:raise ValueError('기존 조명 적용 여부를 명시하세요.')
         def merge(target,values):
+            previous_version = target.get('composition_version')
             for k,v in values.items():
                 if k=='capture' and isinstance(v,dict):
                     previous=target.get(k,{})
@@ -111,7 +112,8 @@ class SceneLookDocument:
                 if k=='inputs' and isinstance(v,dict):
                     known={'image_id','sha256','size','space','alpha','layer','channel'}
                     for role,oldref in target.get(k,{}).items():
-                        if oldref!=v.get(role) and set(oldref)-known:raise ValueError('합성 입력의 미지 데이터를 먼저 보존하세요: '+role)
+                        declared = known | {'background_response_ev'} if role == 'EXPOSED_FULL' and previous_version == EXPOSURE_VERSION else known
+                        if oldref!=v.get(role) and set(oldref)-declared:raise ValueError('합성 입력의 미지 데이터를 먼저 보존하세요: '+role)
                     target[k]=deepcopy(v);continue
                 if isinstance(v,dict):
                     if k in target and not isinstance(target[k],dict):raise ValueError('합성의 미지 데이터 형식 충돌을 덮어쓰지 않습니다: '+k)
@@ -121,7 +123,11 @@ class SceneLookDocument:
             old=d.get('compositing',{})
             if old.get('composition_version') not in (None,*SUPPORTED_VERSIONS):raise ValueError('미지원 합성 기록은 보존합니다.')
             if old.get('composition_version')!='1.5.0' and 'sequence' in old and old['sequence']!={}:raise ValueError('이전 합성의 미지 sequence 데이터를 새 기능으로 채택하지 않습니다.')
-            merged=defaults();merge(merged,old);merge(merged,settings);merged['composition_version']=VERSION;validate(merged)
+            if 'EXPOSED_FULL' in old.get('inputs', {}) and old.get('composition_version') != EXPOSURE_VERSION:
+                raise ValueError('이전 문서의 미지 EXPOSED_FULL 입력을 먼저 보존하세요.')
+            merged=defaults();merge(merged,old);merge(merged,settings)
+            merged['composition_version']=EXPOSURE_VERSION if 'EXPOSED_FULL' in merged['inputs'] else VERSION
+            validate(merged)
             d.update(version='1.7.0',lighting_active=lighting_active,active=bool(lighting_active or merged['enabled']),compositing=merged)
             d['lighting'].setdefault('sun_enabled',True);d['lighting'].setdefault('hdri_source',None)
         return self.edited(change)

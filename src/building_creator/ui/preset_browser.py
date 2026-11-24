@@ -1097,7 +1097,7 @@ class BCB_OT_TogglePresetBrowser(bpy.types.Operator):
     bl_label = '이미지로 건물 선택 / Browse building designs'
     bl_description = '하단에서 프리셋을 그룹에 추가하고 그룹별 순서를 정리합니다'
 
-    mode: EnumProperty(items=[('DESIGN','건물 프리셋',''),('CITY','도시 배치 목록',''),('STARTER','시작 장면 건물 선택',''),('LAYOUT','필지 자동배치 프리셋 목록','Ctrl/Shift 다중 선택 후 우클릭으로 목록 추가'),('LIGHT','조명 프리셋','HDRI/독립 태양 값을 읽고 실제 미리보기 후 확정'),('VILLAGE','마을 프리셋','선택한 원본과 3D 커서 위치로 추가 미리보기; 기존 World 유지'),('ENVIRONMENT','환경 프리셋','건물 없는 저장 묶음과 기본 거주지 환경; 기존 World 유지')], default='DESIGN')
+    mode: EnumProperty(items=[('DESIGN','건물 프리셋',''),('CITY','도시 배치 목록',''),('STARTER','시작 장면 건물 선택',''),('LAYOUT','필지 자동배치 프리셋 목록','Ctrl/Shift 다중 선택 후 우클릭으로 목록 추가'),('LIGHT','조명 프리셋','HDRI/독립 태양 값을 읽고 실제 미리보기 후 확정'),('VILLAGE','마을 프리셋','선택한 원본과 3D 커서 위치로 추가 미리보기; 기존 World 유지'),('ENVIRONMENT','환경 프리셋','거주지·계곡·바다·산·시골·상업지·공단·녹지 환경과 건물 없는 저장 묶음; 기존 World 유지')], default='DESIGN')
     starter_slot: IntProperty(default=0,min=0,max=2)
 
     def invoke(self, context, event):

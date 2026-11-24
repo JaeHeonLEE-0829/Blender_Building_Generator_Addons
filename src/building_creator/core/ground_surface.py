@@ -44,6 +44,44 @@ def mesh_height(mesh,x,y):
     return max(values)
 
 
+def tile_height_query(mesh,cell):
+    """Index only this immutable tile. Use the original height predicate on candidates."""
+    vertices=mesh['vertices'];faces=mesh['triangles']
+    if len(faces)<32 or not math.isfinite(cell) or cell<=0:return lambda x,y:mesh_height(mesh,x,y)
+    planes=[];cache={}
+    for face in faces:
+        a,b,c=(vertices[i] for i in face)
+        if any(not math.isfinite(v) or abs(v)>1e50 for p in (a,b,c) for v in p[:2]):return lambda x,y:mesh_height(mesh,x,y)
+        ux,uy=b[1]-c[1],c[0]-b[0];vx,vy=c[1]-a[1],a[0]-c[0]
+        den=ux*(a[0]-c[0])+uy*(a[1]-c[1])
+        if abs(den)>=1e-12:planes.append((face,c[0],c[1],ux,uy,vx,vy,den))
+    def candidates(x0,y0,x1,y1):
+        result=[]
+        for face,cx,cy,ux,uy,vx,vy,den in planes:
+            # Each computed weight is monotone in each coordinate for fixed
+            # coefficients. Evaluate extrema in the original arithmetic order;
+            # an ordinary triangle AABB would miss tolerated outside hits.
+            ax,bx=x0-cx,x1-cx;ay,by=y0-cy,y1-cy
+            if den<0:ax,bx=bx,ax;ay,by=by,ay
+            u0,u1=(ax,bx) if ux>=0 else (bx,ax);t0,t1=(ay,by) if uy>=0 else (by,ay)
+            if (ux*u1+uy*t1)/den < -1e-7:continue
+            v0,v1=(ax,bx) if vx>=0 else (bx,ax);s0,s1=(ay,by) if vy>=0 else (by,ay)
+            if (vx*v1+vy*s1)/den < -1e-7:continue
+            if 1-(ux*u0+uy*t0)/den-(vx*v0+vy*s0)/den < -1e-7:continue
+            result.append(face)
+        return {'vertices':vertices,'triangles':result}
+    def sample(x,y):
+        if not (abs(x)<=1e50 and abs(y)<=1e50 and abs(x/cell)<2**50 and abs(y/cell)<2**50 and cell<=1e50):return mesh_height(mesh,x,y)
+        key=math.floor(x/cell),math.floor(y/cell)
+        x0,y0=key[0]*cell,key[1]*cell;x1,y1=(key[0]+1)*cell,(key[1]+1)*cell
+        if not (x0<=x<=x1 and y0<=y<=y1):return mesh_height(mesh,x,y)
+        if key not in cache:
+            if len(cache)>=64:cache.clear()
+            cache[key]=candidates(x0,y0,x1,y1)
+        return mesh_height(cache[key],x,y)
+    return sample
+
+
 def polygon_area(points):
     return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(points,points[1:]+points[:1])))/2 if len(points)>2 else 0
 
@@ -121,32 +159,38 @@ def contact_points(polygon,triangles):
 def deformed_mesh(ground,sites,roads,strokes,apply_height=None):
     """Keep source topology/attributes. Brushes never change protected levels."""
     from building_creator.core.environment import polygon_distance,segment_distance
+    from building_creator.core.roads import support
+    from building_creator.core.road_support import support_session
     mesh=deepcopy(ground['mesh'])
-    for v in mesh['vertices']:
-        x,y,z=v
-        protected=any(polygon_distance(x,y,s['polygon'])<=0 for s in sites)
-        protected=protected or any(segment_distance(x,y,a,b)[0]<=r['width']/2+r.get('sidewalk',0)
-            for r in roads if r.get('surface_version',1)<3 for a,b in zip(r['points'],r['points'][1:]))
-        if protected:continue
-        from building_creator.core.roads import support
-        grades=[(r,*support(r,x,y)) for r in roads if r.get('surface_version',1)>=3]
-        if not any(distance<=1e-8 for r,distance,level in grades):
-            for stroke in strokes:
-                t=math.hypot(x-stroke['center'][0],y-stroke['center'][1])/stroke['radius']
-                if t<1:z+=stroke['amount']*(1-t*t)**2
-        v[2]=apply_height(x,y,z) if apply_height else z
-        for road,distance,level in grades:
-            blend=road.get('blend',3.)
-            if distance<=1e-8:v[2]=level-.06;break
-            if blend>0 and distance<blend:
-                t=1-distance/blend;w=t*t*(3-2*t);v[2]=v[2]*(1-w)+(level-.06)*w
+    v3_roads=[r for r in roads if r.get('surface_version',1)>=3]
+    legacy_roads=[r for r in roads if r.get('surface_version',1)<3]
+    with support_session():
+        for v in mesh['vertices']:
+            x,y,z=v
+            protected=any(polygon_distance(x,y,s['polygon'])<=0 for s in sites)
+            protected=protected or any(segment_distance(x,y,a,b)[0]<=r['width']/2+r.get('sidewalk',0)
+                for r in legacy_roads for a,b in zip(r['points'],r['points'][1:]))
+            if protected:continue
+            grades=[(r,*support(r,x,y)) for r in v3_roads]
+            if not any(distance<=1e-8 for r,distance,level in grades):
+                for stroke in strokes:
+                    t=math.hypot(x-stroke['center'][0],y-stroke['center'][1])/stroke['radius']
+                    if t<1:z+=stroke['amount']*(1-t*t)**2
+            v[2]=apply_height(x,y,z) if apply_height else z
+            for road,distance,level in grades:
+                blend=road.get('blend',3.)
+                if distance<=1e-8:v[2]=level-.06;break
+                if blend>0 and distance<blend:
+                    t=1-distance/blend;w=t*t*(3-2*t);v[2]=v[2]*(1-w)+(level-.06)*w
     # Changed normals must follow the copied mesh rather than archived split normals.
     if strokes or mesh['vertices']!=ground['mesh']['vertices']:
         mesh.pop('corner_normals',None);mesh.pop('org.buildingcreator.ground.normal_encoding',None)
     return mesh
 
 
-def framed(document):return document.data['version'] in ('1.1.0',VERSION,'1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.9.0','1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0')
+def framed(document):
+    from building_creator.core.environment import version_at_least
+    return version_at_least(document.data['version'],'1.1.0')
 
 
 def ground_token(ground):

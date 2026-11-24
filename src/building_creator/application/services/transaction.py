@@ -32,7 +32,7 @@ class BuildingTransaction:
                 return done.value
 
     def execute_steps(self, blueprint, previous, plan, changeset, context, cancelled=lambda:False,
-                      batch_size=8,*,time_budget=.012,progress=None,validate=None):
+                      batch_size=128,*,time_budget=.012,progress=None,validate=None):
         """Yield bounded mutation batches for a modal/main-thread timer caller."""
         ctx=context.child(transaction_id=new_id('txn'))
         if plan.input_hash!=blueprint.hash or plan.building_id!=blueprint.building_id:
@@ -89,16 +89,20 @@ class BuildingTransaction:
             yield status('APPLY',0,len(changeset.changes))
             if hasattr(self.adapter,'observation_slice'):self.adapter.observation_slice()
             batch_clock=time.monotonic()
-            for change in changeset.changes:
-                if cancelled():
-                    raise Cancelled('Operation cancelled')
-                attempted+=1
-                self.adapter.apply(change,ctx)
-                applied+=1
-                if applied%batch_size==0 or time.monotonic()-batch_clock>=time_budget:
-                    yield status('APPLY',applied,len(changeset.changes))
-                    if hasattr(self.adapter,'observation_slice'):self.adapter.observation_slice()
-                    batch_clock=time.monotonic()
+            try:
+                for change in changeset.changes:
+                    if cancelled():
+                        raise Cancelled('Operation cancelled')
+                    attempted+=1
+                    self.adapter.apply(change,ctx)
+                    applied+=1
+                    if applied%batch_size==0 or time.monotonic()-batch_clock>=time_budget:
+                        if hasattr(self.adapter,'end_observation_slice'):self.adapter.end_observation_slice()
+                        yield status('APPLY',applied,len(changeset.changes))
+                        if hasattr(self.adapter,'observation_slice'):self.adapter.observation_slice()
+                        batch_clock=time.monotonic()
+            finally:
+                if hasattr(self.adapter,'end_observation_slice'):self.adapter.end_observation_slice()
             yield status('EVALUATE')
             if cancelled():
                 raise Cancelled('Operation cancelled')

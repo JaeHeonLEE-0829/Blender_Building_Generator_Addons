@@ -37,10 +37,16 @@ class BC_PT_water_network(bpy.types.Panel):
         if draft:
             q=draft['proposal'];r=q['report'];box=column.box();box.label(text='차단됨' if q['blocked'] else '확정 대상 확인',icon='ERROR' if q['blocked'] else 'CHECKMARK')
             box.label(text=r['action']+' · '+str(len(r['affected_node_ids']))+'연결점 / '+str(len(r['affected_edge_ids']))+'구간')
+            levels=r.get('level_impact')
+            if levels:
+                wrap(box,'월드 수위: 기존 '+str(levels['before'])+' m → 요청 '+str(levels['requested'])+' m'+(' (차단 · 원래 수위 유지)' if q['blocked'] else ' (미확정)'),context.region.width)
+                if levels['fixed']:box.label(text='수위 유지 · 인접 잠금 연결점 '+str(len(levels['fixed']))+'개',icon='LOCKED')
             for reason in r['reasons']:wrap(box,reason,context.region.width)
             network=r.get('network',r['network_before']);box.label(text=('변경 연결망' if 'network' in r else '유지할 연결망')+' · 미완성 '+str(len(network['incomplete_node_ids']))+' · 출구 '+str(len(network['outlet_ids'])))
             box.prop(s,'water_details')
             if s.water_details:
+                if levels:
+                    for nid,z in levels['fixed']:wrap(box,'잠금 연결점 '+nid+' · '+str(z)+' m 유지',context.region.width)
                 for identity in r['affected_node_ids']+r['affected_edge_ids']+r.get('affected_point_ids',[]):wrap(box,identity,context.region.width)
                 for change in r.get('terrain_changes',[]):
                     wrap(box,change['identity'],context.region.width);wrap(box,'이전 '+str(change['before_bounds']),context.region.width);wrap(box,'이후 '+str(change['after_bounds']),context.region.width)

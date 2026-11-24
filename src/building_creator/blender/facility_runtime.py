@@ -75,66 +75,102 @@ def user_obstacles(scene):
         if len(poly)>2:result.append((obj.name,poly,min(p[2] for p in corners),max(p[2] for p in corners)))
     return result
 
-def contacts(scene,document,plan,*,planned=False,accepted=None):
+def contacts(scene,document,plan,*,planned=False,accepted=None,ctx=None):
     from building_creator.blender.ground_sources import surface
     from building_creator.core.ground_surface import barycentric
-    from building_creator.core.environment import polygon_distance
+    from building_creator.core.environment import polygon_distance,bounds_of,intersects,SpatialIndex
     from building_creator.core.vegetation import plant_radius
     from building_creator.core.regions import overlap
     from building_creator.core.parcel_layout import envelope
+    from building_creator.core.frames import forward_projection
     from building_creator.blender.adapters.execution import load_plan
+    from building_creator.assets.living import PROFILES
     from mathutils import Vector
-    cache={};bodies={};building_roots=None
     facilities=[v for v in document.data.get('facilities',{}).values() if known(v)]
     if not facilities:return
-    city=load_city(scene);obstacles=user_obstacles(scene)
+    cache={};frame_projs={}
+    city=load_city(scene)
+    if ctx is not None:
+        obstacles=ctx.user_obstacles_with_bounds
+        b_items,b_index=ctx.building_envelopes if city else ((),None)
+        scatter_by_ground=ctx.scatter_by_ground
+    else:
+        obstacles=[(label,poly,lo,hi,bounds_of(poly)) for label,poly,lo,hi in user_obstacles(scene)]
+        if city:
+            bodies={};b_items=[];b_index=SpatialIndex(cell=16.)
+            for obj in roots(scene):
+                bid=obj['bc_city_design_id']
+                if bid not in bodies:bodies[bid]=envelope(load_plan(bid))
+                world=[list(obj.matrix_world@Vector([p[0],p[1],0]))[:2] for p in bodies[bid]]
+                box=bounds_of(world);bi=len(b_items)
+                b_items.append((obj['bc_city_placement_id'],world,box));b_index.insert(bi,box)
+        else:b_items,b_index=(),None
+        grouped={}
+        for e in (plan.components if plan is not None else ()):
+            if '"kind":"ENV_SCATTER"' not in e.canonical_payload:continue
+            if e.geometry_value('kind')!='ENV_SCATTER':continue
+            sem=e.component['semantic'];scatter_gid=sem.split(':',2)[1];rgid=root(document.data,scatter_gid)
+            bucket=grouped.get(rgid)
+            if bucket is None:bucket=[[],SpatialIndex(cell=8.),0.0];grouped[rgid]=bucket
+            plants,s_index,max_r=bucket
+            g=e.payload['geometry'];other=g.get('frame',{'origin':[0,0,0],'yaw':0});proj=forward_projection(other)
+            for kind,rows in g['groups'].items():
+                for row in rows:
+                    center=proj(row[:3]);radius=plant_radius(kind,row[3]);label=str(row[6] if len(row)>6 else row[:3])
+                    pi=len(plants);cx,cy=center[0],center[1]
+                    plants.append((cx,cy,center[2],radius,label));s_index.insert(pi,(cx,cy,cx,cy))
+                    if radius>max_r:max_r=radius
+            bucket[2]=max_r
+        scatter_by_ground={rgid:(b[0],b[1],b[2]) for rgid,b in grouped.items()}
     for v in facilities:
-        fid=v['facility_id'];frame=document.data['frames'][v['frame_id']];gid=root(document.data,v['ground_id']);polys=world_areas(document.data,v)
+        fid=v['facility_id'];frame_id=v['frame_id']
+        proj=frame_projs.get(frame_id)
+        if proj is None:
+            proj=forward_projection(document.data['frames'][frame_id])
+            frame_projs[frame_id]=proj
+        gid=root(document.data,v['ground_id'])
+        polys=[[proj(p)[:2] for p in poly] for poly in areas(v)]
+        poly_boxes=[bounds_of(poly) for poly in polys]
+        fbox=(min(b[0] for b in poly_boxes),min(b[1] for b in poly_boxes),max(b[2] for b in poly_boxes),max(b[3] for b in poly_boxes))
         binding=v.get('surface_binding');key=(binding['mode'],binding['road_id']) if binding else ('ground',gid)
         if key not in cache:
             if binding:
                 from building_creator.blender.facility_surface import surface as sidewalk_surface
                 cache[key]=sidewalk_surface(scene,document,plan,binding,planned=planned,accepted=accepted)
-            else:cache[key]=planned_surface(scene,document,plan,gid) if planned else surface(scene,document,gid,plan=plan,accepted=accepted)[0]
+            else:cache[key]=planned_surface(scene,document,plan,gid) if planned else surface(scene,document,gid,plan=plan,accepted=accepted,ctx=ctx)[0]
         sample=cache[key]
         if binding:
             from building_creator.core.facility_surface import resolve as resolve_surface
             resolve_surface(document.data,binding,v)
             for poly in polys:sample.covered(poly)
         for tri in v['support']:
-            world=[point(frame,p) for p in tri];sample.covered(world)
+            world=[proj(p) for p in tri];sample.covered(world)
             for x,y in sample.contact_points(world):
                 weights=barycentric(x,y,*world)
                 if weights is not None and abs(sum(p[2]*w for p,w in zip(world,weights))-sample(x,y))>.001:raise ValueError('생활시설 받침의 실제 지면 높이가 달라집니다. 시설을 명시적으로 재배치하세요: '+fid)
-        for e in plan.components:
-            if e.geometry_value('kind')!='ENV_SCATTER':continue
-            sem=e.component['semantic'];scatter_gid=sem.split(':',2)[1]
-            if root(document.data,scatter_gid)!=gid:continue
-            g=e.payload['geometry'];other=g.get('frame',{'origin':[0,0,0],'yaw':0})
-            for kind,rows in g['groups'].items():
-                for row in rows:
-                    center=point(other,row[:3]);radius=plant_radius(kind,row[3])
-                    if any(polygon_distance(*center[:2],poly)<radius-1e-6 for poly in polys):raise ValueError('생활시설·사용 여유가 실제 식생과 충돌합니다. 식생을 자동 이동/제거하지 않습니다: '+fid+' / '+str(row[6] if len(row)>6 else row[:3]))
-        if city:
-            # No yield or mutation occurs inside this synchronous validation.
-            # Reuse only the immutable design's complete envelope here; every
-            # instance still uses its actual matrix and every collision test.
-            # A later call starts empty and observes changed plans/placements.
-            if building_roots is None:building_roots=roots(scene)
-            for obj in building_roots:
-                bid=obj['bc_city_design_id']
-                if bid not in bodies:bodies[bid]=envelope(load_plan(bid))
-                world=[list(obj.matrix_world@Vector([p[0],p[1],0]))[:2] for p in bodies[bid]]
-                if any(overlap(poly,world)>1e-7 for poly in polys):raise ValueError('생활시설·사용 여유가 실제 건물 형상과 충돌합니다: '+fid+' / '+obj['bc_city_placement_id'])
-        level=point(frame,v['position'])[2]
-        from building_creator.assets.living import PROFILES
+        scatter_bucket=scatter_by_ground.get(gid)
+        if scatter_bucket:
+            plants,s_index,max_r=scatter_bucket
+            for pi in s_index.query((fbox[0]-max_r,fbox[1]-max_r,fbox[2]+max_r,fbox[3]+max_r)):
+                px,py,_pz,radius,label=plants[pi]
+                for poly,(bx0,by0,bx1,by1) in zip(polys,poly_boxes):
+                    if px+radius>=bx0 and px-radius<=bx1 and py+radius>=by0 and py-radius<=by1:
+                        if polygon_distance(px,py,poly)<radius-1e-6:
+                            raise ValueError('생활시설·사용 여유가 실제 식생과 충돌합니다. 식생을 자동 이동/제거하지 않습니다: '+fid+' / '+label)
+        if city and b_index is not None:
+            for bi in b_index.query(fbox):
+                pid,world,bbox=b_items[bi]
+                if any(intersects(pb,bbox) and overlap(poly,world)>1e-7 for poly,pb in zip(polys,poly_boxes)):
+                    raise ValueError('생활시설·사용 여유가 실제 건물 형상과 충돌합니다: '+fid+' / '+pid)
+        level=proj(v['position'])[2]
         if v.get('asset_copy'):
             from building_creator.application.commands.facility_asset_candidates import candidate
             height=candidate(v['asset_copy'],v['asset_kind'])['bounds'][1][2]
         else:height=PROFILES[v['asset_kind']]['dimensions'][2]
-        for label,poly,lo,hi in obstacles:
+        for label,poly,lo,hi,obox in obstacles:
             if hi<level-.05 or lo>level+max(2,height):continue
-            if any(overlap(p,poly)>1e-7 for p in polys):raise ValueError('생활시설·사용 여유가 관리 밖 사용자 자원의 평가 경계와 겹칩니다. 자동 이동/덮어쓰지 않습니다: '+fid+' / '+label)
+            if not intersects(fbox,obox):continue
+            if any(intersects(pb,obox) and overlap(p,poly)>1e-7 for p,pb in zip(polys,poly_boxes)):raise ValueError('생활시설·사용 여유가 관리 밖 사용자 자원의 평가 경계와 겹칩니다. 자동 이동/덮어쓰지 않습니다: '+fid+' / '+label)
 
 def proposal(scene):
     from building_creator.application.commands.facilities import propose
@@ -207,15 +243,15 @@ def proposal(scene):
     if q['blocked']:
         q.update(plan=old,before=signature);r.update(changed_components=[],removed_components=[]);return q
     plan,_=prepare_environment(q['environment'],env,old)
-    changed={e.component_id for e in plan.components if e.component_id not in old.by_id or e.hash!=old.by_id[e.component_id].hash};removed=set(old.by_id)-set(plan.by_id)
+    changed={e.component_id for e in plan.components if e.component_id not in old.component_index or e.hash!=old.component_index[e.component_id].hash};removed=set(old.component_index)-set(plan.component_index)
     targets={'facility:'+r['facility_id'],'facility-light:'+r['facility_id'],'facility-support:'+r['facility_id']}
-    outside={cid:(plan.by_id.get(cid) or old.by_id[cid]).component['semantic'] for cid in changed|removed if (plan.by_id.get(cid) or old.by_id[cid]).component['semantic'] not in targets}
+    outside={cid:(plan.component_index.get(cid) or old.component_index[cid]).component['semantic'] for cid in changed|removed if (plan.component_index.get(cid) or old.component_index[cid]).component['semantic'] not in targets}
     if outside:raise ValueError('생활시설 편집 범위 밖의 기존 형상이 달라집니다: '+str(outside))
     protected={e.component_id for e in old.components if e.component['semantic'] in targets}
     def verify_protected():
         from building_creator.blender.road_crossing_runtime import verified_mesh
         for cid in protected:
-            entry=old.by_id[cid]
+            entry=old.component_index[cid]
             if entry.geometry_value('kind')!='ENV_LIGHT':verified_mesh(scene,env,entry,subject='생활시설')
     verify_protected();observed(scene,env,city,check,changed|removed|protected)
     managed={'bc_environment_id','bc_environment_component','bc_environment_plan_hash','bc_environment_realized','bc_environment_owned','bc_locked','bc_detached','bc_facility_asset_copy'}
@@ -245,9 +281,16 @@ def proposal(scene):
         from mathutils import Matrix,Euler,Vector
         if raw(scene)!=signature:raise ValueError('생활시설 적용 중 문서가 달라졌습니다.')
         if any(light_signature(data)!=before for data,before in old_lights):raise ValueError('적용 중 기존 광원 원본의 사용자 편집이 달라졌습니다.')
+        pending_ptrs={o.as_pointer() for o in adapter.pending_delete}
+        env_objs=adapter.objects(env.building_id)
+        by_cid={}
+        for o in env_objs:
+            if o.as_pointer() not in pending_ptrs:
+                by_cid.setdefault(o.get('bc_environment_component'),[]).append(o)
         for e in plan.components:
-            if e.geometry_value('kind') in ('ENV_EXTERNAL','ENV_GROUND_LINK'):continue
-            matches=[o for o in adapter.objects(env.building_id) if o.get('bc_environment_component')==e.component_id and o not in adapter.pending_delete]
+            raw_payload=e.canonical_payload
+            if ('"kind":"ENV_EXTERNAL"' in raw_payload or '"kind":"ENV_GROUND_LINK"' in raw_payload) and e.geometry_value('kind') in ('ENV_EXTERNAL','ENV_GROUND_LINK'):continue
+            matches=by_cid.get(e.component_id,())
             if len(matches)!=1:raise ValueError('생활시설 적용 결과의 누락·중복입니다: '+e.component_id)
             obj=matches[0]
             if e.component_id not in changed:
@@ -262,8 +305,8 @@ def proposal(scene):
             if 'facility_asset_binding' in g:
                 from building_creator.blender.facility_asset_verification import verify
                 verify(obj,g,q['environment'].data['facilities'][g['facility_id']]['asset_copy'])
-        for obj in adapter.objects(env.building_id):
-            if obj in adapter.pending_delete or obj.as_pointer() not in properties:continue
+        for obj in env_objs:
+            if obj.as_pointer() in pending_ptrs or obj.as_pointer() not in properties:continue
             old_properties=properties[obj.as_pointer()];new_properties=value(dict(obj.items()))
             if {k:v for k,v in old_properties.items() if k not in managed}!={k:v for k,v in new_properties.items() if k not in managed}:raise ValueError('생활시설 적용 중 기존 사용자 속성·부착물이 달라졌습니다.')
         contacts(scene,q['environment'],plan)

@@ -33,9 +33,11 @@ class UtilityDocumentTests(unittest.TestCase):
     def test_scene_link_lifecycle_no_silent_village_move_export_or_import_loss(self):
         from building_creator.application.commands.village import transform,capture,merge,FORMAT
         e,c,ids=fixture();v=create(e.data,*ids);e=document(e,[v]);owner=e.data['facilities'][ids[0]]['owner_id'];before=e.dumps()
-        for action in (lambda:transform(e,owner,[3,0,0],0),lambda:capture(e,c,owner,{})):
-            with self.assertRaisesRegex(ValueError,v['span_id']):action()
-            self.assertEqual(before,e.dumps())
+        moved=transform(e,owner,[3,0,0],0)
+        self.assertIn(v['span_id'],moved.data['utility_spans'])
+        self.assertEqual(before,e.dumps())
+        with self.assertRaisesRegex(ValueError,v['span_id']):capture(e,c,owner,{})
+        self.assertEqual(before,e.dumps())
         payload={'environment':e.to_dict(),'city':c.to_dict(),'blueprints':{}};preset={'format':FORMAT,'version':'1.0.0','name':'Explicit scene-link fixture','payload':payload,'sha256':digest(payload),'extensions':{}}
         with self.assertRaisesRegex(ValueError,v['span_id']):merge(e,c,preset,[160,0,0])
         self.assertEqual(before,e.dumps())

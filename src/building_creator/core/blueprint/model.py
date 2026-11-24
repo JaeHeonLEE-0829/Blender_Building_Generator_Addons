@@ -90,13 +90,14 @@ class BuildingBlueprint:
         """
         if self.read_only:raise ValueError('Future Blueprint is read-only')
         canonical_json(values)
+        if stage_inputs:canonical_json(stage_inputs)
         document=dict(self._document)
         document['parameters']={**self._document['parameters'],**copy.deepcopy(values)}
         document['stage_graph']=copy.deepcopy(self._document['stage_graph'])
-        for key,value in stage_inputs.items():document['stage_graph']['nodes'][key]['input_hash']=value
+        nodes=document['stage_graph']['nodes']
+        for key,value in stage_inputs.items():nodes[key]['input_hash']=copy.deepcopy(value)
         document['revision']=self.revision+1
         result=object.__new__(type(self));result._document=document;result.read_only=False
-        result.check_references()
         return result
 
     def to_dict(self):

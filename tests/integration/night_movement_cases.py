@@ -1,7 +1,7 @@
 """Finite correctness audit, not a benchmark; installed runtime, private scene."""
 from pathlib import Path
 import sys,json,hashlib,unittest,os
-R=Path(r'C:\blender_background_generator_addon');O=R/'.local/environment-v1/night-20261025';O.mkdir(exist_ok=True)
+R=Path(r'D:\blender_background_generator_addon');O=R/'.local/environment-v1/night-20261025';O.mkdir(exist_ok=True)
 sys.path[:0]=[r'C:\Users\pllop\AppData\Roaming\Blender Foundation\Blender\5.2\scripts\addons',str(R/'tests/integration'),str(R/'tests')]
 import bpy,building_creator
 from test_parcel_movement_native import ParcelMovementNativeTests,snapshots

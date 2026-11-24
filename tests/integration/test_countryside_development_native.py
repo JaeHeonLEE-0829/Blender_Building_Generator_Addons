@@ -10,8 +10,11 @@ from building_creator.validation.reconciliation import reconcile
 
 
 class CountrysideDevelopmentNative(unittest.TestCase):
+    def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
+
     def tearDown(self):
-        environment.cancel_all();environment_runtime._development_regions=frozenset()
+        environment.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def scene(self):
         sc=bpy.data.scenes.new('Inactive countryside native');bpy.context.window.scene=sc

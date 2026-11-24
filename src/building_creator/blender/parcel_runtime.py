@@ -163,7 +163,7 @@ def proposal_steps(scene,cancelled=lambda:False):
         from building_creator.blender.cultivation_runtime import contacts
         from building_creator.blender.adapters.environment import EnvironmentAdapter
         from building_creator.core.values import digest
-        changed=[e.component_id for e in p['plan'].components if e.component_id not in previous_plan.by_id or e.hash!=previous_plan.by_id[e.component_id].hash]
+        changed=[e.component_id for e in p['plan'].components if e.component_id not in previous_plan.component_index or e.hash!=previous_plan.component_index[e.component_id].hash]
         q={'environment':desired,'city':p['city'],'plan':p['plan'],'before':raw(scene),'settings':inputs(scene),'observation':digest(EnvironmentAdapter(scene).bindings(before.building_id)),
            'report':{'region_id':report[0]['before']['region_id'],'changed_components':changed}}
         crop_guard=guard(scene,q,input_reader=inputs,native_contacts=contacts,subject='경작 필지 경계')

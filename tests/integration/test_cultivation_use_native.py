@@ -13,10 +13,11 @@ from building_creator.operators import cultivation
 
 class CultivationUseNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         path=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compositing-bundle\ui-cultivation-surface-283\Cultivation.blend');bpy.ops.wm.open_mainfile(filepath=str(path));self.scene=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.scene
         environment_runtime._development_regions=frozenset(('COUNTRYSIDE',));self.env=load_environment(self.scene);self.pid=next(pid for pid,p in self.env.data['parcels'].items() if record(p));self.scene.bc_environment.cultivation_selection=self.pid
 
-    def tearDown(self):cultivation.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):cultivation.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def preview(self,mode,key=''):
         s=self.scene.bc_environment;s.cultivation_operation=mode;s.cultivation_history=key

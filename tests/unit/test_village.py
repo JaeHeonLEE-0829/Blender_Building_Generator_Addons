@@ -1,5 +1,6 @@
 from copy import deepcopy
 import math
+import importlib.util
 import unittest
 from building_creator.core.city import CityDocument,placement,footprint
 from building_creator.core.environment import EnvironmentDocument
@@ -38,6 +39,90 @@ class VillageTests(unittest.TestCase):
                     p=point(g['frame'],row[:3]) if 'frame' in g else row[:3]
                     result.append((kind,p,row[3],row[4],row[5] if len(row)>5 else seed_for(42,row[0],row[1])%3))
         return sorted(result,key=lambda r:(r[0],round(r[1][0],5),round(r[1][1],5)))
+
+    def test_pending_source_outlines_match_full_merged_geometry_and_do_not_allocate_ids(self):
+        from building_creator.blender.environment_preview import import_building_outlines,building_box_lines
+        from building_creator.core.city import corners
+        e,c,vid=self.group()
+        preset=capture(e,c,vid,{self.bp.building_id:self.bp})
+        original=deepcopy(preset)
+        origin=(125.,-63.,7.25);yaw=math.radians(29.)
+        outlines=import_building_outlines(preset,origin,yaw)
+        self.assertEqual(preset,original)
+        self.assertEqual(set(outlines),{self.pid})
+        merged,city,designs,owner=merge(e,c,preset,origin,yaw)
+        p,=[p for p in city.data['placements'].values() if p['owner_id']==owner]
+        self.assertNotEqual(p['placement_id'],self.pid)
+        frame=merged.data['frames'][p['frame_id']]
+        shape=footprint(designs[p['design_id']].parameters)
+        self.assertEqual(outlines[self.pid],building_box_lines(p,shape,frame))
+        world=city.world_placements(merged.data['frames'])[p['placement_id']]
+        lower=corners(world,shape)
+        self.assertEqual(len(outlines[self.pid]),24)
+        for expected,actual in zip(lower,outlines[self.pid][:8:2]):
+            self.assertLess(math.dist(expected,actual),1e-8)
+
+    def test_incomplete_or_unsupported_source_never_publishes_a_partial_set(self):
+        from building_creator.blender.environment_preview import import_building_outlines
+        e,c,vid=self.group()
+        preset=capture(e,c,vid,{self.bp.building_id:self.bp})
+        def outlines(data):
+            return import_building_outlines(data,(0.,0.,0.),0.)
+        for key,field,value in [('environment','version','9.9.0'),('city','version','9.9.0')]:
+            bad=deepcopy(preset);bad['payload'][key][field]=value
+            self.assertEqual(outlines(bad),{})
+        for version in ('1.7.0','1.8.0','9.9.0'):
+            self.assertEqual(outlines(dict(preset,version=version)),{})
+        second=deepcopy(preset['payload']['city']['placements'][self.pid])
+        second.update(placement_id=new_id('plc'),owner_id=new_id('vlg'))
+        preset['payload']['city']['placements'][second['placement_id']]=second
+        self.assertEqual(outlines(preset),{})
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'),'Blender numerical runtime')
+    def test_complete_saved_blockout_matches_fresh_rotated_merged_environment_and_all_boxes(self):
+        from building_creator.blender.village_blockout import attach,complete_points,segment_signature,KEY
+        from building_creator.blender.environment_preview import lines,building_box_lines,import_building_outlines
+        e,c,vid=self.group();preset=capture(e,c,vid,{self.bp.building_id:self.bp})
+        raw=(e.dumps(),c.dumps());origin=(215.,-84.,9.);yaw=math.radians(31)
+        bundle=attach(preset,e,raw,lambda:False)
+        self.assertIn(KEY,bundle)
+        self.assertEqual(bundle['payload'],preset['payload'])
+        outlines=import_building_outlines(bundle,origin,yaw)
+        saved=complete_points(bundle,raw,origin,yaw,outlines)
+        self.assertIsNotNone(saved)
+        env,city,designs,new_vid=merge(e,c,bundle,origin,yaw)
+        fresh=[]
+        for part in EnvironmentGenerator().generate(env,blockout=True).components:
+            fresh.extend(lines(part.payload['geometry']))
+        for placement in city.data['placements'].values():
+            if placement['owner_id']==new_vid:
+                fresh.extend(building_box_lines(placement,footprint(designs[placement['design_id']].parameters),
+                                               env.data['frames'][placement['frame_id']]))
+        self.assertEqual(segment_signature(saved),segment_signature(fresh))
+        self.assertNotIn(KEY,str(env.data['villages'][new_vid]['extensions']))
+        self.assertIsNone(complete_points(bundle,(raw[0],'changed'),origin,yaw,outlines))
+        self.assertIsNone(complete_points(preset,raw,origin,yaw,outlines))
+
+    @unittest.skipUnless(importlib.util.find_spec('numpy'),'Blender numerical runtime')
+    def test_saved_blockout_keeps_duplicates_and_rejects_corrupt_or_future_derived_records(self):
+        from building_creator.blender.village_blockout import attach,complete_points,segment_signature,KEY
+        from building_creator.blender.environment_preview import import_building_outlines
+        from building_creator.core.values import digest
+        e,c,vid=self.group();preset=capture(e,c,vid,{self.bp.building_id:self.bp})
+        raw=(e.dumps(),c.dumps());origin=(200,31,5);yaw=.5
+        outline=import_building_outlines(preset,origin,yaw)
+        bundle=attach(preset,e,raw,lambda:False)
+        self.assertIn(KEY,bundle)
+        broken=deepcopy(bundle);r=broken[KEY];r['incoming']['data']='AQID'
+        r['sha256']=digest({k:v for k,v in r.items() if k!='sha256'})
+        self.assertIsNone(complete_points(broken,raw,origin,yaw,outline))
+        future=dict(preset);future[KEY]={'version':42,'future_fields':['keep']}
+        self.assertIs(attach(future,e,raw,lambda:False),future)
+        self.assertIsNone(complete_points(future,raw,origin,yaw,outline))
+        self.assertNotIn(KEY,attach(preset,e,raw,lambda:True))
+        a=(1.,0.,0.);b=(0.,1.,0.);c=(0.,0.,1.)
+        self.assertEqual(segment_signature([a,b,b,c,a,b]),segment_signature([c,b,b,a,a,b]))
+        self.assertNotEqual(segment_signature([a,b,b,c,a,b]),segment_signature([a,b,b,c]))
 
     def test_opening_legacy_is_lossless(self):
         self.assertEqual(self.env.dumps(),EnvironmentDocument.loads(self.env.dumps()).dumps())

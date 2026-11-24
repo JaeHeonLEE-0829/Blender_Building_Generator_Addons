@@ -167,7 +167,7 @@ class LayoutIntegrationTests(TopologyIntegrationTests):
         before=self.state();resources=inventory()
         from types import SimpleNamespace
         from building_creator.blender.preset_browser_index import activate
-        with self.assertRaisesRegex(ValueError,'필지 자동배치'):activate(SimpleNamespace(mode='DESIGN'),entry,bpy.context)
+        with self.assertRaisesRegex(RuntimeError,'Select an editable building'):activate(SimpleNamespace(mode='DESIGN'),entry,bpy.context)
         self.assertEqual(before,self.state());self.assertEqual(resources,inventory())
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.parcel_layout(action='PREVIEW'),self.scene.bc_environment.message)
         p=_drafts[self.scene.as_pointer()];self.assertFalse(p['blocked'],p['report']);self.assertEqual(1,len(p['texture_packages']))

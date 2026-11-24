@@ -3,8 +3,8 @@ import math
 from building_creator.core.values import digest,validate_id
 from building_creator.core.regions import validate_polygon,triangles,area,overlap
 from building_creator.core.parcels import contains_polygon,root
-from building_creator.core.fences import FLAGS,support_token,layout,access,rectangle
-from building_creator.core.frames import point
+from building_creator.core.fences import FLAGS,support_token,_support_token,layout,access,rectangle
+from building_creator.core.frames import point,forward_projection
 
 VERSION='1.0.0'
 COLLECTION_VERSION='1.1.0'
@@ -68,7 +68,64 @@ def capture(polygon,surface_triangles):
     return result
 
 def validate(document):
+    from building_creator.core.environment import SpatialIndex,bounds_of,intersects
     d=document.data;seen=set()
+    roots={};fwd_map={};support_bounds={};parcel_tokens={}
+    site_bundles={};fence_bundles={};yard_entries=[]
+    def ground_of(g_id):
+        res=roots.get(g_id)
+        if res is None:res=root(d,g_id);roots[g_id]=res
+        return res
+    def fwd_of(fid):
+        fn=fwd_map.get(fid)
+        if fn is None:fn=forward_projection(d['frames'][fid]);fwd_map[fid]=fn
+        return fn
+    def get_sites(gid):
+        bundle=site_bundles.get(gid)
+        if bundle is None:
+            from building_creator.core.access_surface import half_width
+            from building_creator.core.vehicle_entry import derived
+            index=SpatialIndex();records={}
+            for sid,s in d['sites'].items():
+                if ground_of(s['ground_id'])!=gid:continue
+                sfwd=fwd_of(s['frame_id'])
+                spoly=[sfwd(v) for v in s['polygon']];sbox=bounds_of(spoly)
+                acc_list=[]
+                for idx,(a,b) in enumerate(zip(s.get('access',[]),s.get('access',[])[1:])):
+                    apoly=[sfwd(v) for v in rectangle(a,b,half_width(s,idx,clearance=True))]
+                    acc_list.append((bounds_of(apoly),apoly))
+                entry=derived(d,s)
+                if entry:
+                    epoly=[sfwd(v) for v in entry['paving_polygon']];eitem=(bounds_of(epoly),epoly)
+                else:
+                    eitem=None
+                all_boxes=[sbox,*(ab for ab,_ in acc_list),*([eitem[0]] if eitem else ())]
+                ubox=(min(b[0] for b in all_boxes),min(b[1] for b in all_boxes),
+                      max(b[2] for b in all_boxes),max(b[3] for b in all_boxes))
+                records[sid]=(sbox,spoly,acc_list,eitem)
+                index.insert(sid,ubox)
+            bundle=(index,records)
+            site_bundles[gid]=bundle
+        return bundle
+    def get_fences(gid):
+        bundle=fence_bundles.get(gid)
+        if bundle is None:
+            index=SpatialIndex();records={}
+            for fid,f in d.get('fences',{}).items():
+                if ground_of(f['ground_id'])!=gid:continue
+                parts=layout(d,f);access(d,f,parts);ffwd=fwd_of(f['frame_id'])
+                items=[]
+                for part in parts:
+                    ppoly=[ffwd(v) for v in part.get('clearance_polygon',part['footprint'])]
+                    items.append((part['part_id'],bounds_of(ppoly),ppoly))
+                records[fid]=items
+                if items:
+                    ubox=(min(b[0] for _,b,_ in items),min(b[1] for _,b,_ in items),
+                          max(b[2] for _,b,_ in items),max(b[3] for _,b,_ in items))
+                    index.insert(fid,ubox)
+            bundle=(index,records)
+            fence_bundles[gid]=bundle
+        return bundle
     for pid,p in d.get('parcels',{}).items():
         yard=p.get('yard')
         if not known(yard):continue  # Opaque legacy data is retained, never adopted.
@@ -91,29 +148,33 @@ def validate(document):
             # Reclip also rejects a saved hole/overlap or unsupported grade.
             capture(yard['polygon'],yard['surface'])
             if document._local:continue
-            if token(d,pid)!=yard['support_token']:raise ValueError('마당 지면·보호 대지 의존성이 달라집니다. 마당을 포함한 명시적 편집이 필요합니다: '+yard['yard_id'])
-            frame=d['frames'][p['frame_id']];world=[point(frame,v) for v in yard['polygon']]
-            for sid,s in d['sites'].items():
-                if root(d,s['ground_id'])!=root(d,p['ground_id']):continue
-                other=d['frames'][s['frame_id']]
-                if overlap(world,[point(other,v) for v in s['polygon']])>1e-7:raise ValueError('마당이 보호 대지와 겹칩니다. 건물·대지를 이동하지 않습니다: '+yard['yard_id']+' / '+sid)
-                from building_creator.core.access_surface import half_width
-                for index,(a,b) in enumerate(zip(s.get('access',[]),s.get('access',[])[1:])):
-                    if overlap(world,[point(other,v) for v in rectangle(a,b,half_width(s,index,clearance=True))])>1e-7:raise ValueError('마당이 기존 진입로의 통과 공간과 겹칩니다: '+sid)
-                from building_creator.core.vehicle_entry import derived
-                entry=derived(d,s)
-                if entry and overlap(world,[point(other,v) for v in entry['paving_polygon']])>1e-7:raise ValueError('기존 마당과 차량 진입 앞치마의 연결은 명시적 표면 결합이 필요합니다: '+sid+' / '+yard['yard_id'])
-            for fid,f in d.get('fences',{}).items():
-                if root(d,f['ground_id'])!=root(d,p['ground_id']):continue
-                parts=layout(d,f);access(d,f,parts);other=d['frames'][f['frame_id']]
-                for part in parts:
-                    if overlap(world,[point(other,v) for v in part.get('clearance_polygon',part['footprint'])])>1e-7:raise ValueError('마당이 담장·대문 통과/작동 여유와 충돌합니다: '+fid+' / '+part['part_id'])
-    if not document._local:
-        items=[(pid,p,y) for pid,p in d.get('parcels',{}).items() for y in patches(p.get('yard'))]
-        for i,(pid,p,y) in enumerate(items):
-            world=[point(d['frames'][p['frame_id']],v) for v in y['polygon']]
-            for oid,q,z in items[i+1:]:
-                if root(d,p['ground_id'])==root(d,q['ground_id']) and overlap(world,[point(d['frames'][q['frame_id']],v) for v in z['polygon']])>1e-7:raise ValueError('마당 포장의 내부가 중첩됩니다: '+y['yard_id']+' / '+z['yard_id'])
+            ptok=parcel_tokens.get(pid)
+            if ptok is None:
+                ptok=_support_token(d,{'parcel_id':pid},support_bounds)
+                parcel_tokens[pid]=ptok
+            if ptok!=yard['support_token']:raise ValueError('마당 지면·보호 대지 의존성이 달라집니다. 마당을 포함한 명시적 편집이 필요합니다: '+yard['yard_id'])
+            pfwd=fwd_of(p['frame_id']);world=[pfwd(v) for v in yard['polygon']];ybox=bounds_of(world)
+            gid=ground_of(p['ground_id'])
+            yard_entries.append((gid,yard['yard_id'],ybox,world))
+            sidx,srecs=get_sites(gid)
+            for sid in sidx.query(ybox):
+                sbox,spoly,acc_list,eitem=srecs[sid]
+                if intersects(ybox,sbox) and overlap(world,spoly)>1e-7:raise ValueError('마당이 보호 대지와 겹칩니다. 건물·대지를 이동하지 않습니다: '+yard['yard_id']+' / '+sid)
+                for abox,apoly in acc_list:
+                    if intersects(ybox,abox) and overlap(world,apoly)>1e-7:raise ValueError('마당이 기존 진입로의 통과 공간과 겹칩니다: '+sid)
+                if eitem is not None and intersects(ybox,eitem[0]) and overlap(world,eitem[1])>1e-7:raise ValueError('기존 마당과 차량 진입 앞치마의 연결은 명시적 표면 결합이 필요합니다: '+sid+' / '+yard['yard_id'])
+            fidx,frecs=get_fences(gid)
+            for fid in fidx.query(ybox):
+                for part_id,pbox,ppoly in frecs[fid]:
+                    if intersects(ybox,pbox) and overlap(world,ppoly)>1e-7:raise ValueError('마당이 담장·대문 통과/작동 여유와 충돌합니다: '+fid+' / '+part_id)
+    if not document._local and len(yard_entries)>1:
+        yard_indices={}
+        for i,(gid,yid,ybox,_) in enumerate(yard_entries):
+            yard_indices.setdefault(gid,SpatialIndex()).insert(i,ybox)
+        for i,(gid,yid,ybox,world) in enumerate(yard_entries):
+            for j in yard_indices[gid].query(ybox):
+                if j>i and overlap(world,yard_entries[j][3])>1e-7:
+                    raise ValueError('마당 포장의 내부가 중첩됩니다: '+yid+' / '+yard_entries[j][1])
 
 def refresh(before,d,report,*,moving=(),delta=None):
     """Explicitly account for yard dependencies; actual contacts are checked later."""

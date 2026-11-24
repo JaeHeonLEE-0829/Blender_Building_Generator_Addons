@@ -17,7 +17,7 @@ class IndustrialServiceReverseDocumentTests(unittest.TestCase):
  def test_reverse_known_schema_old_reader_and_opaque_records_preserved(self):
   raw=self.env.dumps();q=self.configured();d=q['environment'];self.assertEqual('1.47.0',d.data['version']);self.assertFalse(d.read_only);self.assertEqual(raw,self.env.dumps());self.assertEqual(self.env.data['sites'],d.data['sites']);self.assertEqual(self.env.data['roads'],d.data['roads']);self.assertEqual(self.city.dumps(),q['city'].dumps());v=next(records(d.data))[3];self.assertEqual('REVERSE',v['loading_motion'])
   old={}
-  with zipfile.ZipFile(r'C:\blender_background_generator_addon\dist\building_creator-0.8.305.zip') as z:exec(compile(z.read('building_creator/core/environment.py').decode('utf8'),'immutable305reader','exec'),old)
+  with zipfile.ZipFile(r'D:\blender_background_generator_addon\dist\building_creator-0.8.305.zip') as z:exec(compile(z.read('building_creator/core/environment.py').decode('utf8'),'immutable305reader','exec'),old)
   reader=old['EnvironmentDocument'].loads(d.dumps());self.assertTrue(reader.read_only);self.assertEqual(d.dumps(),reader.dumps())
   value=d.to_dict();value['version']='1.46.0';text=json.dumps(value);reader=EnvironmentDocument.loads(text);self.assertTrue(reader.read_only);self.assertEqual(value,reader.to_dict());self.assertEqual(value,json.loads(reader.dumps())) # Model dumps is canonical; loading never writes the scene raw string.
   def opaque(data):

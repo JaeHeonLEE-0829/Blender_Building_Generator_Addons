@@ -28,9 +28,9 @@ def proposal(scene,rid,action,index,position,target,tolerance,include_neighbors,
     else:desired,town,report=edit(before,city,rid,action,index,position,target,tolerance,include_neighbors,junction_id=junction_id)
     validate(scene,before,desired,report)
     old_plan=load_environment_plan(scene);plan,_=prepare_environment(desired,before,old_plan)
-    changed={e.component_id for e in plan.components if e.component_id not in old_plan.by_id or e.hash!=old_plan.by_id[e.component_id].hash}
+    changed={e.component_id for e in plan.components if e.component_id not in old_plan.component_index or e.hash!=old_plan.component_index[e.component_id].hash}
     allowed={'region:'+r['region_id'] for r in report}
-    if set(old_plan.by_id)-set(plan.by_id) or any(plan.by_id[cid].component['semantic'] not in allowed for cid in changed):raise ValueError('구역 작업이 기존 지형·필지·도로·대지·식생을 바꿉니다. 자동 변경하지 않습니다.')
+    if set(old_plan.component_index)-set(plan.component_index) or any(plan.component_index[cid].component['semantic'] not in allowed for cid in changed):raise ValueError('구역 작업이 기존 지형·필지·도로·대지·식생을 바꿉니다. 자동 변경하지 않습니다.')
     protected={e.component_id for e in old_plan.components if e.component['semantic'] in allowed}
     checks={'road_id':'','road_ids':[],'after':{'region_id':report[0]['region_id']},'references':[]}
     observed(scene,before,city,checks,changed|protected)

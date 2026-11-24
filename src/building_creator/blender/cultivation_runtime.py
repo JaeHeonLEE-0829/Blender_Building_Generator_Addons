@@ -23,26 +23,29 @@ def obstacles(scene,document,plan,pid):
     for name,outline,lo,hi in user_obstacles(scene):
         if hi>=low and lo<=high and overlap(poly,outline)>1e-7:raise ValueError('새 경작이 기존 사용자 실체와 충돌합니다. 자동 이동·삭제하지 않습니다: '+pid+' / '+name)
 
-def verify_mesh(scene,document,entry,accepted=None):
+def verify_mesh(scene,document,entry,accepted=None,*,ctx=None):
     from building_creator.blender.road_crossing_runtime import verified_mesh
-    obj=verified_mesh(scene,document,entry,accepted,subject='경작 필지')
+    obj=verified_mesh(scene,document,entry,accepted,subject='경작 필지',
+                      objects_by_cid=ctx.objects_by_cid if ctx else None,
+                      verified_cids=ctx.verified_cids if ctx else None)
     if obj.get('bc_cultivation_surface')!=entry.geometry_value('parcel_id') or obj.modifiers or obj.data.uv_layers:
         raise ValueError('실제 경작 필지 참조·수정자·사용자 UV를 먼저 보존하세요: '+entry.component_id)
     return obj
 
 
-def contacts(scene,document,plan,*,accepted=None):
+def contacts(scene,document,plan,*,accepted=None,ctx=None):
     from building_creator.core.cultivation import record
     parcels={pid for pid,p in document.data.get('parcels',{}).items() if record(p) is not None}
-    entries=[e for e in plan.components if e.geometry_value('cultivation')]
+    components=plan.components if plan is not None else ()
+    entries=[e for e in components if '"cultivation":' in e.canonical_payload and e.geometry_value('cultivation')]
     if len(entries)!=len(parcels) or {e.geometry_value('parcel_id') for e in entries}!=parcels:raise ValueError('실제 경작 필지의 계획 ID가 누락·중복됐습니다.')
     cache={}
     for entry in entries:
-        obj=verify_mesh(scene,document,entry,accepted);g=entry.payload['geometry']
+        obj=verify_mesh(scene,document,entry,accepted,ctx=ctx);g=entry.payload['geometry']
         if g.get('support_mode')!='TERRAIN':continue
         parcel=document.data['parcels'][g['parcel_id']];gid=parcel['ground_id']
         from building_creator.blender.ground_sources import surface
-        if gid not in cache:cache[gid]=surface(scene,document,gid,plan=plan,accepted=accepted)[0]
+        if gid not in cache:cache[gid]=surface(scene,document,gid,plan=plan,accepted=accepted,ctx=ctx)[0]
         sample=cache[gid]
         # Read the realized soil bottoms and clump roots. Plan-only support
         # metadata cannot substitute for native mesh/terrain contact.

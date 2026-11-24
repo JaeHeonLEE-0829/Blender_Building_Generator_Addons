@@ -14,9 +14,10 @@ from building_creator.core.yards import patches
 
 class IndustrialServiceNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         self.out=Path(sys.argv[sys.argv.index('--')+1]);bpy.ops.wm.open_mainfile(filepath=str(self.out.parent/'ui-vehicle-entry-300/Entry.blend'));self.sc=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.sc;environment_runtime._development_regions=frozenset(('INDUSTRIAL',));self.env=load_environment(self.sc);self.city=load_city(self.sc)
         self.pid,self.yid,self.sid=next((pid,y['yard_id'],u['site_id']) for pid,p in self.env.data['parcels'].items() for y in patches(p.get('yard')) if (u:=y.get('extensions',{}).get(USE)) is not None);s=self.sc.bc_environment;s.yard_parcel_id=self.pid;s.yard_selection_id=self.yid;s.yard_action='LINK_SERVICE';s.service_entry_side='LEFT';s.service_loading_side='LEFT';s.service_entry_radius=8.;s.service_loading_radius=8.;s.service_margin=.1
-    def tearDown(self):yards.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):yards.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
     def raw(self):return [self.sc.get(k) for k in ('bc_environment_document','bc_environment_plan','bc_city_document','bc_city_plan')]
     def preview(self):
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.yard_edit(action='PREVIEW'),self.sc.bc_environment.message);return yards._drafts[self.sc.as_pointer()]['proposal']

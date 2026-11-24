@@ -142,7 +142,7 @@ def selected_target(scene,environment,obj,bindings=None,city=None):
     return env.edited(add),city,gid,{key:obj}
 
 
-def target_objects(scene,document,gid,bindings=None,plan=None):
+def target_objects(scene,document,gid,bindings=None,plan=None,*,ctx=None):
     ground=document.data['grounds'][gid]
     if ground['kind']=='EXTERNAL':
         bound=dict(scene.get('bc_external_grounds',{}).items());bound.update(bindings or {})
@@ -150,29 +150,42 @@ def target_objects(scene,document,gid,bindings=None,plan=None):
         if obj is None or obj.type!='MESH' or obj.name not in scene.objects:raise ValueError('기존 지면 참조가 끊어졌습니다. 새 바닥으로 대체하지 않습니다.')
         return [obj]
     if ground['kind'] not in ('MESH','TERRAIN'):raise ValueError('지원하지 않는 연결 대상입니다.')
+    if ctx is not None:
+        ids=ctx.ground_component_ids(gid)
+        by_cid=ctx.objects_by_cid
+        result=[o for cid in ids for o in by_cid.get(cid,())]
+        if not result:raise ValueError('기존 지면의 실제 메시가 없습니다.')
+        return result
     from building_creator.blender.adapters.environment import load_environment_plan
     plan=plan or load_environment_plan(scene)
-    ids={e.component_id for e in plan.components if e.geometry_value('ground_id')==gid or e.component['semantic'].startswith('terrain:'+gid+':')} if plan else set()
+    ids={e.component_id for e in plan.components if e.component['semantic'].startswith('terrain:'+gid+':') or ('"ground_id":' in e.canonical_payload and e.geometry_value('ground_id')==gid)} if plan else set()
     result=[o for o in scene.objects if o.get('bc_environment_id')==document.building_id and o.get('bc_environment_component') in ids]
     if not result:raise ValueError('기존 지면의 실제 메시가 없습니다.')
     return result
 
 
-def surface(scene,document,gid,bindings=None,plan=None,accepted=None):
-    objects=target_objects(scene,document,gid,bindings,plan);vertices=[];triangles=[];evidence=[]
+def surface(scene,document,gid,bindings=None,plan=None,accepted=None,*,ctx=None):
+    if ctx is not None and gid in ctx.ground_surfaces:
+        return ctx.ground_surfaces[gid]
+    is_external=document.data['grounds'][gid]['kind']=='EXTERNAL'
+    objects=target_objects(scene,document,gid,bindings,plan,ctx=ctx);vertices=[];triangles=[];evidence=[]
     for obj in sorted(objects,key=lambda o:o.get('bc_environment_component','')):
-        if document.data['grounds'][gid]['kind']!='EXTERNAL':
+        if not is_external:
             from building_creator.blender.adapters.environment import facts
             actual=digest(facts(obj))
             if actual!=obj.get('bc_environment_realized') and (accepted or {}).get(obj.get('bc_environment_component'))!=actual:
                 raise ValueError('기존 지면의 실제 편집을 먼저 보존하거나 명시적으로 수락하세요.')
         query_vertices=[];mesh,materials=mesh_snapshot(scene,obj,query_vertices=query_vertices);offset=len(vertices);vertices.extend(query_vertices);triangles.extend([[i+offset for i in t] for t in mesh['triangles']])
-        evidence.append([obj.get('bc_environment_component'),digest(mesh),[material_evidence(m) for m in materials]])
+        if is_external:
+            evidence.append([obj.get('bc_environment_component'),digest(mesh),[material_evidence(m) for m in materials]])
     sample=value_surface(vertices,triangles)
-    if document.data['grounds'][gid]['kind']!='EXTERNAL':
+    if not is_external:
         from building_creator.core.ground_surface import definition
-        return sample,definition(document,gid)
-    return sample,digest(evidence)
+        result=(sample,definition(document,gid))
+    else:
+        result=(sample,digest(evidence))
+    if ctx is not None:ctx.ground_surfaces[gid]=result
+    return result
 
 
 def value_surface(vertices,triangles):
@@ -183,6 +196,11 @@ def value_surface(vertices,triangles):
     projection=GroundProjection(vertices,triangles)
     origin,vertices=projection.origin,projection.vertices
     triangle_normals=projection.normals
+    extent_span=max(
+        max(v[0] for v in vertices)-min(v[0] for v in vertices),
+        max(v[1] for v in vertices)-min(v[1] for v in vertices),
+    ) if vertices else 0.0
+    query_pad=max(1e-6,1e-6*extent_span)
     tree=BVHTree.FromPolygons(vertices,triangles,all_triangles=True);top=max(v[2] for v in vertices)+1;length=top-min(v[2] for v in vertices)+2
     def sample(x,y):
         x-=origin[0];y-=origin[1]
@@ -192,7 +210,11 @@ def value_surface(vertices,triangles):
             # Resolve that edge from the same observed triangles, never a floor.
             from building_creator.core.ground_surface import barycentric
             hits=[]
-            for tri,nz in triangle_normals:
+            ids=set(projection.wide)
+            for key in projection.cells((x-query_pad,y-query_pad,x+query_pad,y+query_pad)):
+                ids.update(projection.buckets.get(key,()))
+            for i in ids:
+                tri,nz=triangle_normals[i]
                 weights=barycentric(x,y,*tri)
                 if weights is not None:hits.append((sum(v[2]*w for v,w in zip(tri,weights)),nz))
             if hits:
@@ -232,7 +254,7 @@ def linked_reference_surface(document,gid):
     return value_surface([point(frame,p) for p in vertices],triangles)
 
 
-def validate_links(scene,document,bindings=None,plan=None,accepted=None,proposed=None):
+def validate_links(scene,document,bindings=None,plan=None,accepted=None,proposed=None,*,ctx=None):
     from building_creator.core.frames import point
     from building_creator.core.environment import polygon_distance,road_strips
     cache={}
@@ -241,7 +263,7 @@ def validate_links(scene,document,bindings=None,plan=None,accepted=None,proposed
         if (g['kind']=='MESH' and not g.get('applications') and not document.data['vegetation'].get(gid,{}).get('frozen_points')
                 and not any(v['ground_id']==gid for category in ('sites','roads') for v in document.data[category].values())):continue
         target=g['target_ground_id'] if g['kind']=='LINK' else gid
-        if target not in cache:cache[target]=(proposed or {}).get(target) or surface(scene,document,target,bindings,plan,accepted)
+        if target not in cache:cache[target]=(proposed or {}).get(target) or surface(scene,document,target,bindings,plan,accepted,ctx=ctx)
         sample,evidence=cache[target]
         if g['kind']=='LINK' and evidence!=g['surface_evidence']:raise ValueError('지정한 지면이 미리보기 이후 변경되었습니다. 연결을 다시 확인하세요.')
         frame=document.data['frames'][g['frame_id']];x0,y0,x1,y1=g['bounds']

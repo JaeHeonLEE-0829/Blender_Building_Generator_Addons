@@ -49,7 +49,7 @@ class BC_PT_city(bpy.types.Panel):
             grid.prop(settings,field,text=text)
         layout.prop(settings,'ground')
         if settings.ground is None: layout.prop(settings,'plane_z')
-        obj=selected(context)
+        obj=selected(context);city=load_city(context.scene)
         if obj:
             box=layout.box(); box.label(text='선택한 건물 한 채',icon='OUTLINER_OB_GROUP_INSTANCE')
             row=box.row(align=True); row.enabled=not generation_running() and not settings.active
@@ -59,13 +59,16 @@ class BC_PT_city(bpy.types.Panel):
             row.operator('building_creator.city_change',text='삭제',icon='TRASH').action='DELETE'
             row.operator('building_creator.city_action',text='목록 설계로 교체',icon='FILE_REFRESH').action='REPLACE'
             box.prop(settings,'edit_scope',expand=True)
-            op=box.operator('building_creator.city_edit',text='이 범위로 건물 설정 편집',icon='PREFERENCES')
+            from building_creator.blender.design_edit_scope import preview_scope,impact_label
+            action=box.row()
+            try:box.label(text=impact_label(preview_scope(context.scene,city,obj.get('bc_city_placement_id'),obj.get('bc_city_design_id'),settings.edit_scope)),icon='LINKED')
+            except ValueError as exc:box.label(text=str(exc),icon='ERROR');action.enabled=False
+            op=action.operator('building_creator.city_edit',text='이 범위로 건물 설정 편집',icon='PREFERENCES')
             op.scope=settings.edit_scope
             if obj.get('bc_city_realized_hash')!=digest(root_facts(obj)):
                 box.operator('building_creator.city_change',text='일반 도구로 옮긴 위치 반영',icon='IMPORT').action='ACCEPT_TRANSFORM'
             if settings.editing_placement==obj['bc_city_placement_id']:
                 box.label(text='아래 빌딩 크리에이터에서 층수·외벽·창문 등을 수정하세요.')
-        city=load_city(context.scene)
         if city:
             if city.read_only: layout.label(text='새 도시 형식 · 읽기 전용',icon='LOCKED')
             else:

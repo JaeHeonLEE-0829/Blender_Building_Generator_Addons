@@ -1,4 +1,4 @@
-"""Inactive rural recipe built on ordinary parcels, roads, water and City sites."""
+"""Rural recipe built on ordinary parcels, roads, water and City sites."""
 from building_creator.core.environment import EnvironmentDocument
 from building_creator.core.values import stable_id,seed_for
 from building_creator.core.cultivation import KEY,VERSION,ENVIRONMENT_VERSION
@@ -9,7 +9,7 @@ CREATION_RECEIPT='org.buildingcreator.countryside_creation'
 
 def countryside(*,size=128.,seed=42,expression='ANIME',tree_spacing=None):
     import math
-    if type(size) not in (int,float) or not math.isfinite(size) or not 128<=size<=256:raise ValueError('개발 시골 범위는128–256m입니다.')
+    if type(size) not in (int,float) or not math.isfinite(size) or not 128<=size<=256:raise ValueError('시골 범위는 128–256m입니다.')
     if type(seed) is not int or expression not in ('ANIME','REALISTIC'):raise ValueError('지원 시골 표현과 정수 시드를 명시하세요.')
     if tree_spacing is not None and (type(tree_spacing) not in (int,float) or not math.isfinite(tree_spacing) or not 4.5<=tree_spacing<=24.):raise ValueError('새 시골 수목 띠 간격은4.5–24m입니다. 수관을 축소하거나 후보를 생략하지 않습니다.')
     env=EnvironmentDocument();d=env.to_dict();owner=env.building_id;gid=stable_id('gnd',owner,'country/ground');rid=stable_id('region',owner,'country/region');fid=stable_id('frame',owner,'country/frame');scope={'owner_id':owner,'frame_id':fid};bounds=[-size/2,-size/2,size/2,size/2]

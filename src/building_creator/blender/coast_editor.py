@@ -13,8 +13,12 @@ def inputs(scene):return (scene.bc_environment.coast_id,*(getattr(scene.bc_envir
 
 
 def available(scene):
-    from building_creator.blender import environment_runtime
-    return 'SEA' in environment_runtime._development_regions and bool(scene.get('bc_environment_document'))
+    if scene is None or not scene.get('bc_environment_document'):return False
+    from building_creator.blender.display_environment import load_environment
+    try:env=load_environment(scene)
+    except Exception:return False
+    if env is None or env.read_only:return False
+    return bool(env.data.get('coasts')) or any(r.get('kind')=='SEA' for r in env.data.get('regions',{}).values())
 
 
 def load(scene):
@@ -47,9 +51,9 @@ def prepare(env,city,old,settings,signature,observation,changes):
        'report':{'coast_id':cid,'ground_id':record['ground_id'],'region_id':record['region_id'],'before':deepcopy(record),'requested':changes,'reasons':[],'changed_components':[]}}
     try:
         desired=edit(env,cid,**changes);plan,planner=prepare_environment(desired,env,old)
-        changed=[e.component_id for e in plan.components if e.component_id not in old.by_id or e.hash!=old.by_id[e.component_id].hash]
+        changed=[e.component_id for e in plan.components if e.component_id not in old.component_index or e.hash!=old.component_index[e.component_id].hash]
         allowed=('coast:'+cid,'terrain:'+record['ground_id']+':')
-        if set(old.by_id)!=set(plan.by_id) or any(not plan.by_id[k].component['semantic'].startswith(allowed) for k in changed):raise ValueError('선택하지 않은 환경의 ID·형상이 달라집니다. 자동 변경하지 않습니다.')
+        if set(old.component_index)!=set(plan.component_index) or any(not plan.component_index[k].component['semantic'].startswith(allowed) for k in changed):raise ValueError('선택하지 않은 환경의 ID·형상이 달라집니다. 자동 변경하지 않습니다.')
         q.update(environment=desired,plan=plan,prepared=PreparedEnvironment.capture(env,desired,old,plan,planner));q['report'].update(after=deepcopy(desired.data['coasts'][cid]),changed_components=changed)
     except ValueError as exc:q['blocked']=True;q['report']['reasons'].append(str(exc));q['plan']=old
     return q

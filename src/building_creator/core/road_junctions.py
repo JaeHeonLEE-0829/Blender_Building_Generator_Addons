@@ -26,8 +26,9 @@ def shape(d,j):
     return u,v,hx,hy,poly
 
 def validate(document):
+    from building_creator.core.environment import version_at_least
     d=document.data;seen=set()
-    if d.get('road_junctions') and d['version'] not in ('1.8.0',VERSION,'1.10.0','1.11.0','1.12.0','1.13.0','1.14.0','1.15.0','1.16.0','1.17.0','1.18.0','1.19.0','1.20.0','1.21.0','1.22.0','1.23.0','1.24.0','1.25.0','1.26.0','1.27.0','1.28.0','1.29.0','1.30.0','1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0','1.41.0','1.42.0','1.43.0','1.44.0','1.45.0','1.46.0','1.47.0','1.48.0','1.49.0') and not document._local:raise ValueError('교차로에는 Environment 1.8 이상이 필요합니다.')
+    if d.get('road_junctions') and not version_at_least(d['version'],'1.8.0') and not document._local:raise ValueError('교차로에는 Environment 1.8 이상이 필요합니다.')
     for jid,j in sorted(d.get('road_junctions',{}).items()):
         validate_id(jid,'rjct')
         if j.get('kind') not in ('T','CROSS') or len(j.get('members',[]))!=2:raise ValueError('직교 T자·십자 두 도로만 지원합니다: '+jid)

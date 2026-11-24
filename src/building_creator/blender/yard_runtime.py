@@ -9,7 +9,7 @@ FIELDS=('yard_parcel_id','yard_selection_id','yard_action','yard_polygon','yard_
 def inputs(scene):return tuple(tuple(v) if hasattr(v,'to_list') else v for v in (getattr(scene.bc_environment,k) for k in FIELDS))
 
 
-def service_contacts(scene,document):
+def service_contacts(scene,document,*,ctx=None):
     from building_creator.core.industrial_clearance import KEY,validate_yard,hits
     from building_creator.blender.facility_runtime import user_obstacles
     from building_creator.blender.adapters.city import roots
@@ -18,8 +18,15 @@ def service_contacts(scene,document):
     from mathutils import Vector
     targets=[(p,y) for p in document.data['parcels'].values() for y in patches(p.get('yard')) if KEY in y.get('extensions',{})]
     if not targets:return
-    obstacles=user_obstacles(scene)
-    buildings=[(obj['bc_city_placement_id'],[list(obj.matrix_world@Vector([*v,0])) for v in envelope(load_plan(obj['bc_city_design_id']))]) for obj in roots(scene)]
+    if ctx is not None:
+        obstacles=ctx.user_obstacles
+        buildings=[(pid,world) for pid,world,_ in ctx.building_envelopes[0]]
+    else:
+        obstacles=user_obstacles(scene);bodies={};buildings=[]
+        for obj in roots(scene):
+            bid=obj['bc_city_design_id']
+            if bid not in bodies:bodies[bid]=envelope(load_plan(bid))
+            buildings.append((obj['bc_city_placement_id'],[list(obj.matrix_world@Vector([*v,0])) for v in bodies[bid]]))
     for p,yard in targets:
         result=validate_yard(yard,yard['extensions'][KEY]);frame=document.data['frames'][p['frame_id']];levels=[q[2] for tri in yard['surface'] for q in tri];low=min(levels)+.025;high=max(levels)+.025+result['height']
         for label,poly,z0,z1 in obstacles:
@@ -29,20 +36,23 @@ def service_contacts(scene,document):
         for pid,poly in buildings:
             if hits(result,[point(frame,q,inverse=True)[:2] for q in poly]):raise ValueError('실제 건물 형상·부품 여유가 차량 운용 공간과 충돌합니다: '+yard['yard_id']+' / '+pid)
 
-def contacts(scene,document,plan,*,planned=False,accepted=None):
+def contacts(scene,document,plan,*,planned=False,accepted=None,ctx=None):
     from building_creator.blender.ground_sources import surface
     from building_creator.blender.road_runtime import planned_surface
     from building_creator.core.ground_surface import barycentric
-    cache={}
+    from building_creator.core.frames import forward_projection
+    cache={};frame_projs={}
     for pid,p in document.data.get('parcels',{}).items():
         y=p.get('yard')
         if not known(y):continue
-        gid=root(document.data,p['ground_id']);frame=document.data['frames'][p['frame_id']]
-        if gid not in cache:cache[gid]=planned_surface(scene,document,plan,gid) if planned else surface(scene,document,gid,plan=plan,accepted=accepted)[0]
+        gid=root(document.data,p['ground_id']);frame_id=p['frame_id']
+        proj=frame_projs.get(frame_id)
+        if proj is None:proj=forward_projection(document.data['frames'][frame_id]);frame_projs[frame_id]=proj
+        if gid not in cache:cache[gid]=planned_surface(scene,document,plan,gid) if planned else surface(scene,document,gid,plan=plan,accepted=accepted,ctx=ctx)[0]
         sample=cache[gid]
         for patch in patches(y):
             for triangle in patch['surface']:
-                world=[point(frame,v) for v in triangle];sample.covered(world)
+                world=[proj(v) for v in triangle];sample.covered(world)
                 for x,z in sample.contact_points(world):
                     weights=barycentric(x,z,*world)
                     if weights is None:continue
@@ -79,14 +89,14 @@ def proposal(scene):
     connection=({'version':'1.1.0','entry_side':s.service_entry_side,'loading_side':s.service_loading_side,'entry_radius':round(s.service_entry_radius,3),'loading_radius':round(s.service_loading_radius,3),'margin':round(s.service_margin,3),'loading_motion':s.service_loading_motion} if s.yard_action=='LINK_SERVICE' else None)
     q=propose(env,city,s.yard_parcel_id,s.yard_action,yard_id=s.yard_selection_id,points=points,index=s.yard_index-1,position=list(s.yard_position),material=s.yard_material,surface_triangles=triangles,industrial=industrial,service_connection=connection)
     r=q['report'];plan,_=prepare_environment(q['environment'],env,old)
-    changed={e.component_id for e in plan.components if e.component_id not in old.by_id or e.hash!=old.by_id[e.component_id].hash};removed=set(old.by_id)-set(plan.by_id)
+    changed={e.component_id for e in plan.components if e.component_id not in old.component_index or e.hash!=old.component_index[e.component_id].hash};removed=set(old.component_index)-set(plan.component_index)
     allowed={'yard:'+r['yard_id'],'parcel:'+r['parcel_id']}
     if s.yard_action in ('LINK_SERVICE','CLEAR_LINK'):
         from building_creator.core.industrial_clearance import KEY as INDUSTRIAL
         use=(r['after'] or r['before'])['extensions'][INDUSTRIAL];allowed.add('site:'+use['site_id'])
         r.update(site_ids=[use['site_id']],road_ids=[env.data['sites'][use['site_id']]['extensions']['org.buildingcreator.access_surface']['road_id']])
     for cid in changed|removed:
-        entry=plan.by_id.get(cid) or old.by_id[cid]
+        entry=plan.component_index.get(cid) or old.component_index[cid]
         if entry.component['semantic'] not in allowed:raise ValueError('마당 편집 범위 밖의 기존 형상이 달라집니다: '+entry.component['semantic'])
     protected={e.component_id for e in old.components if e.component['semantic']=='yard:'+r['yard_id']}
     from building_creator.core.industrial_clearance import KEY as SERVICE,references as service_refs
@@ -136,15 +146,21 @@ def proposal(scene):
         from mathutils import Matrix,Euler,Vector
         if raw(scene)!=signature:raise ValueError('마당 적용 중 문서가 변경됐습니다.')
         accepted={}
+        pending_ptrs={o.as_pointer() for o in adapter.pending_delete}
+        by_cid={}
+        for o in adapter.objects(env.building_id):
+            if o.as_pointer() not in pending_ptrs:
+                by_cid.setdefault(o.get('bc_environment_component'),[]).append(o)
         for e in adapter.ground_plan.components:
-            g=e.payload['geometry']
-            if g['kind'] in ('ENV_GROUND_LINK','ENV_EXTERNAL'):continue
-            matches=[o for o in adapter.objects(env.building_id) if o.get('bc_environment_component')==e.component_id and o not in adapter.pending_delete]
+            raw_payload=e.canonical_payload
+            if ('"kind":"ENV_GROUND_LINK"' in raw_payload or '"kind":"ENV_EXTERNAL"' in raw_payload) and e.geometry_value('kind') in ('ENV_GROUND_LINK','ENV_EXTERNAL'):continue
+            matches=by_cid.get(e.component_id,())
             if len(matches)!=1:raise ValueError('마당 적용 결과가 누락·중복됐습니다: '+e.component_id)
             obj=matches[0]
             if e.component_id not in changed:
                 if facts(obj)!=native.get(obj.as_pointer()):raise ValueError('유지할 기존 환경이 변경됐습니다: '+e.component_id)
                 continue
+            g=e.payload['geometry']
             coords=array('f',[0])*len(obj.data.vertices)*3;obj.data.vertices.foreach_get('co',coords)
             f=g.get('frame',{'origin':[0,0,0],'yaw':0});matrix=Matrix.Translation(Vector(f['origin']))@Euler((0,0,f['yaw']),'XYZ').to_matrix().to_4x4()
             if coords.tobytes()!=array('f',[v for row in g['vertices'] for v in row]).tobytes() or [list(v.vertices) for v in obj.data.polygons]!=g['faces'] or [v.material_index for v in obj.data.polygons]!=g['face_materials'] or tuple(map(tuple,obj.matrix_world))!=tuple(map(tuple,matrix)) or obj.get('bc_environment_plan_hash')!=e.hash:raise ValueError('실제 마당 면·재질 인덱스·변환이 계획과 다릅니다: '+e.component_id)

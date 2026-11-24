@@ -48,7 +48,7 @@ def validate_proposal(scene,previous,desired,bindings=None,accepted=None):
             a,b,c,d=app['bounds'];actual.covered([point(app['target_frame'],[x,y,0])[:2] for x,y in ((a,b),(c,b),(c,d),(a,d))])
         new={e.component_id:e for e in terrain_entries(plan,gid)}
         for obj in target_objects(scene,previous,gid,bindings,old_plan):
-            cid=obj['bc_environment_component'];before=old_plan.by_id[cid];after=new.get(cid)
+            cid=obj['bc_environment_component'];before=old_plan.component_index[cid];after=new.get(cid)
             if after is None:raise ValueError('기존 지형 구성품 ID를 보존할 수 없습니다.')
             if before.hash!=after.hash and (obj.get('bc_locked') or obj.get('bc_detached') or obj.modifiers):raise ValueError('수정 범위의 실제 지형이 잠금·분리되었거나 모디파이어가 있습니다.')
             old=before.payload['geometry'];now=after.payload['geometry']
@@ -62,7 +62,7 @@ def validate_proposal(scene,previous,desired,bindings=None,accepted=None):
         # Preserve all existing target scatter rows, even when not locked.
         for old in old_plan.components:
             if old.component['semantic'].startswith('scatter:'+gid+':'):
-                after=plan.by_id.get(old.component_id)
+                after=plan.component_index.get(old.component_id)
                 if after is None or old.geometry_value('groups')!=after.geometry_value('groups'):
                     raise ValueError('기존 대상 지형의 식생 접지와 배치를 보존할 수 없습니다. 식생 이동·삭제는 자동 수행하지 않습니다.')
     for category in ('regions','parcels','facilities'):

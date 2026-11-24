@@ -92,43 +92,53 @@ class BC_PT_environment(bpy.types.Panel):
                 elif draft.get('wire_precheck')=='UNSUPPORTED':wrap(box,'이 전신주 자산은 사전 검사 미지원 · 확정 시 실제 형상으로 검사합니다.',context.region.width)
                 for reason in draft.get('wire_precheck_reasons',[]):wrap(box,'사전 검사 제한 · '+reason,context.region.width)
         if doc is None:
-            from building_creator.blender.environment_runtime import _development_regions
-            if _development_regions:
-                box=body.box();box.label(text='별도 프로세스 · 비활성 C 개발');box.prop(s,'development_kind')
-            development=bool(_development_regions and s.development_kind!='NONE')
+            kind_box=body.box()
+            kind_box.label(text='환경 유형',icon='WORLD')
+            kind_box.prop(s,'development_kind',text='유형')
+            specialized=s.development_kind!='NONE'
             from building_creator.blender.environment_ui import start_items
-            if not development:
+            if not specialized:
                 cards=body.row(align=True)
                 for key,label,help_text,icon,number in start_items(s,context):
                     card=cards.column(align=True)
                     if icon:card.template_icon(icon_value=icon,scale=4)
                     card.prop_enum(s,'start',key,text='단일 구역' if key=='SINGLE' else '조합 시작 장면')
-            body.label(text='명시적 개발 초안 · 일반 활성화와 구분' if development else '비탈진 거주지 · 100m 기준', icon='HOME')
-            body.label(text='나머지 환경은 거주지 검증 후 추가됩니다.',icon='INFO')
+                body.label(text='비탈진 거주지 · 100m 기준', icon='HOME')
+            else:
+                kind_labels={
+                    'VALLEY':'계곡 · 수계·폭포 (96–256m)',
+                    'SEA':'바다·해안 · 해변·파도 (64–256m)',
+                    'MOUNTAIN':'산 · 능선·등고 도로 (96–256m)',
+                    'COUNTRYSIDE':'시골 · 경작 필지·농가 (128–256m)',
+                    'COMMERCIAL':'상업지 · 교차로·상가·광장 (128–256m)',
+                    'INDUSTRIAL':'공단 · 공장·하역 마당·전력 (192–256m)',
+                    'GREEN':'녹지 · 산책로·수목 군락 (128–256m)',
+                }
+                body.label(text=kind_labels.get(s.development_kind,s.development_kind), icon='WORLD')
             body.prop(s, 'size'); body.prop(s, 'seed')
             body.prop(s,'expression')
-            if development and s.development_kind in ('COMMERCIAL','INDUSTRIAL'):body.prop(s,'crossing_rule',text='기반 시설 규칙')
-            if development and s.development_kind=='COMMERCIAL':
+            if specialized and s.development_kind in ('COMMERCIAL','INDUSTRIAL'):body.prop(s,'crossing_rule',text='기반 시설 규칙')
+            if specialized and s.development_kind=='COMMERCIAL':
                 body.prop(s,'commercial_street_width')
                 body.prop(s,'commercial_custom_shop_spacing')
                 if s.commercial_custom_shop_spacing:
                     body.prop(s,'commercial_shop_spacing')
                 body.prop(s,'commercial_fixture_spacing')
-            if development and s.development_kind=='INDUSTRIAL':
+            if specialized and s.development_kind=='INDUSTRIAL':
                 body.prop(s,'industrial_factory_offset')
                 body.prop(s,'industrial_custom_plot_gap')
                 if s.industrial_custom_plot_gap:
                     body.prop(s,'industrial_plot_gap')
                 wrap(body,'새 초안 공장만 도로에서 추가 이격 · 보호 필지 범위를 벗어나면 차단 · 기존 건물 이동 없음',context.region.width)
-            if development and s.development_kind=='COUNTRYSIDE':
+            if specialized and s.development_kind=='COUNTRYSIDE':
                 body.prop(s,'countryside_tree_spacing')
                 wrap(body,'새 초안 수목 띠 간격4.5–24m · 작성 뒤 기존 식생 추가/제거/교체·직접 수정·잠금 사용 · 기존 수목 자동 재배치 없음',context.region.width)
-            if development and s.development_kind=='GREEN':
+            if specialized and s.development_kind=='GREEN':
                 from building_creator.generators.green import FIELDS as GREEN_FIELDS
                 for field in GREEN_FIELDS:body.prop(s,'green_'+field)
                 wrap(body,'작성 뒤 식생은 기존 추가·제거·교체/잠금 브러시로 편집 · 군락을 자동 재생성하지 않음',context.region.width)
-            if not development:body.prop(s, 'roads');body.prop(s, 'vegetation')
-            if not development and s.start == 'HILLSIDE':
+            if not specialized:body.prop(s, 'roads');body.prop(s, 'vegetation')
+            if not specialized and s.start == 'HILLSIDE':
                 body.prop(s, 'buildings')
                 if s.buildings:
                     from building_creator.profiles.environment_starters import RECIPES
@@ -141,7 +151,7 @@ class BC_PT_environment(bpy.types.Panel):
             row = body.row(align=True)
             row.operator('building_creator.environment', text='환경 확정', icon='CHECKMARK').action='APPLY'
             row.operator('building_creator.environment', text='미리보기 취소', icon='X').action='CANCEL'
-            if development and s.development_kind=='COUNTRYSIDE':
+            if specialized and s.development_kind=='COUNTRYSIDE':
                 from building_creator.operators.environment import _previews
                 from building_creator.generators.countryside import CREATION_RECEIPT
                 preview=_previews.get(context.scene.as_pointer())
@@ -150,7 +160,7 @@ class BC_PT_environment(bpy.types.Panel):
                     if receipt and receipt.get('version')=='1.0.0':
                         count=sum(len(v.get('frozen_points',{}).get('TREE',())) for v in preview['document'].data['vegetation'].values())
                         wrap(body,'수목 띠2곳 · 실제 수목 '+str(count)+'개 · 간격 '+format(receipt['tree_spacing'],'.3g')+'m',context.region.width)
-            if development and s.development_kind=='GREEN':
+            if specialized and s.development_kind=='GREEN':
                 from building_creator.operators.environment import _previews
                 from building_creator.generators.green import RECEIPT
                 preview=_previews.get(context.scene.as_pointer())

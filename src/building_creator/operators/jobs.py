@@ -254,8 +254,8 @@ class BC_OT_generate(bpy.types.Operator):
                     break
         values=parameter_values(settings,blueprint.parameters) if blueprint is not None else {}
         refresh=None
-        if (blueprint and len(previous.components)<=160 and sum(len(c.payload_json) for c in previous.components)<=512000
-                and not self.edit_payload and not self.target_profile and self._preset is None and not self.kit_component and self.preview_mode=='NONE'):
+        if (blueprint and not self.edit_payload and not self.target_profile and self._preset is None
+                and not self.kit_component and self.preview_mode=='NONE'):
             from building_creator.application.services.appearance import prepare_values,VALUE_KEYS
             original=blueprint.parameters;changed={k for k,v in values.items() if original.get(k)!=v}
             if changed and changed<=VALUE_KEYS:
@@ -377,12 +377,14 @@ class BC_OT_generate(bpy.types.Operator):
             # Blender immediately. A timer split is not an artificial pause.
             while True:
                 next(self._steps)
-                if time.monotonic()-started>=.045:break
+                if time.monotonic()-started>=_SLICE_SECONDS:break
                 if self._future is not None and not self._future.done():break
                 current=self._task.snapshot()['stage']
                 # Public phase boundaries are cancellation points, including
                 # EVALUATE and COMMIT after persistence. Never coalesce across one.
-                if current in ('JOURNAL','SNAPSHOT') or current!=stage:break
+                if current in ('JOURNAL','SNAPSHOT'):break
+                if current!=stage and current in ('INPUT','PREVIEW_SETUP','EVALUATE','RECONCILE','PERSIST','COMMIT','ROLLBACK'):break
+                stage=current
         except StopIteration:
             self._finish(context)
             return {'FINISHED'}

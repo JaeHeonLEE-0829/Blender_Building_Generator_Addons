@@ -59,7 +59,18 @@ class UtilityNetworkNative(GroundModesIntegrationTests):
     def test_utility_source_discard_never_purges_preexisting_owned_flag_orphans(self):
         from building_creator.blender.adapters.city import create_source,discard_source,source_collection
         from building_creator.core.values import stable_id
-        foreign=bpy.data.meshes.new('Preexisting user orphan carrying old owned flag');foreign['bc_owned']=True;pointer=foreign.as_pointer();before=inventory();bid=stable_id('bld','exact-source-discard-fixture');source=create_source(bid);mesh=bpy.data.meshes.new('Only unpublished source mesh');mesh['bc_owned']=True;obj=bpy.data.objects.new('Only unpublished source object',mesh);source_collection(bid).objects.link(obj);discard_source(bid);self.assertEqual(pointer,foreign.as_pointer());self.assertEqual(before,inventory())
+        from building_creator.blender.resource_ownership import ResourceOwner, created, scope
+        foreign=bpy.data.meshes.new('Preexisting user orphan carrying old owned flag')
+        foreign['bc_owned']=True;pointer=foreign.as_pointer();before=inventory()
+        bid=stable_id('bld','exact-source-discard-fixture')
+        with scope(ResourceOwner()):
+            create_source(bid)
+            mesh=bpy.data.meshes.new('Only unpublished source mesh');mesh['bc_owned']=True
+            obj=created('objects',bpy.data.objects.new('Only unpublished source object',mesh))
+            source_collection(bid).objects.link(obj)
+            discard_source(bid)
+        self.assertEqual(pointer,foreign.as_pointer());self.assertEqual(before,inventory())
+
     def test_utility_shared_job_interlock_blocks_other_public_operators(self):
         from building_creator.operators.utility_connections import _active
         from building_creator.operators.jobs import generation_running

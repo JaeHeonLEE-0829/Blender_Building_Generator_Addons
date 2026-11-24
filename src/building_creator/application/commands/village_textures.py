@@ -84,7 +84,8 @@ def export(preset,captured,*,include_retained=False):
         item=captured[original];decode(item);prior=images.get(item['name'])
         if prior is not None and prior!=item:raise ValueError('동일 내용 키의 텍스처 충돌입니다.')
         images[item['name']]=deepcopy(item);return PREFIX+item['name']
-    designs=result['payload']['city']['designs'];blueprints=result['payload']['blueprints']
+    blueprints=result['payload']['blueprints']
+    designs=result['payload']['city']['designs'] if 'city' in result['payload'] else blueprints
     if not set(designs)<=set(blueprints):raise ValueError('마을 건물 설계가 누락됐습니다.')
     for bid in designs:
         d=blueprints[bid]

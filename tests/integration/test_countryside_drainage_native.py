@@ -13,12 +13,13 @@ from building_creator.operators import water_network
 
 class CountrysideDrainageNative(unittest.TestCase):
     def setUp(self):
+        self._prev_dev_regions=environment_runtime._development_regions
         path=Path(r'D:\BuildingCreatorDevelopment\full-goal-20261025\active-evidence\compositing-bundle\ui-cultivation-selection-288\Cultivation.blend')
         bpy.ops.wm.open_mainfile(filepath=str(path));self.scene=next(s for s in bpy.data.scenes if s.get('bc_environment_document'));bpy.context.window.scene=self.scene
         environment_runtime._development_regions=frozenset(('COUNTRYSIDE',));self.env=load_environment(self.scene);self.city=load_city(self.scene);self.edge_id=next(iter(sorted(self.env.data['water_edges'])))
         s=self.scene.bc_environment;s.region=self.env.data['water_edges'][self.edge_id]['region_id'];s.water_mode='EDGE';s.water_edge=self.edge_id;s.water_edge_action='EDIT'
 
-    def tearDown(self):water_network.cancel_all();environment_runtime._development_regions=frozenset()
+    def tearDown(self):water_network.cancel_all();environment_runtime._development_regions=self._prev_dev_regions
 
     def preview(self):
         self.assertEqual({'FINISHED'},bpy.ops.building_creator.water_network_edit(action='PREVIEW'),self.scene.bc_environment.message)

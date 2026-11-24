@@ -18,14 +18,14 @@ def conform_proposal(scene,obj):
     from building_creator.blender.adapters.restoration import value
     env,city=load_environment(scene),load_city(scene);old_plan=load_environment_plan(scene)
     if env is None or obj is None or obj.get('bc_environment_id')!=env.building_id:raise ValueError('이 환경의 생성 지형 타일을 명시적으로 지정하세요.')
-    entry=old_plan.by_id.get(obj.get('bc_environment_component'));semantic=entry.component['semantic'] if entry else ''
+    entry=old_plan.component_index.get(obj.get('bc_environment_component'));semantic=entry.component['semantic'] if entry else ''
     if not semantic.startswith('terrain:'):raise ValueError('생성 지형 타일을 지정하세요. 외부 원본·복사·연결 지면은 변경하지 않습니다.')
     gid=semantic.split(':')[1];p=conform_sites(env,city,gid);report=p['report'];signature=raw(scene)
     observe={'road_id':'','road_ids':[],'after':{'region_id':''},'region_ids':report['region_ids'],'references':[]}
     plan,_=prepare_environment(p['environment'],env,old_plan);changed=[]
-    if set(plan.by_id)!=set(old_plan.by_id):raise ValueError('기존 구성품 ID를 보존할 수 없습니다. 전환을 차단합니다.')
+    if set(plan.component_index)!=set(old_plan.component_index):raise ValueError('기존 구성품 ID를 보존할 수 없습니다. 전환을 차단합니다.')
     for e in plan.components:
-        old=old_plan.by_id[e.component_id]
+        old=old_plan.component_index[e.component_id]
         if old.payload['geometry']==e.payload['geometry']:continue
         if not e.component['semantic'].startswith('terrain:'+gid+':'):raise ValueError('기존 대지·도로·담장·식생 형상이 달라집니다. 자동 변경하지 않습니다: '+e.component['semantic'])
         changed.append(e.component_id)
@@ -75,7 +75,7 @@ def conform_proposal(scene,obj):
         if raw(scene)!=signature:raise ValueError('지형 적용 중 문서가 달라졌습니다.')
         from building_creator.blender.road_crossing_runtime import verified_mesh
         accepted={o['bc_environment_component']:digest(facts(o)) for o in adapter.touched if o.get('bc_environment_component') in changed}
-        for cid in changed:verified_mesh(scene,p['environment'],plan.by_id[cid],accepted,subject='보호 경계 지형')
+        for cid in changed:verified_mesh(scene,p['environment'],plan.component_index[cid],accepted,subject='보호 경계 지형')
         for o in adapter.objects(env.building_id):
             cid=o.get('bc_environment_component')
             if cid not in changed and o.as_pointer() in native and facts(o)!=native[o.as_pointer()]:raise ValueError('범위 밖 환경이 달라졌습니다: '+cid)
@@ -138,8 +138,9 @@ def accept_proposal(scene,obj,*,capture_resources=False):
     capture_resources=capture_resources or portable is not None
     captured,materials=mesh_snapshot(scene,obj,include_layers=capture_resources);frame=env.data['frames'][g['frame_id']]
     mesh=deepcopy(g['mesh'])
+    from building_creator.core.environment import EXACT_GROUND_NORMAL_VERSION,latest_version
     normal_key='org.buildingcreator.ground.normal_encoding'
-    if normal_key in mesh and env.data['version'] not in ('1.31.0','1.32.0','1.33.0','1.34.0','1.35.0','1.36.0','1.37.0','1.38.0'):raise ValueError('기존 지면의 알 수 없는 법선 데이터를 덮어쓰지 않습니다: '+gid)
+    if normal_key in mesh and latest_version(env.data['version'],EXACT_GROUND_NORMAL_VERSION)!=env.data['version']:raise ValueError('기존 지면의 알 수 없는 법선 데이터를 덮어쓰지 않습니다: '+gid)
     if 'corner_normals' not in captured:
         mesh.pop('corner_normals',None);mesh.pop(normal_key,None)
     prior={a['name']:a for a in mesh.get('attributes',[])}

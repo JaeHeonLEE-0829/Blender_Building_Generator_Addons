@@ -18,8 +18,8 @@ def validate_attachments(scene,before,desired,report,planned,adapter=None,*,vali
     allowed=old_semantics|new_semantics|{'parcel:'+pid for pid in report['affected_parcel_ids']}
     allowed.update(c['semantic'] for c in validated_yards)
     allowed.update(c.get('source_semantic',c['semantic']) for c in validated_yards)
-    changed={cid for cid in set(old.by_id)|set(plan.by_id) if cid not in old.by_id or cid not in plan.by_id or old.by_id[cid].hash!=plan.by_id[cid].hash}
-    if any((plan.by_id.get(cid) or old.by_id[cid]).component['semantic'] not in allowed for cid in changed):raise ValueError('필지 부착물 대응이 기존 건물·대지·도로·지형·식생을 바꿉니다.')
+    changed={cid for cid in set(old.component_index)|set(plan.component_index) if cid not in old.component_index or cid not in plan.component_index or old.component_index[cid].hash!=plan.component_index[cid].hash}
+    if any((plan.component_index.get(cid) or old.component_index[cid]).component['semantic'] not in allowed for cid in changed):raise ValueError('필지 부착물 대응이 기존 건물·대지·도로·지형·식생을 바꿉니다.')
     protected={e.component_id for e in old.components if e.component['semantic'] in old_semantics}
     if adapter is None:
         parcel=desired.data['parcels'][next(pid for pid in report['affected_parcel_ids'] if pid in desired.data['parcels'])]
