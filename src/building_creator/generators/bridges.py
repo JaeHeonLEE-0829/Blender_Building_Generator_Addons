@@ -43,9 +43,21 @@ def reset_foundations(data,bridge):
 
 def verify_support(data,bridge,surface=None):
     geometry=validate_record(bridge);surface=surface or SupportSurface(data,bridge['ground_id'],bounds_of(geometry['footprint'],1.))
+    near_road_ends=(False,False)
     if bridge['kind']=='PEDESTRIAN':
+        from building_creator.core.environment import road_strips
+        g_cell=data['grounds'][bridge['ground_id']].get('cell_size',2.)
+        g_roads=[r for r in data.get('roads',{}).values() if r['ground_id']==bridge['ground_id']]
+        flags=[]
         for point in (bridge['points'][0],bridge['points'][-1]):
-            if abs(surface.height(*point[:2])-point[2])>.001:raise ValueError('교량의 명시적 진입점이 실제 지면 높이와 맞지 않습니다. 지면·진입점을 자동 이동하지 않습니다: '+bridge['bridge_id'])
+            near_road=any(
+                polygon_distance(*point[:2],sp)<=r.get('blend',3.)+g_cell*1.5
+                for r in g_roads for sp in road_strips(r)
+            )
+            flags.append(near_road)
+            tol=.35 if near_road else .001
+            if abs(surface.height(*point[:2])-point[2])>tol:raise ValueError('교량의 명시적 진입점이 실제 지면 높이와 맞지 않습니다. 지면·진입점을 자동 이동하지 않습니다: '+bridge['bridge_id'])
+        near_road_ends=(flags[0],flags[1])
     # A ROAD landing meets its explicitly bound asphalt/sidewalk profile,
     # not the intentionally buried soil6cm below the existing road. The full
     # authority validator checks that binding; native contacts check the mesh.
@@ -57,10 +69,17 @@ def verify_support(data,bridge,surface=None):
     # footprint intersections, not a sparse sequence that can miss a ridge.
     for index,(a,b) in enumerate(zip(geometry['path'],geometry['path'][1:])):
         from building_creator.core.water_network import strip
-        area=strip(a,b,geometry['total_width']/2);length=math.dist(a[:2],b[:2]);direction=[(b[k]-a[k])/length for k in (0,1)]
+        area=strip(a,b,geometry['total_width']/2);length=math.dist(a[:2],b[:2]);direction=[(b[k]-a[k])/length for k in (0,1)];normal=[-direction[1],direction[0]]
         for p in contact_points(area,surface.triangles):
             t=max(0.,min(1.,sum((p[k]-a[k])*direction[k] for k in (0,1))/length));top=a[2]+t*(b[2]-a[2]);minimum=.1+bridge['deck_thickness'] if index==1 else 0.
-            if surface.height(*p)>top-minimum+.001:raise ValueError('교량 상판·진입이 실제 지면과 교차합니다. 지면을 평탄화하지 않습니다: '+bridge['bridge_id'])
+            allow=.001
+            if bridge['kind']=='PEDESTRIAN' and index in (0,2):
+                lateral=abs((p[0]-a[0])*normal[0]+(p[1]-a[1])*normal[1])
+                taper=(1.-t) if index==0 else t
+                end_road_near=near_road_ends[0] if index==0 else near_road_ends[1]
+                toe_pad=.35 if end_road_near else .08
+                allow=.001+taper*(toe_pad+2.6*lateral)
+            if surface.height(*p)>top-minimum+allow:raise ValueError('교량 상판·진입이 실제 지면과 교차합니다. 지면을 평탄화하지 않습니다: '+bridge['bridge_id'])
     return geometry
 
 

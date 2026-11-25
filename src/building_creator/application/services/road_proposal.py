@@ -17,7 +17,16 @@ def compute(env,city,values):
         return connect(env,city,s['road_region_id'],s['road_selection_id'],s['road_point_id'],s['road_connect_target_id'],s['road_connect_point_id'],remove=s['road_action']=='UNJOIN',restore_id=s['road_retired_connection_id'] if s['road_action']=='RESTORE' else '')
     if s['road_action']=='CREATE' and s['road_connection']!='NONE':
         connection={'kind':'CROSS' if s['road_connection']=='CROSS' else 'T','endpoint':'START' if s['road_connection']=='T_START' else 'END','road_id':s['road_connect_target_id'],'segment_id':s['road_connect_segment_id'],'height':s['road_connect_height']}
-    return propose(env,city,'' if s['road_action']=='CREATE' else s['road_selection_id'],s['road_region_id'],s['road_action'],point_id=s['road_point_id'],segment_id=s['road_segment_id'],position=list(s['road_position']),end_position=list(s['road_end_position']),width=s['road_edit_width'],sidewalk=s['road_edit_sidewalk'],insertion=s['road_insertion'],connection=connection,lane_count=s['road_lane_count'],lane_forward=s['road_lane_forward'],lane_side=s['road_lane_side'],handle_start=list(s['road_handle_start']),handle_end=list(s['road_handle_end']))
+        if connection['kind']=='CROSS' and s.get('road_connect_segment_b_index'):
+            connection['segment_b_index']=int(s['road_connect_segment_b_index'])
+    via_points=None
+    raw_via=s.get('road_via_points','')
+    if s['road_action']=='CREATE' and raw_via:
+        import json
+        parsed=json.loads(raw_via)
+        if isinstance(parsed,list) and parsed:
+            via_points=[list(p) for p in parsed]
+    return propose(env,city,'' if s['road_action']=='CREATE' else s['road_selection_id'],s['road_region_id'],s['road_action'],point_id=s['road_point_id'],segment_id=s['road_segment_id'],position=list(s['road_position']),end_position=list(s['road_end_position']),width=s['road_edit_width'],sidewalk=s['road_edit_sidewalk'],insertion=s['road_insertion'],connection=connection,lane_count=s['road_lane_count'],lane_forward=s['road_lane_forward'],lane_side=s['road_lane_side'],handle_start=list(s['road_handle_start']),handle_end=list(s['road_handle_end']),via_points=via_points)
 
 
 def compute_junction(env,city,s):

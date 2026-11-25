@@ -73,6 +73,69 @@ def building_box_lines(placement,shape,frame=None,*,project=None):
     return [p for pair in (*edges,*top,*zip(lower,upper)) for p in pair]
 
 
+def building_box_triangles(placement,shape,frame=None,*,project=None):
+    """Twelve solid triangles forming a closed 3D building mass for shaded blockout preview."""
+    from building_creator.core.city import corners
+    lower=corners(placement,shape)
+    upper=[(x,y,z+shape['height']) for x,y,z in lower]
+    if project is not None:
+        lower=[project(p) for p in lower]
+        upper=[project(p) for p in upper]
+    elif frame is not None:
+        proj=forward_projection(frame)
+        lower=[proj(p) for p in lower]
+        upper=[proj(p) for p in upper]
+    if len(lower)<3:
+        return []
+    tris=[]
+    # Top and bottom caps (fan)
+    for k in range(1,len(lower)-1):
+        tris.extend((upper[0],upper[k],upper[k+1]))
+        tris.extend((lower[0],lower[k+1],lower[k]))
+    # Side walls
+    n=len(lower)
+    for i in range(n):
+        j=(i+1)%n
+        tris.extend((lower[i],lower[j],upper[j],lower[i],upper[j],upper[i]))
+    return tris
+
+
+def component_triangles(component):
+    """Convert a planned environment component's faces into world-space triangle vertices."""
+    g=component.payload['geometry']
+    if 'faces' not in g or 'vertices' not in g:
+        return []
+    vertices=g['vertices']
+    if 'frame' in g:
+        proj=forward_projection(g['frame'])
+        vertices=[proj(p) for p in vertices]
+    tris=[]
+    for face in g['faces']:
+        if len(face)<3:
+            continue
+        p0=vertices[face[0]]
+        for k in range(1,len(face)-1):
+            tris.extend((p0,vertices[face[k]],vertices[face[k+1]]))
+    return tris
+
+
+def classify_preview_layer(semantic: str) -> str:
+    """Group environment component semantics into distinct visual preview layers."""
+    if semantic.startswith(('terrain:','mesh:','external:','link:')):
+        return 'TERRAIN'
+    if semantic.startswith(('water','coast:')):
+        return 'WATER'
+    if semantic.startswith(('road:','junction:','crossing:','bridge:')):
+        return 'ROAD'
+    if semantic.startswith('cultivation:'):
+        return 'CULTIVATION'
+    if semantic.startswith(('parcel:','yard:','site:','region:')):
+        return 'PARCEL'
+    if semantic.startswith('scatter:'):
+        return 'VEGETATION'
+    return 'DETAIL'
+
+
 def import_building_outlines(preset,origin,yaw):
     """Source-ID projection of a checked transport. Terrain and whole-scene validation follow."""
     from building_creator.core import environment

@@ -122,6 +122,8 @@ class BC_OT_road(bpy.types.Operator):
         if p['report']['action'] in ('CREATE','JOIN','RESTORE'):
             self.scene.bc_environment.road_selection_id=p['report']['road_id']
         elif p['report']['action']=='UNJOIN':self.scene.bc_environment.road_selection_id=''
+        self.scene.bc_environment.road_via_points=''
+        self.scene.bc_environment.road_connect_segment_b_index=0
         clear(self.scene)
     def modal(self,context,event):
         from building_creator.ui.preset_browser import captures_event

@@ -441,6 +441,9 @@ class EnvironmentDocument:
         if self.data.get('bridges'):
             from building_creator.core.bridges import validate as validate_bridges
             validate_bridges(self.data,local=self._local)
+        if self.data.get('connection_hubs'):
+            from building_creator.core.connection_hubs import validate as validate_hubs
+            validate_hubs(self.data,local=self._local)
 
 
 def contains(bounds, x, y):
@@ -585,7 +588,7 @@ def conflicts(document):
 def assert_editable(previous, desired):
     if previous is None:
         return
-    for category in ('grounds', 'sites', 'roads','regions','parcels','fences','facilities','water_nodes','water_edges','bridges'):
+    for category in ('grounds', 'sites', 'roads','regions','parcels','fences','facilities','water_nodes','water_edges','bridges','connection_hubs'):
         for key, item in previous.data.get(category,{}).items():
             new = desired.data.get(category,{}).get(key)
             if item != new and (item.get('locked') or item.get('detached')):

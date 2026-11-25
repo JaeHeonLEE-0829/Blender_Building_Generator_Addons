@@ -209,22 +209,50 @@ def placement_connection(environment, city, pid, shape, ground_id, margin=3., fo
     return sid, site, linked
 
 
+def height_strokes(document, ground_id, stamps):
+    """Apply one or more `(center, radius, amount)` height stamps in a single validation pass."""
+    if not stamps:
+        return document
+    is_framed = version_at_least(document.data['version'], VILLAGE_VERSION)
+    ground = document.data['grounds'][ground_id]
+    inv_frame = None
+    if is_framed:
+        from building_creator.core.frames import point, resolve
+        inv_frame = resolve(document.data['frames'], ground['frame_id'])
+    mesh_verts = ground['mesh']['vertices'] if ground['kind'] == 'MESH' else None
+    apps = tuple(ground.get('applications', {}).values())
+
+    prepared = []
+    for center, radius, amount in stamps:
+        local_xy = (
+            point(inv_frame, center[:2], inverse=True)
+            if inv_frame is not None
+            else list(center[:2])
+        )
+        stroke = {
+            'stroke_id': new_id('stroke'),
+            'ground_id': ground_id,
+            'center': local_xy,
+            'radius': radius,
+            'amount': amount,
+        }
+        if is_framed:
+            stroke.update(owner_id=ground['owner_id'], frame_id=ground['frame_id'])
+        if mesh_verts is not None:
+            if not any(math.dist(v[:2], local_xy) < radius for v in mesh_verts):
+                raise ValueError('브러시 범위 안에 지면 정점이 없습니다. 복사본을 세분화하거나 반경을 늘리세요.')
+        for app in apps:
+            a, b, c, d = app['bounds']
+            x, y = local_xy
+            if math.hypot(max(a - x, 0, x - c), max(b - y, 0, y - d)) < radius:
+                raise ValueError('적용된 마을과 경계 영역은 보호됩니다. 다른 영역을 편집하거나 적용을 Undo로 되돌리세요.')
+        prepared.append(stroke)
+
+    return validate_change(document, document.edited(lambda d: d['strokes'].extend(prepared)))
+
+
 def height_stroke(document, ground_id, center, radius, amount):
-    stroke = {'stroke_id': new_id('stroke'), 'ground_id': ground_id, 'center': list(center[:2]),
-              'radius': radius, 'amount': amount}
-    if version_at_least(document.data['version'], VILLAGE_VERSION):
-        from building_creator.core.frames import resolve,point
-        ground=document.data['grounds'][ground_id]
-        stroke.update(owner_id=ground['owner_id'],frame_id=ground['frame_id'])
-        stroke['center']=point(resolve(document.data['frames'],ground['frame_id']),center[:2],inverse=True)
-    if document.data['grounds'][ground_id]['kind']=='MESH':
-        g=document.data['grounds'][ground_id]
-        if not any(math.dist(v[:2],stroke['center'])<radius for v in g['mesh']['vertices']):
-            raise ValueError('브러시 범위 안에 지면 정점이 없습니다. 복사본을 세분화하거나 반경을 늘리세요.')
-    for app in document.data['grounds'][ground_id].get('applications',{}).values():
-        a,b,c,d=app['bounds'];x,y=stroke['center']
-        if math.hypot(max(a-x,0,x-c),max(b-y,0,y-d))<radius:raise ValueError('적용된 마을과 경계 영역은 보호됩니다. 다른 영역을 편집하거나 적용을 Undo로 되돌리세요.')
-    return validate_change(document, document.edited(lambda d: d['strokes'].append(stroke)))
+    return height_strokes(document, ground_id, [(center, radius, amount)])
 
 
 def road_edit(document, road_id, **changes):

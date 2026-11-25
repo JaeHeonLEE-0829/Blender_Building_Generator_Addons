@@ -535,7 +535,7 @@ def scatter_points(ground, bounds, settings, sites, roads, strokes, seed,*,tile=
                     if protected(meta):
                         if abs(height-row[2])>.001:raise ValueError('잠금·수동 수정 식생의 접지 높이가 달라집니다. 보호 대상을 자동 이동하지 않습니다.')
                     else:
-                        if ground.get('surface_version',1)==4:
+                        if ground.get('surface_version',1)>=3:
                             # New cuts can re-evaluate an unchanged plane with
                             # a different double rounding. Retain the authored
                             # row only when Blender's actual float32 coordinate
@@ -692,6 +692,7 @@ class _FrameInputs:
         categories=('grounds','regions','roads','sites','water_nodes','water_edges','vegetation',
                     'parcels','fences','facilities','coasts','road_junctions')
         if 'bridges' in self.data:categories+=('bridges',)
+        if 'connection_hubs' in self.data:categories+=('connection_hubs',)
         self.tables={}
         self.shared=dict(self.data)
         for category in categories:
@@ -1159,6 +1160,13 @@ class EnvironmentGenerator:
             for part in parts:
                 entry,reused=cached('bridge:'+bid+':'+part['part_id'],part,lambda part=part:part['geometry']);components.append(entry)
                 metric='bridge_reused' if reused else 'bridge_generated';counts[metric]=counts.get(metric,0)+1
+        if d.get('connection_hubs'):
+            from building_creator.generators.connection_hubs import geometry as hub_geometry
+            for hid,hub in sorted(d.get('connection_hubs',{}).items()):
+                hgid=hub['ground_id'];hground=d['grounds'][hgid];hstrokes=strokes_by_gid.get(hgid,[])
+                entry,reused=cached('hub:'+hid,[hub,hground,hstrokes,d['expression'],blockout],lambda hub=hub:hub_geometry(d,hub))
+                components.append(entry)
+                metric='hub_reused' if reused else 'hub_generated';counts[metric]=counts.get(metric,0)+1
         from building_creator.generators.regions import geometry as region_geometry
         from building_creator.core.regions import polygon as region_polygon
         annotation_indices={}

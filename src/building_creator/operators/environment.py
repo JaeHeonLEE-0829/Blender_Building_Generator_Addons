@@ -124,6 +124,9 @@ def cancel_all():
 
 def _draw_preview():
     scene = bpy.context.scene
+    from building_creator.blender.live_apply import is_preview_suppressed
+    if is_preview_suppressed(scene):
+        return
     value = _previews.get(scene.as_pointer())
     if not value or ('current' in value and not value['current']()):
         return
@@ -132,17 +135,32 @@ def _draw_preview():
     shader = gpu.shader.from_builtin('UNIFORM_COLOR')
     shader.bind(); shader.uniform_float('color', (1.,.55,.05,1.) if value.get('owner') in ('REGION','PARCEL','LAYOUT','ROAD','WATER','CULTIVATION') else (.25,.8,.5,.6))
     depth=gpu.state.depth_test_get()
+    depth_mask=gpu.state.depth_mask_get()
+    line_width=gpu.state.line_width_get()
     if value.get('owner') in ('REGION','PARCEL','LAYOUT','ROAD','WATER','CULTIVATION'):gpu.state.depth_test_set('NONE')
     gpu.state.blend_set('ALPHA')
     try:
-        value['batch'].draw(shader)
+        layered=value.get('layered_batches')
+        if layered:
+            gpu.state.depth_test_set('LESS_EQUAL')
+            for batch_item,color,width_px,write_depth in layered:
+                gpu.state.depth_mask_set(write_depth)
+                if width_px>0:
+                    gpu.state.line_width_set(width_px)
+                shader.uniform_float('color',color)
+                batch_item.draw(shader)
+        else:
+            value['batch'].draw(shader)
         if value.get('stage')=='TRANSPORT_BLOCKOUT_PENDING' and 'first_native_draw' not in value:
             value['first_native_draw']=time.perf_counter()
         if value.get('original_batch'):
+            gpu.state.line_width_set(1.5)
             shader.uniform_float('color',(.15,.55,1.,1.));value['original_batch'].draw(shader)
         if value.get('invalid_batch'):
+            gpu.state.line_width_set(2.0)
             shader.uniform_float('color',(1.,.12,.12,1.));value['invalid_batch'].draw(shader)
         if value.get('entry_batch'):
+            gpu.state.line_width_set(2.0)
             shader.uniform_float('color',(.15,1.,.8,1.));value['entry_batch'].draw(shader)
         if value.get('affected_bounds'):
             from building_creator.core.environment import bounds_of
@@ -151,8 +169,88 @@ def _draw_preview():
             shader.uniform_float('color',(1.,.6,.05,.95))
             batch_for_shader(shader,'LINES',{'pos':[p for i in range(4) for p in (points[i],points[(i+1)%4])]}).draw(shader)
     finally:
+        gpu.state.line_width_set(line_width)
+        gpu.state.depth_mask_set(depth_mask)
         gpu.state.depth_test_set(depth)
         gpu.state.blend_set('NONE')
+
+
+def _build_layered_batches(plan, document, starters):
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    from building_creator.core.city import footprint
+    from building_creator.blender.environment_preview import (
+        building_box_lines,
+        building_box_triangles,
+        classify_preview_layer,
+        component_lines,
+        component_triangles,
+    )
+
+    tris_by = {k: [] for k in ('TERRAIN', 'WATER', 'CULTIVATION', 'ROAD', 'BUILDING')}
+    lines_by = {k: [] for k in ('TERRAIN', 'WATER', 'CULTIVATION', 'ROAD', 'PARCEL', 'VEGETATION', 'DETAIL', 'BUILDING')}
+    all_points = []
+
+    for item in plan.components:
+        sem = item.component.get('semantic', '')
+        layer = classify_preview_layer(sem)
+        pts = list(component_lines(item))
+        all_points.extend(pts)
+        lines_by[layer].extend(pts)
+        if layer in tris_by:
+            tris_by[layer].extend(component_triangles(item))
+
+    if document.data.get('coasts'):
+        from building_creator.core.frames import point
+        for coast in document.data['coasts'].values():
+            a, b = coast['shoreline']
+            length = __import__('math').dist(a, b)
+            sign = 1 if coast['land_side'] == 'LEFT' else -1
+            normal = [-(b[1] - a[1]) / length * sign, (b[0] - a[0]) / length * sign]
+            frame = document.data['frames'][coast['frame_id']]
+            for distance in (0., coast['beach_width'], -coast['shallow_width']):
+                seg = [point(frame, [p[0] + normal[0] * distance, p[1] + normal[1] * distance, coast['level'] + .02]) for p in (a, b)]
+                all_points.extend(seg)
+                lines_by['WATER'].extend(seg)
+
+    for item in starters:
+        placement = item['placement']
+        frame = document.data['frames'][placement['frame_id']] if placement.get('frame_id') else None
+        shape = footprint(item['blueprint'].to_dict()['parameters'])
+        b_lines = building_box_lines(placement, shape, frame)
+        all_points.extend(b_lines)
+        lines_by['BUILDING'].extend(b_lines)
+        tris_by['BUILDING'].extend(building_box_triangles(placement, shape, frame))
+
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    layered = []
+    # Draw order: solid fills first (with subtle depth), then crisp color-coded outlines
+    fill_specs = (
+        ('TERRAIN', (0.24, 0.34, 0.25, 0.52), True),
+        ('WATER', (0.10, 0.48, 0.88, 0.68), True),
+        ('CULTIVATION', (0.50, 0.64, 0.22, 0.58), True),
+        ('ROAD', (0.14, 0.16, 0.20, 0.86), True),
+        ('BUILDING', (0.95, 0.62, 0.22, 0.78), True),
+    )
+    for key, color, write_depth in fill_specs:
+        if tris_by[key]:
+            layered.append((batch_for_shader(shader, 'TRIS', {'pos': tris_by[key]}), color, 0.0, write_depth))
+
+    line_specs = (
+        ('TERRAIN', (0.36, 0.48, 0.38, 0.10), 1.0, False),
+        ('WATER', (0.38, 0.88, 1.00, 0.92), 2.0, False),
+        ('CULTIVATION', (0.72, 0.86, 0.32, 0.62), 1.2, False),
+        ('ROAD', (0.96, 0.84, 0.34, 0.92), 1.8, False),
+        ('PARCEL', (1.00, 0.72, 0.24, 0.82), 1.6, False),
+        ('VEGETATION', (0.22, 0.78, 0.34, 0.68), 1.3, False),
+        ('DETAIL', (0.42, 0.88, 0.96, 0.90), 1.6, False),
+        ('BUILDING', (1.00, 0.92, 0.64, 1.00), 2.4, False),
+    )
+    for key, color, width_px, write_depth in line_specs:
+        if lines_by[key]:
+            layered.append((batch_for_shader(shader, 'LINES', {'pos': lines_by[key]}), color, width_px, write_depth))
+
+    return all_points, layered
 
 
 def _preview(scene, document, starters=(),prepared_plan=None):
@@ -161,24 +259,8 @@ def _preview(scene, document, starters=(),prepared_plan=None):
         _previews[scene.as_pointer()]={'document':document,'blockout_plan':plan}
         return
     plan = prepared_plan or generator(document.building_id).generate(document, blockout=True)
-    points = []
-    from building_creator.blender.environment_preview import component_lines
-    for item in plan.components:
-        points.extend(component_lines(item))
-    if document.data.get('coasts'):
-        from building_creator.core.frames import point
-        for coast in document.data['coasts'].values():
-            a,b=coast['shoreline'];length=__import__('math').dist(a,b);sign=1 if coast['land_side']=='LEFT' else -1
-            normal=[-(b[1]-a[1])/length*sign,(b[0]-a[0])/length*sign];frame=document.data['frames'][coast['frame_id']]
-            for distance in (0.,coast['beach_width'],-coast['shallow_width']):
-                points.extend(point(frame,[p[0]+normal[0]*distance,p[1]+normal[1]*distance,coast['level']+.02]) for p in (a,b))
-    from building_creator.core.city import footprint
-    from building_creator.blender.environment_preview import building_box_lines
-    for item in starters:
-        placement=item['placement']
-        frame=document.data['frames'][placement['frame_id']] if placement.get('frame_id') else None
-        points.extend(building_box_lines(placement,footprint(item['blueprint'].to_dict()['parameters']),frame))
-    _line_preview(scene,points,document=document)
+    points, layered = _build_layered_batches(plan, document, starters)
+    _line_preview(scene, points, document=document, layered_batches=layered)
 
 
 def _line_preview(scene,points,**fields):

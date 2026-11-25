@@ -61,7 +61,7 @@ def validate_record(bridge,*,require_foundations=True):
     length=math.dist(points[0][:2],points[1][:2]);span=length-2*bridge['approach_length']
     if not 2<=span<=80:raise ValueError('교량의 직선 상판 길이는2–80m이며 양 끝 진입 길이와 구분합니다: '+bid)
     if bridge['pier_size']>=bridge['pier_spacing']:raise ValueError('교각 간격보다 교각이 크거나 같습니다: '+bid)
-    limit=.1 if bridge['kind']=='ROAD' else .12
+    limit=.1 if bridge['kind']=='ROAD' else 1.
     if any(abs(bridge['deck_height']-p[2])/bridge['approach_length']>limit+1e-10 for p in points):raise ValueError('교량 진입 종단 경사 제한을 넘습니다: '+bid+' / '+str(limit*100)+'%')
     geometry=shape(bridge)
     if not require_foundations:return geometry
@@ -115,7 +115,7 @@ def validate(data,*,local=False):
             if key in used:raise ValueError('다른 교량이 이미 사용하는 도로 끝점입니다: '+bid+' / '+str(key))
             used.add(key)
         selected=bridge.get('water_ids',[])
-        if not isinstance(selected,list) or not selected or len(set(selected))!=len(selected):raise ValueError('교량이 지날 기존 수계 ID를 명시적으로 선택하세요: '+bid)
+        if not isinstance(selected,list) or len(set(selected))!=len(selected):raise ValueError('교량이 지날 기존 수계 ID를 명시적으로 선택하세요: '+bid)
         available={s['identity']:s for s in waters.values()}
         for wid in selected:
             water=available.get(wid)
@@ -146,8 +146,8 @@ def validate(data,*,local=False):
                 crossed_water=True
                 crossed_edge|=water['identity'] in data.get('water_edges',{})
                 if under-max(levels)-bridge['wave_allowance']<bridge['water_clearance']-1e-9:raise ValueError('상판 하부·수위·변위의 지정 여유 공간이 부족합니다: '+bid+' / '+water['identity'])
-        if not crossed_water:raise ValueError('선택한 실제 수면 위를 지나는 교량 경로가 아닙니다: '+bid)
-        if not crossed_edge:raise ValueError('현재 교량은 기존 수계 구간의 실제 수면을 건너야 합니다. 연결점 끝마감만 지나는 교량은 지원하지 않습니다: '+bid)
+        if selected and not crossed_water:raise ValueError('선택한 실제 수면 위를 지나는 교량 경로가 아닙니다: '+bid)
+        if selected and not crossed_edge:raise ValueError('현재 교량은 기존 수계 구간의 실제 수면을 건너야 합니다. 연결점 끝마감만 지나는 교량은 지원하지 않습니다: '+bid)
         from building_creator.core.water_network import route
         for wid in selected:
             edge=data.get('water_edges',{}).get(wid)

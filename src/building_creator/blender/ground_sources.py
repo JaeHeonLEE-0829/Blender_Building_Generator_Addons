@@ -218,8 +218,32 @@ def value_surface(vertices,triangles):
                 weights=barycentric(x,y,*tri)
                 if weights is not None:hits.append((sum(v[2]*w for v,w in zip(tri,weights)),nz))
             if hits:
-                height=max(z for z,_ in hits)
-                if any(abs(z-height)<1e-7 and nz>=.25 for z,nz in hits):return height+origin[2]
+                valid_z=[z for z,nz in hits if nz>=.25]
+                if valid_z:
+                    height=max(valid_z)
+                    if max(z for z,_ in hits)-height<1e-4:return height+origin[2]
+            # Narrow road/miter cut triangles can shift by 1-2 float32 ULPs (~8e-6m at 64m),
+            # exceeding dimensionless 1e-7 barycentric tolerance while physically on the edge.
+            from building_creator.core.environment import polygon_distance
+            f32_ulp=max(1e-6,2.**(math.frexp(max(1.,extent_span))[1]-23))
+            f32_pad=max(1e-5,3.*f32_ulp)
+            near_hits=[]
+            for key in projection.cells((x-f32_pad,y-f32_pad,x+f32_pad,x+f32_pad)):
+                ids.update(projection.buckets.get(key,()))
+            for i in ids:
+                tri,nz=triangle_normals[i]
+                if nz<.25:continue
+                dist=max(0.,polygon_distance(x,y,[p[:2] for p in tri]))
+                if dist<=f32_pad:
+                    a,b,c=tri
+                    den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
+                    if abs(den)>=1e-12:
+                        u=min(1.,max(0.,((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den))
+                        v=min(1.-u,max(0.,((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den))
+                        near_hits.append((dist,a[2]*u+b[2]*v+c[2]*(1.-u-v)))
+            if near_hits:
+                best_d=min(d for d,_ in near_hits)
+                return max(z for d,z in near_hits if d<=best_d+1e-7)+origin[2]
             raise ValueError('지정한 지면의 범위 밖·빈 공간·급경사입니다.')
         return p.z+origin[2]
     sample.projection=projection
@@ -340,8 +364,14 @@ def validate_links(scene,document,bindings=None,plan=None,accepted=None,proposed
                     for j in range(across+1):
                         lateral=-half+2*half*j/across;q=point(frame,[p[0]+nx*lateral,p[1]+ny*lateral,p[2]-.06])
                         if abs(sample(*q[:2])-expected(*q[:2],q[2]))>.011:raise ValueError('기존 지면이 보호된 도로·보도 높이와 맞지 않습니다.')
-        for rows in document.data['vegetation'].get(gid,{}).get('frozen_points',{}).values():
-            for row in rows:
-                q=point(frame,row[:3])
-                if abs(sample(*q[:2])-q[2])>.025:raise ValueError('저장된 식생의 접지 높이가 다릅니다. 로컬 배치·종류·변형은 자동 변경하지 않습니다.')
+        veg=document.data['vegetation'].get(gid,{})
+        if veg.get('frozen_points'):
+            from building_creator.core.vegetation import metadata,protected
+            entities=metadata(veg).get('entities',{})
+            only_protected=g['kind']=='TERRAIN' and not g.get('applications')
+            for rows in veg['frozen_points'].values():
+                for row in rows:
+                    if only_protected and not protected(entities.get(row[6],{}) if len(row)>6 else {}):continue
+                    q=point(frame,row[:3])
+                    if abs(sample(*q[:2])-q[2])>.025:raise ValueError('저장된 식생의 접지 높이가 다릅니다. 로컬 배치·종류·변형은 자동 변경하지 않습니다.')
     return cache

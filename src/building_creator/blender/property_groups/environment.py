@@ -265,6 +265,8 @@ from building_creator.blender.property_groups.water_network import PROPERTIES as
 BCEnvironmentSettings.__annotations__.update(water_properties)
 from building_creator.blender.property_groups.bridges import PROPERTIES as bridge_properties
 BCEnvironmentSettings.__annotations__.update(bridge_properties)
+from building_creator.blender.property_groups.connection_hubs import PROPERTIES as hub_properties
+BCEnvironmentSettings.__annotations__.update(hub_properties)
 from building_creator.blender.property_groups.coasts import PROPERTIES as coast_properties
 BCEnvironmentSettings.__annotations__.update(coast_properties)
 

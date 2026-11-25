@@ -14,13 +14,26 @@ class BC_OT_vegetation_brush(bpy.types.Operator):
     def poll(cls,context):return context.area and context.area.type=='VIEW_3D' and context.scene.get('bc_environment_document')
     def invoke(self,context,event):
         from building_creator.operators.jobs import generation_running
+        from building_creator.blender.adapters.environment import load_environment
+        from building_creator.blender.property_groups.environment import target_ground
         if generation_running() or _brushes:return {'CANCELLED'}
         self.scene=context.scene;self.area=context.area;self.region=next(r for r in self.area.regions if r.type=='WINDOW');self.rv=self.area.spaces.active.region_3d
+        env_doc=load_environment(self.scene)
+        s=self.scene.bc_environment
+        if env_doc is not None and not env_doc.read_only and s.veg_ground_id not in env_doc.data.get('grounds',{}):
+            try:
+                inferred_gid=target_ground(self.scene,env_doc)
+                if inferred_gid:s.veg_ground_id=inferred_gid
+            except Exception:
+                pass
         try:self.document,self.gid=vr.target(self.scene);vr.validate(self.scene,self.document,self.gid)
         except ValueError as exc:self.report({'WARNING'},str(exc));return {'CANCELLED'}
         self.centers=[];self.point=None;self.proposal=None;self.pending=False;self.alive=True;self.error=''
         self.timer=context.window_manager.event_timer_add(.05,window=context.window);self.handler=bpy.types.SpaceView3D.draw_handler_add(self._draw,(),'WINDOW','POST_VIEW')
-        self.area.header_text_set('식생 브러시 · 왼쪽 드래그 확정 · Esc 획 취소/종료 · Ctrl Z 종료 후 장면 Undo · 보호 항목 유지')
+        if s.veg_action=='REMOVE':
+            self.area.header_text_set('나무·조경 지우개 브러시 · 왼쪽 드래그로 걸리는 나무·풀·바위 제거 · Esc 종료 · 잠금 식생 유지')
+        else:
+            self.area.header_text_set('식생 브러시 · 왼쪽 드래그 확정 · Esc 획 취소/종료 · Ctrl Z 종료 후 장면 Undo · 보호 항목 유지')
         _brushes.add(self);context.window_manager.modal_handler_add(self);return {'RUNNING_MODAL'}
     def hit(self,context,event):
         if self.scene.bc_environment.veg_ground_id!=self.gid:
@@ -90,7 +103,10 @@ class BC_OT_vegetation_brush(bpy.types.Operator):
         from gpu_extras.batch import batch_for_shader
         shader=gpu.shader.from_builtin('UNIFORM_COLOR');radius=self.scene.bc_environment.veg_radius
         loop=[(self.point[0]+radius*math.cos(i*math.tau/64),self.point[1]+radius*math.sin(i*math.tau/64),self.point[2]+.16) for i in range(65)]
-        shader.bind();shader.uniform_float('color',(1,.12,.08,1) if self.error else (.15,1,.4,1));batch_for_shader(shader,'LINE_STRIP',{'pos':loop}).draw(shader)
+        shader.bind()
+        is_erase=self.scene.bc_environment.veg_action=='REMOVE'
+        ring_color=(1,.12,.08,1) if self.error else ((1,.48,.18,1) if is_erase else (.15,1,.4,1))
+        shader.uniform_float('color',ring_color);batch_for_shader(shader,'LINE_STRIP',{'pos':loop}).draw(shader)
         if self.proposal:
             from building_creator.core.frames import point
             from building_creator.core.vegetation import rows,metadata
@@ -107,4 +123,53 @@ class BC_OT_vegetation_brush(bpy.types.Operator):
         if not self.alive:return
         self.alive=False;self.centers=[];self.proposal=None;_brushes.discard(self);context.window_manager.event_timer_remove(self.timer);bpy.types.SpaceView3D.draw_handler_remove(self.handler,'WINDOW');self.area.header_text_set(None);self.area.tag_redraw()
 
-CLASSES=(BC_OT_vegetation_brush,)
+class BC_OT_quick_veg_brush(bpy.types.Operator):
+    """One-click preset launcher for erasing all plants/rocks vs planting vegetation."""
+    bl_idname='building_creator.quick_veg_brush'
+    bl_label='빠른 식생 지우개·심기 브러시'
+    bl_description='클릭 한 번으로 나무·수풀·바위 지우개 또는 심기 브러시를 바로 시작합니다'
+
+    mode:bpy.props.EnumProperty(
+        name='동작',
+        items=[
+            ('ERASE','나무·조경 지우개','걸리는 나무·수풀·풀·바위를 드래그해 한 번에 지웁니다'),
+            ('PLANT','나무·풀 심기','선택한 나무·수풀·풀을 드래그해 심습니다'),
+        ],
+        default='ERASE',
+    )
+
+    @classmethod
+    def poll(cls,context):
+        return bool(context and context.area and context.area.type=='VIEW_3D' and context.scene and context.scene.get('bc_environment_document'))
+
+    def invoke(self,context,event):
+        from building_creator.operators import environment_brush,viewport_pick
+        from building_creator.blender.adapters.environment import load_environment
+        from building_creator.blender.property_groups.environment import target_ground
+
+        environment_brush.cancel_all()
+        viewport_pick.cancel_all()
+        cancel_all()
+
+        scene=context.scene
+        s=scene.bc_environment
+        env_doc=load_environment(scene)
+        if env_doc is not None and not env_doc.read_only and s.veg_ground_id not in env_doc.data.get('grounds',{}):
+            try:
+                gid=target_ground(scene,env_doc)
+                if gid:s.veg_ground_id=gid
+            except Exception:
+                pass
+
+        if self.mode=='ERASE':
+            s.veg_action='REMOVE'
+            s.veg_filter='ALL'
+            if s.veg_radius<4.0:
+                s.veg_radius=5.0
+        else:
+            s.veg_action='ADD'
+
+        return bpy.ops.building_creator.vegetation_brush('INVOKE_DEFAULT')
+
+
+CLASSES=(BC_OT_vegetation_brush,BC_OT_quick_veg_brush)

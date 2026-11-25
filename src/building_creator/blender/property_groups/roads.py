@@ -51,6 +51,8 @@ PROPERTIES={
  'road_connect_target':selector('road','road_connect_target_id','연결할 기존 도로'),
  'road_connect_segment':selector('connect_segment','road_connect_segment_id','연결할 기존 구간'),
  'road_connect_height':FloatProperty(name='연결 접합 월드 높이(m)',default=.06),
+ 'road_via_points':StringProperty(default='',options={'HIDDEN','SKIP_SAVE'}),
+ 'road_connect_segment_b_index':IntProperty(default=0,min=0,max=64,options={'HIDDEN','SKIP_SAVE'}),
  'road_edit_width':FloatProperty(name='도로 폭(m)',default=4,min=.1,max=100),
  'road_edit_sidewalk':FloatProperty(name='한쪽 보도 폭(m)',default=1,min=0,max=30),
  'road_lane_count':IntProperty(name='전체 차로 수',default=2,min=1,max=8),

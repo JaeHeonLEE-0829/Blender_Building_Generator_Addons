@@ -75,7 +75,8 @@ def raw(scene):return tuple(scene.get(k) for k in ('bc_environment_document','bc
 def inputs(scene):
     from building_creator.application.services.road_proposal import FIELDS,VECTORS
     s=scene.bc_environment
-    return tuple(tuple(getattr(s,k)) if k in VECTORS else getattr(s,k) for k in FIELDS)
+    runtime_fields=(*FIELDS,'road_via_points','road_connect_segment_b_index')
+    return tuple(tuple(getattr(s,k)) if k in VECTORS else getattr(s,k) for k in runtime_fields)
 
 def observed(scene,env,city,report,changed=()):
     plan=load_environment_plan(scene)
@@ -176,7 +177,8 @@ def proposal_steps(scene,cancelled=lambda:False,*,fields=None,compute=None,input
     from building_creator.core.city import CityDocument
     from building_creator.application.services.road_proposal import FIELDS,compute as road_compute
     from building_creator.application.services.transaction import Cancelled
-    signature=raw(scene);settings=input_reader(scene);values=dict(zip(fields or FIELDS,settings));compute=compute or road_compute
+    runtime_fields=fields or (*FIELDS,'road_via_points','road_connect_segment_b_index')
+    signature=raw(scene);settings=input_reader(scene);values=dict(zip(runtime_fields,settings));compute=compute or road_compute
     def check():
         if cancelled():raise Cancelled('도로 미리보기 취소')
         if raw(scene)!=signature or input_reader(scene)!=settings:raise ValueError('도로 계산 중 문서·입력이 변경됐습니다. 다시 미리보기하세요.')

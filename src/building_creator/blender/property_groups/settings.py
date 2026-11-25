@@ -223,6 +223,42 @@ class BCSettings(bpy.types.PropertyGroup):
     snap_roles: StringProperty(default='',description='Comma-separated semantic anchor roles; empty accepts all roles')
     snap_distance: FloatProperty(default=5,min=.001,max=10000,subtype='DISTANCE')
     asset_choice: EnumProperty(items=registered_asset_items)
+    ui_mode: EnumProperty(
+        name='화면 구성 / UI layout',
+        items=[
+            ('GUIDED','가이드 허브 / Guided hub','큰 그림부터 클릭 편집까지 한 화면에서 단계별로 안내합니다'),
+            ('CLASSIC','전문가 전체 패널 / Classic panels','기존 24개 세부 도메인 패널을 모두 펼쳐 표시합니다'),
+        ],
+        default='GUIDED',
+    )
+    hub_stage: EnumProperty(
+        name='제작 단계 / Authoring stage',
+        items=[
+            ('BIG_PICTURE','1 · 큰 그림','완성형 프리셋으로 전체 배경·마을·건물의 큰 틀을 먼저 만듭니다'),
+            ('REFINE','2 · 클릭 편집','뷰포트에서 바꿀 대상을 클릭해 좁혀가며 다듬습니다'),
+            ('LOOK_EXPORT','3 · 조명·완성','시간대 조명·분위기 합성·파일 내보내기로 마무리합니다'),
+        ],
+        default='BIG_PICTURE',
+    )
+    selection_zoom: EnumProperty(
+        name='건물 선택 단위 / Selection zoom',
+        items=[
+            ('BUILDING','건물 전체','건물의 전체 크기·용도·양식·외벽 재질을 편집합니다'),
+            ('PART','개별 부품 (창문·문·옥상)','클릭한 창문·문·벽면·옥상 부품만 골라 바꿉니다'),
+        ],
+        default='BUILDING',
+    )
+    show_detail_props: BoolProperty(
+        name='세부 설정 펼치기 / Detailed controls',
+        description='자주 쓰지 않는 정밀 수치 슬라이더를 추가로 펼칩니다',
+        default=False,
+    )
+    live_update: BoolProperty(
+        name='실시간 자동 반영 / Live update',
+        description='수치를 조절하면 미리보기 확인 절차 없이 즉시 실제 3D 모델에 반영합니다',
+        default=True,
+    )
+    last_theme_key: StringProperty(default='HILLSIDE_VILLAGE')
 
 
 PARAMETERS={'floors':'building.floor_count','floor_height':'building.floor_height','width':'site.width',

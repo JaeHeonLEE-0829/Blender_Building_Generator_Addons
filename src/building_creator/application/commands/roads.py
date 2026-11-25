@@ -11,7 +11,7 @@ from building_creator.core.values import new_id,digest
 from building_creator.core.regions import overlap,meet
 from building_creator.core.road_frontage import KEY as FRONTAGE,resolve,bind
 
-def propose(environment,city,road_id,region_id,action,*,point_id=None,segment_id=None,position=None,end_position=None,width=None,sidewalk=None,insertion='SEGMENT',connection=None,lane_count=2,lane_forward=1,lane_side='RIGHT',handle_start=None,handle_end=None):
+def propose(environment,city,road_id,region_id,action,*,point_id=None,segment_id=None,position=None,end_position=None,width=None,sidewalk=None,insertion='SEGMENT',connection=None,lane_count=2,lane_forward=1,lane_side='RIGHT',handle_start=None,handle_end=None,via_points=None):
     if environment.read_only:raise ValueError('지원하지 않는 도로·환경 형식입니다. 원본을 유지합니다.')
     env,town=upgrade(environment,city or CityDocument());d=env.to_dict()
     linked=[jid for jid,j in d.get('road_junctions',{}).items() if any(m['road_id']==road_id for m in j['members'])]
@@ -30,11 +30,13 @@ def propose(environment,city,road_id,region_id,action,*,point_id=None,segment_id
         if any(value.get(k) for k in ('locked','detached','user_modified','overrides')):raise ValueError('잠금·분리·사용자 수정된 도로·구역·지면·소유자입니다.')
     if target.get('applications') or d['grounds'][context['ground_id']].get('application_target'):raise ValueError('적용 지형의 도로 편집은 적용을 Undo한 뒤 수행하세요. 기존 0.8.11 제한을 유지합니다.')
     if creating:
-        if any(not isinstance(p,(list,tuple)) or len(p)!=3 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in (position,end_position)):raise ValueError('새 도로의 시작·끝 월드 XYZ를 명시적으로 지정하세요.')
+        extras=list(via_points or ())
+        world_points=[position,*extras,end_position]
+        if any(not isinstance(p,(list,tuple)) or len(p)!=3 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in world_points):raise ValueError('새 도로의 시작·끝 월드 XYZ를 명시적으로 지정하세요.')
         if any(type(v) not in (int,float) or not math.isfinite(v) for v in (width,sidewalk)):raise ValueError('유한한 도로·보도 폭을 지정하세요.')
         road_id=new_id('road');frame=d['frames'][region['frame_id']]
         road={k:region[k] for k in ('ground_id','owner_id','frame_id')}
-        road.update(points=[point(frame,p,inverse=True) for p in (position,end_position)],width=width,sidewalk=sidewalk,blend=3.,locked=False,extensions={})
+        road.update(points=[point(frame,p,inverse=True) for p in world_points],width=width,sidewalk=sidewalk,blend=3.,locked=False,extensions={})
     else:road=deepcopy(before)
     promote(road,road_id,region_id);original_ids=[] if creating else list(road['point_ids']);original_segments=[] if creating else list(road['segment_ids'])
     history=road['extensions'][KEY];retired_points=history['retired_points'];retired_segments=history['retired_segments']
@@ -107,8 +109,39 @@ def propose(environment,city,road_id,region_id,action,*,point_id=None,segment_id
         # intermediate Blender road. The existing junction command checks the
         # complete connected network, masks, height, references and ownership.
         try:
+            if connection['kind']=='T':
+                seg_idx=0 if endpoint=='START' else len(road['segment_ids'])-1
+                seg_b=road['segment_ids'][seg_idx]
+                pt_b=road['point_ids'][0 if endpoint=='START' else -1]
+            else:
+                seg_idx=int(connection.get('segment_b_index',0))
+                if not 0<=seg_idx<len(road['segment_ids']):seg_idx=0
+                seg_b=road['segment_ids'][seg_idx]
+                pt_b=''
+            # Recover exact float64 orthogonality when Blender FloatVectorProperty (float32)
+            # rounds a 90-degree segment by ~1e-6 (sub-millimeter ULP drift at 50m+).
+            target_r=d['roads'][target_id]
+            t_sids=target_r.get('segment_ids') or [f'rdseg_{i}' for i in range(len(target_r['points'])-1)]
+            if target_segment in t_sids:
+                ti=t_sids.index(target_segment);ta,tb=target_r['points'][ti:ti+2];tlen=math.dist(ta[:2],tb[:2])
+                if tlen>1e-6:
+                    tu=[(tb[0]-ta[0])/tlen,(tb[1]-ta[1])/tlen];tv=[-tu[1],tu[0]]
+                    pa,pb=road['points'][seg_idx],road['points'][seg_idx+1];blen=math.dist(pa[:2],pb[:2])
+                    if blen>1e-6:
+                        dot=abs((pb[0]-pa[0])*tu[0]+(pb[1]-pa[1])*tu[1])/blen
+                        if 0<dot<1e-4:
+                            if connection['kind']=='T':
+                                anchor=pa if endpoint=='START' else pb
+                                free=pb if endpoint=='START' else pa
+                                proj=(free[0]-anchor[0])*tv[0]+(free[1]-anchor[1])*tv[1]
+                                free[0]=anchor[0]+tv[0]*proj;free[1]=anchor[1]+tv[1]*proj
+                            else:
+                                mid=[(pa[0]+pb[0])/2,(pa[1]+pb[1])/2]
+                                for pt in (pa,pb):
+                                    proj=(pt[0]-mid[0])*tv[0]+(pt[1]-mid[1])*tv[1]
+                                    pt[0]=mid[0]+tv[0]*proj;pt[1]=mid[1]+tv[1]*proj
             connected=junction(EnvironmentDocument(trial),town,kind=connection['kind'],road_a=target_id,segment_a=target_segment,
-                road_b=road_id,segment_b=road['segment_ids'][0],point_b=road['point_ids'][0 if endpoint=='START' else -1] if connection['kind']=='T' else '',
+                road_b=road_id,segment_b=seg_b,point_b=pt_b,
                 region_id=region_id,height=connection.get('height'))
         except (ValueError,KeyError,TypeError) as exc:
             reasons.append('교차 연결 '+str(target_id)+' / '+str(target_segment)+' · '+str(exc))

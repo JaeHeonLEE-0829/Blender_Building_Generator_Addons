@@ -3,6 +3,16 @@ bl_info={'name':'Building Creator','author':'Building Creator contributors','ver
          'blender':(5,2,0),'location':'View3D > Sidebar > Building Creator',
          'description':'Universal Blueprint-based building authoring','category':'Add Mesh'}
 
+if '_registered' in locals():
+    import sys as _sys
+    if _registered:
+        try:
+            unregister()
+        except Exception:
+            _registered.clear()
+    for _mod_key in [k for k in list(_sys.modules) if k.startswith('building_creator.')]:
+        _sys.modules.pop(_mod_key, None)
+
 _registered=[]
 
 
@@ -81,8 +91,26 @@ def register():
              BC_OT_register_asset,BC_OT_generate,BC_OT_job_status,BC_OT_cancel_job,BC_OT_clear_scene,
              *task_classes,*design_classes,*preset_classes,*city_classes,*city_job_classes,
              *browser_classes,*utility_classes,BC_PT_utility_connections,*water_classes,BC_PT_water_network,*coast_classes,BC_PT_coasts,*cultivation_classes,BC_PT_cultivation,*bridge_classes,BC_PT_bridges,BC_PT_city,BC_PT_building,BC_PT_workflow,BC_PT_diagnostics)
+    from building_creator.blender import selection_intent
+    from building_creator.blender import live_apply
+    from building_creator.operators.smart_fix import CLASSES as smart_fix_classes
+    from building_creator.operators.quick_start import CLASSES as quick_start_classes
+    from building_creator.operators.viewport_pick import CLASSES as viewport_pick_classes
+    from building_creator.operators.connection_hubs import CLASSES as connection_hub_classes
+    from building_creator.ui.hub.look_cards import CLASSES as hub_look_classes
+    from building_creator.ui.hub.panel import CLASSES as hub_panel_classes
+    from building_creator.ui.hub.legacy_gate import gate_legacy_panel
+    from building_creator.ui.gizmos import hud_overlay
+    hub_ui_classes=(*hub_look_classes,*hub_panel_classes)
+    all_classes=(*classes,BC_PT_scene_look,*compositor_property_classes,*compositor_classes,BC_PT_compositing,
+                 *selection_intent.CLASSES,*live_apply.CLASSES,*smart_fix_classes,*quick_start_classes,*viewport_pick_classes,*connection_hub_classes,*hub_ui_classes)
     try:
-        for cls in (*classes,BC_PT_scene_look,*compositor_property_classes,*compositor_classes,BC_PT_compositing):
+        for cls in all_classes:
+            if (isinstance(cls,type) and issubclass(cls,bpy.types.Panel)
+                    and getattr(cls,'bl_space_type','')=='VIEW_3D'
+                    and getattr(cls,'bl_region_type','')=='UI'
+                    and cls not in hub_ui_classes):
+                gate_legacy_panel(cls)
             bpy.utils.register_class(cls); _registered.append(cls)
         bpy.types.Scene.bc_settings=bpy.props.PointerProperty(type=BCSettings)
         bpy.types.Scene.bc_asset_inspection=bpy.props.PointerProperty(type=BCAssetInspectionSettings)
@@ -95,6 +123,9 @@ def register():
         from building_creator.blender import asset_inspection
         asset_inspection.register()
         overlays.register()
+        hud_overlay.register()
+        selection_intent.register()
+        live_apply.register()
         register_keymaps()
         from building_creator.ui import preset_browser
         preset_browser.register_runtime()
@@ -105,6 +136,14 @@ def register():
 
 def unregister():
     import bpy
+    from building_creator.operators.viewport_pick import cancel_all as cancel_viewport_picks
+    cancel_viewport_picks()
+    from building_creator.blender import live_apply
+    live_apply.unregister()
+    from building_creator.blender import selection_intent
+    selection_intent.unregister()
+    from building_creator.ui.gizmos import hud_overlay
+    hud_overlay.unregister()
     from building_creator.blender import asset_inspection
     asset_inspection.unregister()
     from building_creator.blender import display_environment
@@ -151,5 +190,8 @@ def unregister():
     if hasattr(bpy.types.WindowManager,'bc_compositor_inputs'):
         del bpy.types.WindowManager.bc_compositor_inputs
     for cls in reversed(_registered):
-        bpy.utils.unregister_class(cls)
+        if getattr(cls,'is_registered',True):
+            bpy.utils.unregister_class(cls)
     _registered.clear()
+    from building_creator.ui.hub.legacy_gate import ungate_all_legacy_panels
+    ungate_all_legacy_panels()
