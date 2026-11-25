@@ -1,5 +1,13 @@
 # 현재 개발 진행도
 
+## 0.9.1 Guided Hub·도로/다리 자동 병합·연결점 모듈 (2026-11-25, 정리 2026-11-26)
+
+24개 전문가 패널 대신 큰 그림을 먼저 만들고 뷰포트에서 클릭한 부분만 다듬는 Guided Hub를 기본 화면으로 도입했다(`ui/hub/`, `blender/selection_intent.py`, `operators/viewport_pick.py`, `operators/smart_fix.py`, `ui/gizmos/hud_overlay.py`). 선 미리보기 대신 실제 3D 결과를 바로 반영하고(`blender/live_apply.py`), 클릭으로 놓은 도로·다리의 교차점을 자동으로 합치며(`application/services/auto_merge.py`), 연결부는 `BRIDGEHEAD`·`PLAZA`·`ROUNDABOUT` 3D 연결점 모듈로 잇는다(`core|generators|application/commands|operators/connection_hubs.py`). 도로·다리·연결점 모듈의 1클릭 삭제와 `INFRA_ERASE` 클릭 지우개를 추가했다. 기존 패널은 삭제하지 않고 `CLASSIC` 모드에서 그대로 쓴다. [0.9.1 릴리스 노트](../../release/v0.9.1.md).
+
+- **검증(2026-11-26)**: `tools/verify_repo.py --strict` 통과, 단위 시험 198개 파일 중 191개 통과, `tests/integration/test_guided_hub_ui.py` 5/5 통과. 실패 7개 파일은 과거 버전 읽기 호환 시험이 요구하는 `.local/environment-v1/full-goal-20261025/`의 예전 설치본·ZIP이 D: 드라이브 손상으로 사라져서 생긴 것이며 코드 변경과 무관하다.
+- **아직 확인하지 않은 것**: 설치본에서의 실제 UI 조작(특히 도로 놓기 — 구현 중 사용자가 반복해서 실패를 보고함), 건물·부품 카드와 조명·내보내기 카드의 실사용, 0.9.0에서 통과한 나머지 네이티브 통합 시험의 재실행.
+- **환경 제약**: D: 드라이브에 불량 블록이 있어 교체 전까지 F400급 대규모 증거 생성과 D: 전체 스캔을 하지 않는다. `active-evidence/compositing-bundle`은 격리 폴더로 읽지도 지우지도 않는다. Blender 사용자 폴더가 사라져 설치본이 없으므로 실사용 확인 전에 `dist/building_creator-0.9.1.zip`을 다시 설치해야 한다.
+
 ## 0.9.0 통합·최적화·8환경 활성화 완료 (2026-11-24)
 
 미병합 상태였던 `0.8.320`–`0.8.321` 및 분기 16–27 변경을 정식 저장소에 통합하고, B1/B2 결함(`ScaledPreview` `ID user count error` 11→0건, HDR EV float32 허용 오차, SceneLook 1.3–1.7 가드·뷰포트 조명 토글, 도시 편집 범위/프리셋 보안, 도로·지면·수계 버전 보존, `village_textures` 단일 건물 프리셋 `KeyError`)을 모두 수정했다. Core·Generator·Blender 런타임 전 계층의 무손실 성능 최적화(`SpatialIndex`, `FlushValidationContext`, 슬라이스 경계 `_apply_index`, `_MaterialSnapshot`, `foreach_set`)를 적용하고 8개 환경(`RESIDENTIAL`·`VALLEY`·`SEA`·`MOUNTAIN`·`COUNTRYSIDE`·`COMMERCIAL`·`INDUSTRIAL`·`GREEN`)을 개발 플래그 없이 정식 활성화했다.
