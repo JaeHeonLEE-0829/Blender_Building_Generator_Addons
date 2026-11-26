@@ -76,7 +76,10 @@ def contacts(scene,document,plan,*,planned=False,accepted=None,ctx=None):
                     obj=verified_mesh(scene,document,entry,accepted,subject='교량 지면',objects_by_cid=objects_by_cid,verified_cids=verified_cids);vertices=[list(v.co) for v in obj.data.vertices]
                     for face in obj.data.polygons:
                         tri=[vertices[i] for i in face.vertices]
-                        if len(tri)!=3 or cross(*tri)<=0:raise ValueError('교량 지면 삼각형이 퇴화·반전됐습니다: '+bid)
+                        if len(tri)!=3:raise ValueError('교량 지면 삼각형이 퇴화·반전됐습니다: '+bid)
+                        area2=cross(*tri)
+                        if area2==0:continue  # zero-area face: no coverage, no support (see terrain_triangles_index)
+                        if area2<0:raise ValueError('교량 지면 삼각형이 퇴화·반전됐습니다: '+bid)
                         ti=len(triangles);triangles.append(tri);soil_index.insert(ti,bounds_of(tri))
                 soils[soil_key]=(triangles,soil_index)
             triangles,soil_index=soils[soil_key]

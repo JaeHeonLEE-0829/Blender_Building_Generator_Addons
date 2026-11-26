@@ -87,7 +87,10 @@ def contacts(scene,document,plan,*,planned=False,accepted=None,ctx=None):
                     actual=verified_mesh(scene,document,candidate,accepted,subject='수계 지면');coords=[list(v.co) for v in actual.data.vertices]
                     for face in actual.data.polygons:
                         tri=[coords[i] for i in face.vertices]
-                        if len(tri)!=3 or cross(*tri)<=0:raise ValueError('수계 지면의 실제 삼각형이 퇴화·반전됐습니다: '+identity)
+                        if len(tri)!=3:raise ValueError('수계 지면의 실제 삼각형이 퇴화·반전됐습니다: '+identity)
+                        area2=cross(*tri)
+                        if area2==0:continue  # zero-area face: no coverage, no support (see terrain_triangles_index)
+                        if area2<0:raise ValueError('수계 지면의 실제 삼각형이 퇴화·반전됐습니다: '+identity)
                         i=len(triangles);triangles.append(tri);index.insert(i,bounds_of(tri))
                 soils[soil_key]=triangles,index
             triangles,index=soils[soil_key]

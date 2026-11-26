@@ -240,10 +240,23 @@ def tile_mesh(ground, bounds, sites, roads, strokes):
                 # resample an access ramp or protected pad simply to add vertices.
                 return base_height(x,y)
             lookup={(round(v[0],10),round(v[1],10)):i for i,v in enumerate(vertices)}
+            # Native meshes store float32. A cut point that lands within a few
+            # float32 steps of an existing vertex (a road edge grazing a grid
+            # vertex) would become a second, coincident vertex after realization
+            # and leave zero-area terrain triangles. Weld such points to the
+            # existing vertex in the plan instead; both sides of the cut share it.
+            weld=4*2.**(math.floor(math.log2(max(1.,*(abs(c) for c in bounds))))-23)
+            near={}
+            for i,v in enumerate(vertices):near.setdefault((math.floor(v[0]/weld),math.floor(v[1]/weld)),[]).append(i)
             def index(p):
                 key=round(p[0],10),round(p[1],10)
                 if key not in lookup:
-                    lookup[key]=len(vertices);vertices.append([*key,refined_height(*key)])
+                    bx,by=math.floor(key[0]/weld),math.floor(key[1]/weld)
+                    found=next((k for i in (bx-1,bx,bx+1) for j in (by-1,by,by+1) for k in near.get((i,j),())
+                                if abs(vertices[k][0]-key[0])<=weld and abs(vertices[k][1]-key[1])<=weld),None)
+                    if found is None:
+                        found=len(vertices);vertices.append([*key,refined_height(*key)]);near.setdefault((bx,by),[]).append(found)
+                    lookup[key]=found
                 return lookup[key]
             refined=[];polygons=[]
             for face in faces:
@@ -273,6 +286,7 @@ def tile_mesh(ground, bounds, sites, roads, strokes):
                         k=index(p)
                         if not ids or ids[-1]!=k:ids.append(k)
                     if len(ids)>1 and ids[0]==ids[-1]:ids.pop()
+                    if len(ids)<3:continue
                     if curved_roads:polygons.append(ids)
                     else:refined.extend([ids[0],ids[i],ids[i+1]] for i in range(1,len(ids)-1) if polygon_area([vertices[k][:2] for k in (ids[0],ids[i],ids[i+1])])>1e-10)
             faces=_conforming_surface(vertices,polygons,index,ground['cell_size']) if curved_roads else refined

@@ -338,7 +338,16 @@ class FlushValidationContext:
             coords = [list(v.co) for v in actual.data.vertices]
             for face in actual.data.polygons:
                 tri = [coords[i] for i in face.vertices]
-                if len(tri) != 3 or cross(*tri) <= 0:
+                if len(tri) != 3:
+                    raise ValueError(error_message)
+                area2 = cross(*tri)
+                if area2 == 0:
+                    # A zero-area face covers nothing and supports nothing, so it
+                    # cannot change any coverage or contact result. Scenes saved
+                    # before terrain cut points were welded can still contain a
+                    # few of them where a road edge grazed a grid vertex.
+                    continue
+                if area2 < 0:
                     raise ValueError(error_message)
                 ti = len(triangles)
                 triangles.append(tri)
