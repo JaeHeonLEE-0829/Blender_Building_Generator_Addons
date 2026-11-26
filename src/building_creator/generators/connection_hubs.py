@@ -165,6 +165,33 @@ class _MeshBuilder:
         }
 
 
+def _convex_outline(points: Sequence[Sequence[float]]) -> list[tuple[float, float, float]]:
+    """Counter-clockwise convex outline of `(x, y, z)` points in plan; z rides along."""
+    best: dict[tuple[float, float], float] = {}
+    for x, y, z in points:
+        key = (round(float(x), 6), round(float(y), 6))
+        best[key] = max(best.get(key, -math.inf), float(z))
+    pts = sorted(best)
+    if len(pts) < 3:
+        return []
+
+    def turn(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list[tuple[float, float]] = []
+    for p in pts:
+        while len(lower) >= 2 and turn(lower[-2], lower[-1], p) <= 1e-9:
+            lower.pop()
+        lower.append(p)
+    upper: list[tuple[float, float]] = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and turn(upper[-2], upper[-1], p) <= 1e-9:
+            upper.pop()
+        upper.append(p)
+    ring = lower[:-1] + upper[:-1]
+    return [(x, y, best[(x, y)]) for x, y in ring] if len(ring) >= 3 else []
+
+
 def _sample_ground_z(ground: dict, strokes: Sequence[dict], x: float, y: float, fallback: float) -> float:
     if ground.get('kind') == 'TERRAIN':
         from building_creator.generators.environment import raw_height
@@ -483,6 +510,40 @@ def geometry(data: dict, hub: dict) -> dict:
             top = pz + 0.012
             mb.add_tapered_prism(start, end, half, half, base_z, top, base_z, top, top_role='sidewalk', side_role='retaining')
         return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
+
+    # Ends that already meet at one level (bridge to bridge on open ground, a road
+    # starting at a bridge landing, roads branching from a joint) need only the ground
+    # between their end faces paved. A roundabout is an explicit request for the disc.
+    port_z = [float(p.get('anchor_z', p['point'][2])) for p in ports]
+    if not through and len(ports) >= 2 and style != 'ROUNDABOUT' and max(port_z) - min(port_z) <= 0.30:
+        corners = []
+        for port, z in zip(ports, port_z):
+            px, py = float(port['point'][0]), float(port['point'][1])
+            ux, uy = float(port['direction'][0]), float(port['direction'][1])
+            ulen = math.hypot(ux, uy) or 1.0
+            ux, uy = ux / ulen, uy / ulen
+            half = max(0.65, float(port['width']) * 0.5 + float(port.get('sidewalk', 0.0)))
+            # The end face itself, and 20 cm under the start of the bridge or road.
+            for along in (0.0, 0.20):
+                for side in (-1.0, 1.0):
+                    corners.append((px + ux * along - uy * side * half, py + uy * along + ux * side * half, z + 0.012))
+        outline = _convex_outline(corners)
+        if len(outline) >= 3:
+            role = 'asphalt' if all(p['target_kind'] == 'ROAD' for p in ports) else 'sidewalk'
+            mid = mb.add_vert(
+                sum(v[0] for v in outline) / len(outline),
+                sum(v[1] for v in outline) / len(outline),
+                sum(v[2] for v in outline) / len(outline),
+            )
+            low = mb.add_vert(mb.vertices[mid][0], mb.vertices[mid][1], base_z)
+            top = [mb.add_vert(*v) for v in outline]
+            bottom = [mb.add_vert(v[0], v[1], base_z) for v in outline]
+            for i in range(len(outline)):
+                j = (i + 1) % len(outline)
+                mb.add_face((mid, top[i], top[j]), role)
+                mb.add_face((bottom[i], bottom[j], top[j], top[i]), 'retaining')
+                mb.add_face((low, bottom[j], bottom[i]), 'retaining')
+            return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
 
     # 1. Main circular/24-gon paved deck + deep stone retaining foundation skirt
     top_center = mb.add_vert(cx, cy, cz_deck)

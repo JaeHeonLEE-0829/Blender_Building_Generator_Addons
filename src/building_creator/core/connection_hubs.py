@@ -259,7 +259,8 @@ def discover_ports_around(
             # If the road endpoint sits inside the hub circle, advance smoothly along the road segment to the hub rim
             raw_ep_z = ep[2]
             rel_along = (ep[0] - cx) * ux + (ep[1] - cy) * uy
-            if rel_along < radius + 0.20:
+            # A road end already at hub height is joined at its real end face.
+            if rel_along < radius + 0.20 and abs(raw_ep_z - cz_ref) > 0.30:
                 advance = min(seg_len * 0.85, (radius + 0.25) - rel_along)
                 if advance > 0.05:
                     t_adv = advance / seg_len

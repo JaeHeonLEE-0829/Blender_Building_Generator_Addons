@@ -187,6 +187,43 @@ class ConnectionHubTests(unittest.TestCase):
         self.assertIn(hid, removed_br['pruned_hub_ids'])
         self.assertNotIn(hid, removed_br['environment'].data.get('connection_hubs', {}))
 
+    def test_free_landing_continues_into_a_second_bridge_or_a_sharply_turning_road(self):
+        env, city, _gid, rid, bplan = self._canyon_bridge_scene()
+        south_end = bplan['world_end']
+
+        # 1. A second bridge clicked beside the free landing starts from that landing and
+        #    asks for one joint centred between the two toes.
+        second = solve_bridge_plan(
+            env,
+            rid,
+            (south_end[0] + 0.6, south_end[1] - 0.5, south_end[2]),
+            (south_end[0] + 4.0, south_end[1] - 12.0, south_end[2]),
+            preferred_width=2.0,
+            city=city,
+        )
+        start = second['world_start']
+        self.assertLessEqual(math.hypot(start[0] - south_end[0], start[1] - south_end[1]), 2.5)
+        near = [a for a in second['hub_anchors'] if math.hypot(a[0] - south_end[0], a[1] - south_end[1]) <= 2.0]
+        self.assertEqual(1, len(near), second['hub_anchors'])
+
+        # 2. A road that turns back sharply cannot leave along the bridge axis. It is still
+        #    started at that landing (trimmed clear of the deck) and still asks for a joint.
+        turned = solve_road_plan(
+            env,
+            rid,
+            (south_end[0] + 0.2, south_end[1] + 0.1, south_end[2]),
+            (south_end[0] + 10.0, south_end[1] + 2.0, south_end[2]),
+            2.2,
+            0.0,
+            city=city,
+        )
+        self.assertEqual('CREATE', turned['mode'])
+        self.assertEqual(1, len(turned['hub_anchors']))
+        anchor = turned['hub_anchors'][0]
+        self.assertLessEqual(math.hypot(anchor[0] - south_end[0], anchor[1] - south_end[1]), 0.05)
+        road_start = turned['road_position']
+        self.assertLessEqual(math.hypot(road_start[0] - south_end[0], road_start[1] - south_end[1]), 4.5)
+
 
 if __name__ == '__main__':
     unittest.main()

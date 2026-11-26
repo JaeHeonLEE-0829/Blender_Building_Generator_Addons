@@ -102,5 +102,68 @@ class LevelLandingHubTests(unittest.TestCase):
         self.assertTrue(all(abs(v[2] - 9.66) < 0.3 or v[2] < 9.0 or v[2] > 9.66 + 0.4 for v in mesh['vertices']))
 
 
+def level_joint_hub(style, ports):
+    return {
+        'hub_version': '1.0.0', 'hub_id': 'chub_00000000-0000-4000-8000-000000000002', 'region_id': 'region_a',
+        'ground_id': 'gnd_a', 'owner_id': 'env_a', 'frame_id': 'frame_a', 'center': [0.0, 0.0, 0.5],
+        'radius': 1.9, 'style': style, 'material': 'sidewalk', 'ports': ports, 'locked': False, 'extensions': {},
+    }
+
+
+def port(kind, point_xyz, direction, width, sidewalk=0.0, end='START'):
+    return {
+        'port_id': 'hpt_' + kind + str(point_xyz[0]) + str(point_xyz[1]), 'target_kind': kind,
+        'target_id': kind.lower() + '_x', 'target_end': end, 'point': list(point_xyz), 'direction': list(direction),
+        'width': width, 'sidewalk': sidewalk, 'anchor_z': point_xyz[2],
+    }
+
+
+FLAT = {'grounds': {'gnd_a': {'kind': 'FLAT', 'bounds': [-64, -64, 64, 64]}}, 'strokes': []}
+
+
+class LevelJointPadTests(unittest.TestCase):
+    def test_three_level_bridges_on_open_ground_share_one_flat_pad(self):
+        ports = [
+            port('BRIDGE', [0.0, 1.2, 0.5], [0.0, 1.0], 2.0),
+            port('BRIDGE', [1.3, -0.6, 0.5], [0.9, -0.44], 2.0),
+            port('BRIDGE', [-1.3, -0.6, 0.5], [-0.9, -0.44], 2.0),
+        ]
+        mesh = hub_geometry(FLAT, level_joint_hub('BRIDGEHEAD', ports))
+        self.assertEqual({'sidewalk', 'retaining'}, set(mesh['materials']))
+        # Paved top only: nothing stands above it (no curb ring, gate post or rail).
+        self.assertLessEqual(max(v[2] for v in mesh['vertices']), 0.5 + 0.02)
+        # Every toe lies inside the paved outline.
+        top = [v for v in mesh['vertices'] if abs(v[2] - 0.512) < 1e-6]
+        xs, ys = [v[0] for v in top], [v[1] for v in top]
+        for p in ports:
+            self.assertTrue(min(xs) <= p['point'][0] <= max(xs) and min(ys) <= p['point'][1] <= max(ys))
+
+    def test_road_ends_only_are_paved_in_asphalt(self):
+        ports = [
+            port('ROAD', [0.0, 2.0, 0.56], [0.0, 1.0], 3.0, 1.0),
+            port('ROAD', [2.0, 0.0, 0.56], [1.0, 0.0], 3.0, 1.0),
+        ]
+        mesh = hub_geometry(FLAT, level_joint_hub('PLAZA', ports))
+        self.assertEqual({'asphalt', 'retaining'}, set(mesh['materials']))
+
+    def test_explicit_roundabout_keeps_its_disc(self):
+        ports = [
+            port('ROAD', [0.0, 3.0, 0.56], [0.0, 1.0], 3.0, 1.0),
+            port('ROAD', [3.0, 0.0, 0.56], [1.0, 0.0], 3.0, 1.0),
+        ]
+        hub = level_joint_hub('ROUNDABOUT', ports)
+        hub['radius'] = 3.6
+        mesh = hub_geometry(FLAT, hub)
+        self.assertIn('curb', mesh['materials'])
+
+    def test_joint_with_a_real_height_difference_is_not_flattened(self):
+        ports = [
+            port('BRIDGE', [0.0, 2.6, -0.4], [0.0, 1.0], 2.0),
+            port('ROAD', [2.4, 0.0, 0.56], [1.0, 0.0], 3.0, 0.0),
+        ]
+        mesh = hub_geometry(FLAT, level_joint_hub('BRIDGEHEAD', ports))
+        self.assertIn('curb', mesh['materials'])
+
+
 if __name__ == '__main__':
     unittest.main()

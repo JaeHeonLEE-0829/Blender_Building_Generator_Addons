@@ -854,10 +854,28 @@ def solve_road_plan(
                     return cand
 
     # ── Priority 5: Safe Freehand Road (trimmed off roads/sites/bridges) ──────
-    ra, rb = solve_freehand_road_endpoints(env, region_id, world_a, world_b, width, sidewalk)
+    # A click at a bridge landing whose road cannot leave along the bridge axis (a sharp
+    # turn) still means "start this road at that bridge". Aim from the landing itself so
+    # trimming stops as close to it as the bridge allows, and ask for a joint there.
+    free_a, free_b = world_a, world_b
+    landing_anchors = []
+    for snap, is_start in ((br_snap_a, True), (br_snap_b, False)):
+        if snap is None:
+            continue
+        toe = snap['point']
+        toe_road = _to_world([toe[0], toe[1], toe[2] + 0.06])
+        if is_start:
+            free_a = toe_road
+        else:
+            free_b = toe_road
+        landing_anchors.append(_to_world(toe))
+    if math.hypot(free_b[0] - free_a[0], free_b[1] - free_a[1]) < 2.1:
+        free_a, free_b, landing_anchors = world_a, world_b, []
+    ra, rb = solve_freehand_road_endpoints(env, region_id, free_a, free_b, width, sidewalk)
     fallback_plan['road_position'] = ra
     fallback_plan['road_end_position'] = rb
     fallback_plan['preview_points'] = [ra, rb]
+    fallback_plan['hub_anchors'] = landing_anchors
     return fallback_plan
 
 
@@ -958,6 +976,21 @@ def solve_pedestrian_bridge(
                     best = (d - r_half, [float(qx), float(qy)])
         return None if best is None else best[1]
 
+    def _nearest_bridge_landing(pt: Sequence[float]) -> list[float] | None:
+        """Landing point of another bridge within reach of `pt`: continue from that bridge."""
+        best = None
+        for br in env.data.get('bridges', {}).values():
+            if root(env.data, br['ground_id']) != physical_gid:
+                continue
+            br_fr = env.data['frames'][br['frame_id']]
+            reach = 3.0 + float(br.get('width', 2.0)) * 0.5
+            for bp in br.get('points', ()):
+                lp = point(frame, point(br_fr, bp), inverse=True)
+                d = math.hypot(pt[0] - lp[0], pt[1] - lp[1])
+                if d <= reach and (best is None or d < best[0]):
+                    best = (d, [float(lp[0]), float(lp[1])])
+        return None if best is None else best[1]
+
     click_la, click_lb = list(raw_la), list(raw_lb)
     raw_ux = raw_uy = 0.0
 
@@ -1030,8 +1063,9 @@ def solve_pedestrian_bridge(
     # clicked, the landing sits on the embankment below the road and needs stairs to
     # reach it. Aim at the road centerline instead; trimming then backs the toe out
     # until it is flush to the curb. Keep the click itself if that leaves no clear toe.
-    snap_la = _nearest_road_centerline(click_la) or click_la
-    snap_lb = _nearest_road_centerline(click_lb) or click_lb
+    # A click beside another bridge's landing continues from that landing the same way.
+    snap_la = _nearest_road_centerline(click_la) or _nearest_bridge_landing(click_la) or click_la
+    snap_lb = _nearest_road_centerline(click_lb) or _nearest_bridge_landing(click_lb) or click_lb
     trim_a = trim_b = 0.0
     for cand_a, cand_b in ((snap_la, snap_lb), (click_la, snap_lb), (snap_la, click_lb), (click_la, click_lb)):
         if math.hypot(cand_b[0] - cand_a[0], cand_b[1] - cand_a[1]) < 4.5:
@@ -1261,6 +1295,26 @@ def solve_pedestrian_bridge(
                     break
         if near_road_or_hub:
             hub_anchors.append((float(cand_w[0]), float(cand_w[1]), float(cand_w[2])))
+            continue
+        # Two bridges meeting on open ground share a landing plaza centred between their toes.
+        nearest_toe = None
+        for br in env.data.get('bridges', {}).values():
+            if root(env.data, br['ground_id']) != physical_gid:
+                continue
+            br_fr = env.data['frames'][br['frame_id']]
+            reach = 3.0 + (width + float(br.get('width', 2.0))) * 0.5
+            for bp in br.get('points', ()):
+                tw = point(br_fr, bp)
+                d = math.hypot(cand_w[0] - tw[0], cand_w[1] - tw[1])
+                if d <= reach and (nearest_toe is None or d < nearest_toe[0]):
+                    nearest_toe = (d, tw)
+        if nearest_toe is not None:
+            tw = nearest_toe[1]
+            hub_anchors.append((
+                (float(cand_w[0]) + float(tw[0])) * 0.5,
+                (float(cand_w[1]) + float(tw[1])) * 0.5,
+                (float(cand_w[2]) + float(tw[2])) * 0.5,
+            ))
 
     return {
         'kind': 'PEDESTRIAN',
