@@ -6,7 +6,7 @@ import math
 from typing import Sequence
 
 import bpy
-from bpy.props import EnumProperty, FloatVectorProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, StringProperty
 
 
 def _run_steps_sync(steps):
@@ -505,6 +505,82 @@ class BC_OT_confirm_connection_action(bpy.types.Operator):
             return {'CANCELLED'}
 
 
+# Scene pointer -> the other selected bridges still to change, after the one being changed now.
+_CONVERT_QUEUE: dict[int, dict] = {}
+
+
+def conversion_order(data: dict, active: str, names: Sequence[str], kind: str) -> list[str]:
+    """The active bridge and every other selected one that can become `kind`, hosts first.
+
+    A bridge standing on another's deck is laid against that deck, so the deck is changed
+    before it: a roadway cannot arrive on a footbridge, and a footbridge moved along with its
+    host must be changed after the host has moved it.
+    """
+    from building_creator.core.bridges import deck_joints
+
+    bridges = data.get('bridges', {})
+    chosen = [active] if active else []
+    for name in names:
+        parts = str(name).split(':')
+        if len(parts) >= 2 and parts[0] == 'bridge' and parts[1] not in chosen:
+            record = bridges.get(parts[1])
+            if record is not None and record.get('kind') in ('PEDESTRIAN', 'VEHICLE') and record['kind'] != kind:
+                chosen.append(parts[1])
+    ordered: list[str] = []
+    while len(ordered) < len(chosen):
+        for bid in chosen:
+            if bid in ordered:
+                continue
+            record = bridges.get(bid)
+            hosts = {j['bridge_id'] for j in deck_joints(data, record) if j is not None} if record else set()
+            if not any(h in chosen and h not in ordered for h in hosts):
+                ordered.append(bid)
+                break
+        else:
+            ordered.extend(b for b in chosen if b not in ordered)
+    return ordered
+
+
+def _convert_queue_timer():
+    """Change the next selected bridge once the change before it, and its hubs, have settled."""
+    from building_creator.blender import live_apply
+
+    scenes = {sc.as_pointer(): sc for sc in bpy.data.scenes}
+    for ptr, item in list(_CONVERT_QUEUE.items()):
+        scene = scenes.get(ptr)
+        if scene is None:
+            _CONVERT_QUEUE.pop(ptr, None)
+            continue
+        s = scene.bc_environment
+        if s.busy or ptr in live_apply._PENDING_COMMITS or ptr in live_apply._PENDING_HUB_ANCHORS:
+            item['idle'] = 0
+            continue
+        item['idle'] += 1
+        if item['idle'] < 5:
+            continue
+        note = s.bridge_convert_note.partition('|')[2]
+        if note and note not in item['notes']:
+            item['notes'].append(note)
+        if not item['ids']:
+            _CONVERT_QUEUE.pop(ptr, None)
+            if len(item['notes']) > 1:
+                s.bridge_convert_note = s.bridge_id + '|' + ' '.join(item['notes'])
+            continue
+        bid = item['ids'].pop(0)
+        item['idle'] = 0
+        try:
+            window = bpy.context.window_manager.windows[0]
+            area = next((a for a in window.screen.areas if a.type == 'VIEW_3D'), None)
+            override = {'window': window}
+            if area is not None:
+                override.update(area=area, region=next((r for r in area.regions if r.type == 'WINDOW'), None))
+            with bpy.context.temp_override(**override):
+                bpy.ops.building_creator.bridge_convert_kind(kind=item['kind'], bridge_id=bid, queued=True)
+        except Exception as exc:
+            item['notes'].append(f'다리({bid[-6:]}): {exc}')
+    return 0.1 if _CONVERT_QUEUE else None
+
+
 class BC_OT_bridge_convert_kind(bpy.types.Operator):
     """Re-lay the selected bridge between its own two landings as a footbridge or a vehicle bridge."""
 
@@ -522,8 +598,21 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
         default='VEHICLE',
     )
     bridge_id: StringProperty(default='', options={'SKIP_SAVE'})
+    queued: BoolProperty(default=False, options={'SKIP_SAVE', 'HIDDEN'})
 
     def execute(self, context):
+        result = self._convert(context)
+        scene = context.scene
+        rest = getattr(self, '_rest', [])
+        if rest and not self.queued:
+            # Every other selected bridge follows, one change at a time.
+            _CONVERT_QUEUE[scene.as_pointer()] = {'kind': self.kind, 'ids': list(rest), 'notes': [], 'idle': 0}
+            if not bpy.app.timers.is_registered(_convert_queue_timer):
+                bpy.app.timers.register(_convert_queue_timer, first_interval=0.1)
+            return {'FINISHED'}
+        return result
+
+    def _convert(self, context):
         from building_creator.application.commands.bridges import propose as bridge_propose
         from building_creator.application.services.auto_merge import _is_veg_only_block, solve_bridge_conversion
         from building_creator.blender.adapters.city import load_city
@@ -541,6 +630,11 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
             self.report({'WARNING'}, '진행 중인 작업이 완료된 뒤 다시 시도하세요.')
             return {'CANCELLED'}
         bid = self.bridge_id or s.bridge_id
+        self._rest = []
+        if not self.queued:
+            chain = conversion_order(env.data, bid, [o.name for o in (getattr(context, 'selected_objects', None) or ())], self.kind)
+            if chain:
+                bid, self._rest = chain[0], chain[1:]
         label = '차량교' if self.kind == 'VEHICLE' else '보행교'
         if self.kind == 'VEHICLE':
             width, sidewalk = float(s.bridge_draw_vehicle_width), float(s.bridge_draw_vehicle_sidewalk)
@@ -559,7 +653,25 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
         )
 
         def attempt(size):
-            plan = solve_bridge_conversion(env, bid, self.kind, width=size[0], sidewalk=size[1])
+            # A wider bridge may only fit beside its own line: a neighbour at the same curb
+            # leaves room on one side. Far enough that the edge facing it stays put, then further.
+            if bridge is None:
+                raise ValueError('종류를 바꿀 다리를 먼저 선택하세요.')
+            grow = (size[0] + 2.0 * size[1] - float(bridge['width']) - 2.0 * float(bridge['sidewalk'])) / 2.0
+            shifts = [0.0] + ([side * step for step in (grow, grow + 0.75) for side in (1.0, -1.0)] if grow > 1e-6 else [])
+            refusal = None
+            for shift in shifts:
+                try:
+                    plan = attempt_at(size, shift)
+                except ValueError as exc:
+                    refusal = refusal or exc
+                    continue
+                plan['shift'] = shift
+                return plan
+            raise refusal
+
+        def attempt_at(size, shift):
+            plan = solve_bridge_conversion(env, bid, self.kind, width=size[0], sidewalk=size[1], _shift=shift)
             frame = env.data['frames'][bridge['frame_id']]
             # Check the change before touching the editor, so a refusal leaves nothing half-entered.
             check = bridge_propose(
@@ -608,7 +720,7 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
                 if not any(k in str(exc) for k in ('폭', '겹칩니다', '경사', '붙일 자리')):
                     break
         if plan is None:
-            message = f'{label}로 바꿀 수 없습니다: {first_refusal}'
+            message = f'다리({bid[-6:]})는 {label}로 바꿀 수 없습니다: {first_refusal}'
             if len(sizes) > 1 and any(k in first_refusal for k in ('폭', '겹칩니다', '경사')):
                 message += ' (더 좁은 폭으로도 놓을 자리가 없었습니다.)'
             s.message = message
@@ -618,7 +730,7 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
         try:
             apply_bridge_plan(scene, bridge['region_id'], plan, bridge_id=bid)
         except ValueError as exc:
-            message = f'{label}로 바꿀 수 없습니다: {exc}'
+            message = f'다리({bid[-6:]})는 {label}로 바꿀 수 없습니다: {exc}'
             s.message = message
             s.bridge_convert_note = bid + '|' + message
             self.report({'WARNING'}, message)
@@ -630,6 +742,8 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
             note = (
                 f" 요청한 폭은 이 자리에 맞지 않아 차도 {plan['width']:g}m · 보도 {plan['sidewalk']:g}m로 줄여 놓았습니다."
             )
+        if plan.get('shift'):
+            note += f" 옆 다리·도로와 겹치지 않도록 옆으로 {abs(plan['shift']):g}m 옮겨 놓았습니다."
         if plan.get('companions'):
             note += ' 붙어 있던 다리(' + ', '.join(g[-6:] for g in sorted(plan['companions'])) + ')도 새 상판에 맞춰 다시 붙였습니다.'
         message = f'다리({bid[-6:]})를 {label}로 바꿨습니다.{note} Ctrl+Z로 되돌릴 수 있습니다.'

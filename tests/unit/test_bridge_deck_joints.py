@@ -300,7 +300,8 @@ class VehicleBridgeTests(PlainScene):
         self.assertFalse(result['blocked'], result['report']['reasons'])
         hub = propose_sync_hub_at_point(result['environment'], self.city, self.rid, plan['hub_anchors'][0])
         self.assertEqual({('BRIDGE', 'START'), ('ROAD', 'END')}, {(p['target_kind'], p['target_end']) for p in hub['hub']['ports']})
-        self.assertEqual({'asphalt', 'retaining'}, set(hub_geometry(hub['environment'].data, hub['hub'])['materials']))
+        # Roadway to roadway in asphalt, the sidewalks carried across beside it on their curbs.
+        self.assertEqual({'asphalt', 'sidewalk', 'curb', 'retaining'}, set(hub_geometry(hub['environment'].data, hub['hub'])['materials']))
 
     def test_vehicle_bridge_beside_a_road_gets_a_driveway_across_the_sidewalk(self):
         plan = self.solve(self.with_road, (-30.0, -41.4, 0.5), (-30.0, -62.0, 0.5), preferred_width=6.0, kind='VEHICLE', sidewalk=1.0)

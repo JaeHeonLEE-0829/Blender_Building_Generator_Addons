@@ -462,6 +462,206 @@ def _build_port_transition(
                 mb.add_post(ppx, ppy, ppz + curb_h - 0.02, ppz + 0.98, 0.07, 'fence_metal_dark')
 
 
+def _corner_run(a, da, b, db, target_radius: float, reach: float, steps: int = 6) -> list[tuple[float, float]]:
+    """The edge of a joint from end-face corner `a` round to corner `b`, as `steps + 3` points.
+
+    The two branches' edges run back from their end faces (against `da`, `db`). Where those lines
+    meet, the corner between them is rounded: an outer corner as widely as the nearer end face
+    allows, an inner one with a turning radius. Where they do not meet, the edge is straight.
+    """
+    count = steps + 3
+    straight = [(a[0] + (b[0] - a[0]) * k / (count - 1), a[1] + (b[1] - a[1]) * k / (count - 1)) for k in range(count)]
+    cross = da[0] * db[1] - da[1] * db[0]
+    if abs(cross) < 0.09:
+        return straight
+    ex, ey = b[0] - a[0], b[1] - a[1]
+    t = (ex * db[1] - ey * db[0]) / -cross
+    s = (-da[0] * ey + da[1] * ex) / -cross
+    if t < -1e-6 or s < -1e-6 or max(t, s) > reach:
+        return straight
+    x = (a[0] - da[0] * t, a[1] - da[1] * t)
+    phi = math.acos(max(-1.0, min(1.0, da[0] * db[0] + da[1] * db[1])))
+    if not math.radians(8) <= phi <= math.radians(172):
+        return straight
+    tangent = min(t, s)
+    if cross > 0.0:
+        # An inner corner (the paving wraps round it): a turning radius, no more.
+        tangent = min(tangent, target_radius / math.tan(phi / 2.0))
+    radius = tangent * math.tan(phi / 2.0)
+    bx, by = da[0] + db[0], da[1] + db[1]
+    norm = math.hypot(bx, by)
+    centre = (x[0] + bx / norm * tangent / math.cos(phi / 2.0), x[1] + by / norm * tangent / math.cos(phi / 2.0))
+    first = (x[0] + da[0] * tangent, x[1] + da[1] * tangent)
+    last = (x[0] + db[0] * tangent, x[1] + db[1] * tangent)
+    a0 = math.atan2(first[1] - centre[1], first[0] - centre[0])
+    a1 = math.atan2(last[1] - centre[1], last[0] - centre[0])
+    sweep = (a1 - a0 + math.pi) % math.tau - math.pi
+    arc = [(centre[0] + math.cos(a0 + sweep * k / steps) * radius, centre[1] + math.sin(a0 + sweep * k / steps) * radius) for k in range(steps + 1)]
+    return [(a[0], a[1])] + arc + [(b[0], b[1])]
+
+
+def _simple_outline(points: Sequence[Sequence[float]]) -> bool:
+    """A counter-clockwise outline whose edges do not cross each other."""
+    count = len(points)
+    if count < 3 or sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(points, list(points[1:]) + [points[0]])) <= 1e-6:
+        return False
+
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    for i in range(count):
+        p, q = points[i], points[(i + 1) % count]
+        for j in range(i + 2, count):
+            if (j + 1) % count == i:
+                continue
+            r, s = points[j], points[(j + 1) % count]
+            if side(p, q, r) * side(p, q, s) < -1e-12 and side(r, s, p) * side(r, s, q) < -1e-12:
+                return False
+    return True
+
+
+def _ear_triangles(points: Sequence[Sequence[float]]) -> list[tuple[int, int, int]] | None:
+    """Triangles of a simple counter-clockwise outline (ear clipping), or None where that fails."""
+    def area2(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    left = list(range(len(points)))
+    triangles: list[tuple[int, int, int]] = []
+    while len(left) > 3:
+        for k in range(len(left)):
+            i0, i1, i2 = left[k - 1], left[k], left[(k + 1) % len(left)]
+            p, q, r = points[i0], points[i1], points[i2]
+            turn = area2(p, q, r)
+            if abs(turn) <= 1e-10:
+                left.pop(k)
+                break
+            if turn < 0.0:
+                continue
+            # Another corner of the outline in or on this triangle (not one lying on its own corners).
+            if any(
+                min(area2(p, q, points[j]), area2(q, r, points[j]), area2(r, p, points[j])) >= -1e-10
+                and min(math.dist(points[j][:2], c[:2]) for c in (p, q, r)) > 1e-9
+                for j in left if j not in (i0, i1, i2)
+            ):
+                continue
+            triangles.append((i0, i1, i2))
+            left.pop(k)
+            break
+        else:
+            return None
+    if len(left) == 3 and abs(area2(points[left[0]], points[left[1]], points[left[2]])) > 1e-10:
+        triangles.append((left[0], left[1], left[2]))
+    return triangles
+
+
+def _level_joint(mb: '_MeshBuilder', ports: Sequence[dict], port_z: Sequence[float], base_z: float, drivable, ground_z) -> bool:
+    """Pave the ground between any number of branch ends that meet at one level, at any angle.
+
+    Going round the joint, the left edge of each branch is led to the right edge of the next:
+    straight where they face each other, round a corner where they turn. Roadways get one
+    surface of asphalt from mouth to mouth; where they carry sidewalks, a raised band follows
+    the outside of every turn, and a parapet or rail stands wherever the ground falls away
+    below the joint. Returns False where the ends overlap so that no outline comes of it.
+    """
+    count = len(ports)
+    branches = []
+    for port, z in zip(ports, port_z):
+        ux, uy = float(port['direction'][0]), float(port['direction'][1])
+        norm = math.hypot(ux, uy) or 1.0
+        ux, uy = ux / norm, uy / norm
+        # The end face, 20 cm under the start of the bridge or road.
+        px, py = float(port['point'][0]) + ux * 0.20, float(port['point'][1]) + uy * 0.20
+        walk = float(port.get('sidewalk', 0.0))
+        outer = max(0.65, float(port['width']) * 0.5 + walk)
+        inner = float(port['width']) * 0.5 if walk > 0.0 else outer
+        branches.append({'p': (px, py), 'd': (ux, uy), 'n': (-uy, ux), 'outer': outer, 'inner': inner, 'z': float(z), 'port': port})
+    cx = sum(b['p'][0] for b in branches) / count
+    cy = sum(b['p'][1] for b in branches) / count
+    branches.sort(key=lambda b: math.atan2(b['p'][1] + b['d'][1] * 2.0 - cy, b['p'][0] + b['d'][0] * 2.0 - cx))
+    roadway = all(drivable(b['port']) for b in branches)
+    banded = roadway and any(b['inner'] < b['outer'] - 1e-6 for b in branches)
+    reach = 3.0 * max(b['outer'] for b in branches) + 8.0
+
+    def corner(b, half, side):
+        return (b['p'][0] + b['n'][0] * half * side, b['p'][1] + b['n'][1] * half * side)
+
+    rings = {}
+    for name in ('outer', 'inner') if banded else ('outer',):
+        ring = []
+        for index, b in enumerate(branches):
+            nxt = branches[(index + 1) % count]
+            run = _corner_run(corner(b, b[name], 1.0), b['d'], corner(nxt, nxt[name], -1.0), nxt['d'], 1.5 if roadway else 0.6, reach)
+            steps = len(run) - 1
+            ring.append([(x, y, b['z'] + (nxt['z'] - b['z']) * k / steps) for k, (x, y) in enumerate(run)])
+        rings[name] = ring
+    # Round the joint: each branch's mouth (right corner, left corner), then the run to the next.
+    outline = [v for index, run in enumerate(rings['outer']) for v in [(*corner(branches[index], branches[index]['outer'], -1.0), branches[index]['z'])] + run[:-1]]
+    if not _simple_outline(outline):
+        return False
+    lift = 0.012
+    walk_top = 0.15 + lift
+    surface = outline
+    if banded:
+        surface = [v for index, run in enumerate(rings['inner']) for v in [(*corner(branches[index], branches[index]['inner'], -1.0), branches[index]['z'])] + run[:-1]]
+        if not _simple_outline(surface):
+            banded, surface = False, outline
+    triangles = _ear_triangles(surface)
+    floor = _ear_triangles(outline)
+    if triangles is None or floor is None:
+        return False
+
+    top = [mb.add_vert(x, y, z + lift) for x, y, z in surface]
+    for i0, i1, i2 in triangles:
+        mb.add_face((top[i0], top[i1], top[i2]), 'asphalt' if roadway else 'sidewalk')
+    if banded:
+        for outer_run, inner_run in zip(rings['outer'], rings['inner']):
+            for (o0, o1), (i0, i1) in zip(zip(outer_run, outer_run[1:]), zip(inner_run, inner_run[1:])):
+                if math.dist(o0[:2], o1[:2]) <= 1e-6 and math.dist(i0[:2], i1[:2]) <= 1e-6:
+                    continue
+                quad = [mb.add_vert(o0[0], o0[1], o0[2] + walk_top), mb.add_vert(o1[0], o1[1], o1[2] + walk_top),
+                        mb.add_vert(i1[0], i1[1], i1[2] + walk_top), mb.add_vert(i0[0], i0[1], i0[2] + walk_top)]
+                mb.add_face((quad[0], quad[1], quad[2]), 'sidewalk')
+                mb.add_face((quad[0], quad[2], quad[3]), 'sidewalk')
+                # The curb between band and roadway.
+                low = [mb.add_vert(i0[0], i0[1], i0[2] + lift), mb.add_vert(i1[0], i1[1], i1[2] + lift)]
+                mb.add_face((quad[2], low[1], low[0], quad[3]), 'curb')
+    # Masonry underneath, closed all round and below.
+    for index, v in enumerate(outline):
+        w = outline[(index + 1) % len(outline)]
+        if math.dist(v[:2], w[:2]) <= 1e-6:
+            continue
+        rise = walk_top if banded else lift
+        quad = [mb.add_vert(v[0], v[1], base_z), mb.add_vert(w[0], w[1], base_z), mb.add_vert(w[0], w[1], w[2] + rise), mb.add_vert(v[0], v[1], v[2] + rise)]
+        mb.add_face(quad, 'retaining')
+    bottom = [mb.add_vert(x, y, base_z) for x, y, _z in outline]
+    for i0, i1, i2 in floor:
+        mb.add_face((bottom[i0], bottom[i2], bottom[i1]), 'retaining')
+    # A guard along each side where the ground falls away below the joint.
+    for index, run in enumerate(rings['outer']):
+        b, nxt = branches[index], branches[(index + 1) % count]
+        middle = run[len(run) // 2]
+        # A stub shorter than a stride only doubles the posts of the bridge's own railing.
+        if sum(math.dist(v[:2], w[:2]) for v, w in zip(run, run[1:])) < 1.0:
+            continue
+        if middle[2] - ground_z(middle[0], middle[1], middle[2]) <= 0.75:
+            continue
+        foot = walk_top if banded else lift
+        for v, w in zip(run, run[1:]):
+            length = math.dist(v[:2], w[:2])
+            if length <= 0.05:
+                continue
+            # Set in from the edge, on the paved side (the outline runs counter-clockwise).
+            inx, iny = -(w[1] - v[1]) / length, (w[0] - v[0]) / length
+            p0 = (v[0] + inx * 0.125, v[1] + iny * 0.125)
+            p1 = (w[0] + inx * 0.125, w[1] + iny * 0.125)
+            if roadway:
+                mb.add_quad_box_oriented(p0, p1, 0.125, v[2] + foot, v[2] + foot + 0.7, w[2] + foot, w[2] + foot + 0.7, top_role='retaining', side_role='retaining')
+            mb.add_quad_box_oriented(p0, p1, 0.035, v[2] + foot + 0.98, v[2] + foot + 1.05, w[2] + foot + 0.98, w[2] + foot + 1.05, top_role='fence_metal_dark', side_role='fence_metal_dark')
+            mb.add_post(p0[0], p0[1], v[2] + foot + (0.7 if roadway else 0.0), v[2] + foot + 1.0, 0.07, 'fence_metal_dark')
+        mb.add_post(p1[0], p1[1], run[-1][2] + foot + (0.7 if roadway else 0.0), run[-1][2] + foot + 1.0, 0.07, 'fence_metal_dark')
+    return True
+
+
 def geometry(data: dict, hub: dict) -> dict:
     """Generate complete watertight 3D `ENV_MESH` geometry for a Modular Connection Hub."""
     validate_record(hub)
@@ -587,6 +787,10 @@ def geometry(data: dict, hub: dict) -> dict:
     # between their end faces paved. A roundabout is an explicit request for the disc.
     port_z = [float(p.get('anchor_z', p['point'][2])) for p in ports]
     if not through and len(ports) >= 2 and style != 'ROUNDABOUT' and max(port_z) - min(port_z) <= 0.30:
+        if _level_joint(mb, ports, port_z, base_z, _drivable, lambda x, y, z: _sample_ground_z(ground, strokes, x, y, z)):
+            return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
+        # Ends that overlap so that no outline comes of them: the plain pad between their corners.
+        mb = _MeshBuilder()
         corners = []
         for port, z in zip(ports, port_z):
             px, py = float(port['point'][0]), float(port['point'][1])

@@ -1835,7 +1835,24 @@ def solve_bridge_conversion(
         new_width, new_walk = adopted
     total = new_width + 2.0 * new_walk
 
-    world_a, world_b = (point(frame, p) for p in points)
+    # An end that stands on another bridge's deck is aimed at that deck's centre line, on this
+    # bridge's own axis: its recorded toe stops short of the deck's edge, where no deck is found.
+    from building_creator.core.bridges import deck_edge_height
+
+    targets = [list(p) for p in points]
+    for end in (0, 1):
+        if old_joints[end] is None:
+            continue
+        host = env.data['bridges'][old_joints[end]['bridge_id']]
+        near, far = points[end], points[1 - end]
+        gx, gy = near[0] - far[0], near[1] - far[1]
+        hx, hy = host['points'][1][0] - host['points'][0][0], host['points'][1][1] - host['points'][0][1]
+        cross = gx * hy - gy * hx
+        targets[end] = [near[0], near[1], deck_edge_height(host)]
+        if abs(cross) > 1e-9:
+            along = ((host['points'][0][0] - far[0]) * hy - (host['points'][0][1] - far[1]) * hx) / cross
+            targets[end] = [far[0] + gx * along, far[1] + gy * along, deck_edge_height(host)]
+    world_a, world_b = (point(frame, p) for p in targets)
     without = env.edited(lambda d: d['bridges'].pop(bridge_id))
     plan = solve_pedestrian_bridge(
         without, bridge['region_id'], world_a, world_b, preferred_width=new_width, kind=kind, sidewalk=new_walk,
