@@ -480,11 +480,25 @@ def geometry(data: dict, hub: dict) -> dict:
     # the joint is a plain landing pad from the road edge to the bridge toe.
     through = [p for p in ports if p['target_end'] in ('INTERIOR_A', 'INTERIOR_B')]
     bridge_ports = [p for p in ports if p['target_kind'] == 'BRIDGE']
+    other_roads = [p for p in ports if p['target_kind'] == 'ROAD' and p not in through]
+
+    def _flush_with_road(port: dict) -> bool:
+        # On a sloping road, or beside a sidewalk, the landing is level when it is flush
+        # with the road surface where its toe is, not when it equals the hub centre height.
+        from building_creator.generators.bridges import road_landing_height
+        anchor = float(port.get('anchor_z', port['point'][2]))
+        if abs(anchor - cz) <= 0.30:
+            return True
+        ref = {'width': float(port['width']), 'ground_id': gid, 'frame_id': hub['frame_id']}
+        road_z = road_landing_height(data, ref, port['point'])
+        return road_z is not None and abs(anchor - road_z) <= 0.06
+
     if (
         len(through) >= 2
         and bridge_ports
-        and len(through) + len(bridge_ports) == len(ports)
-        and all(abs(float(p.get('anchor_z', p['point'][2])) - cz) <= 0.30 for p in bridge_ports)
+        and all(_flush_with_road(p) for p in bridge_ports)
+        # Road ends meeting the through road here belong to its junction, not to this joint.
+        and all(abs(float(p.get('anchor_z', p['point'][2])) - cz) <= 0.30 for p in other_roads)
     ):
         tx, ty = float(through[0]['direction'][0]), float(through[0]['direction'][1])
         tlen = math.hypot(tx, ty) or 1.0

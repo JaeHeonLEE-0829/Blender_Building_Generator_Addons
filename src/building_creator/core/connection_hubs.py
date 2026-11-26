@@ -137,6 +137,27 @@ def _sample_bridge_path_at_along(br: dict, end_name: str, along_from_end: float)
     return list(path[-1])
 
 
+def _road_surface_z_at(env_data: dict, physical_gid: str, to_local, pt: Sequence[float], reach: float) -> float | None:
+    """Surface height of the road whose edge is within `reach` of `pt` (sidewalk top if it has one)."""
+    from building_creator.core.parcels import root
+
+    best = None
+    for r in env_data.get('roads', {}).values():
+        if root(env_data, r['ground_id']) != physical_gid:
+            continue
+        raw_pts = r.get('points', ())
+        if len(raw_pts) < 2:
+            continue
+        walk = float(r.get('sidewalk', 0.0))
+        r_half = float(r.get('width', 4.0)) * 0.5 + walk
+        lpts = [to_local(r['frame_id'], p) for p in raw_pts]
+        for pa, pb in zip(lpts, lpts[1:]):
+            d, t, _qx, _qy = _project_seg_2d(float(pt[0]), float(pt[1]), pa, pb)
+            if d <= r_half + reach and (best is None or d - r_half < best[0]):
+                best = (d - r_half, pa[2] + t * (pb[2] - pa[2]) + (0.15 if walk > 0.0 else 0.0))
+    return None if best is None else best[1]
+
+
 def discover_ports_around(
     env_data: dict,
     region_id: str,
@@ -205,7 +226,12 @@ def discover_ports_around(
             rel_along = (ep[0] - cx) * ux + (ep[1] - cy) * uy
             # A landing already at hub height meets the hub at its own toe. Sampling
             # further up its rising approach would ask for steps onto the ramp.
+            # On a sloping road, or beside a sidewalk, "level" means flush with the road
+            # surface where the toe is, not equal to the height at the hub centre.
             level_landing = abs(raw_ep_z - cz_ref) <= 0.30
+            if not level_landing:
+                toe_road_z = _road_surface_z_at(env_data, physical_gid, _to_region_local, ep, float(br.get('width', 2.4)) * 0.5 + 0.3)
+                level_landing = toe_road_z is not None and abs(raw_ep_z - toe_road_z) <= 0.06
             if rel_along < radius + 0.35 and not level_landing:
                 advance = min(span * 0.42, (radius + 0.40) - rel_along)
                 if advance > 0.05:

@@ -101,6 +101,37 @@ class LevelLandingHubTests(unittest.TestCase):
         # A level landing needs no stair treads: no horizontal face sits between hub and landing height.
         self.assertTrue(all(abs(v[2] - 9.66) < 0.3 or v[2] < 9.0 or v[2] > 9.66 + 0.4 for v in mesh['vertices']))
 
+    def test_sloping_through_road_with_sidewalk_and_a_junction_road_end_still_gets_a_plain_pad(self):
+        # The road climbs 1 m over 10 m and has a sidewalk, so a landing 4 m along it sits
+        # 0.55 m above the height at the hub centre while being exactly flush with the sidewalk.
+        data = hub_fixture(0.0)
+        data['roads']['road_a'].update(points=[[-10.0, 0.0, 9.0], [10.0, 0.0, 11.0]], width=4.0, sidewalk=1.0)
+        toe = [4.0, -4.0, 10.55]
+        ports = [
+            port('BRIDGE', toe, [0.0, -1.0], 2.0, end='END'),
+            port('ROAD', [-3.9, 0.0, 9.61], [-1.0, 0.0], 4.0, 1.0, end='INTERIOR_A'),
+            port('ROAD', [3.9, 0.0, 10.39], [1.0, 0.0], 4.0, 1.0, end='INTERIOR_B'),
+            # A side road ending on the through road is part of its T junction.
+            port('ROAD', [0.0, 0.0, 10.0], [0.0, 1.0], 3.0, 0.0, end='END'),
+        ]
+        for p_ in ports[1:3]:
+            p_.pop('anchor_z')
+        hub = level_joint_hub('BRIDGEHEAD', ports)
+        hub.update(center=[0.0, 0.0, 10.0], radius=3.6, material='asphalt')
+        mesh = hub_geometry(data, hub)
+        self.assertEqual({'sidewalk', 'retaining'}, set(mesh['materials']))
+        self.assertLessEqual(max(v[2] for v in mesh['vertices']), 10.55 + 0.02)
+
+    def test_sloping_road_landing_keeps_its_toe_as_the_port(self):
+        data = hub_fixture(10.55)
+        data['roads']['road_a'].update(points=[[-10.0, 0.0, 9.0], [10.0, 0.0, 11.0]], width=4.0, sidewalk=1.0)
+        bridge = next(iter(data['bridges'].values()))
+        bridge['points'] = [[4.0, -18.0, 9.0], [4.0, -4.0, 10.55]]
+        bridge['deck_height'] = 10.9
+        ports = discover_ports_around(data, 'region_a', [0.0, 0.0, 10.0], 3.6)
+        bridge_port = next(p for p in ports if p['target_kind'] == 'BRIDGE')
+        self.assertEqual([4.0, -4.0, 10.55], bridge_port['point'])
+
 
 def level_joint_hub(style, ports):
     return {
