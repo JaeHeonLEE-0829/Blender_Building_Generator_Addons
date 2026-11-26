@@ -203,7 +203,10 @@ def discover_ports_around(
             # bridge's approach ramp right where the bridge emerges from the hub rim!
             raw_ep_z = ep[2]
             rel_along = (ep[0] - cx) * ux + (ep[1] - cy) * uy
-            if rel_along < radius + 0.35:
+            # A landing already at hub height meets the hub at its own toe. Sampling
+            # further up its rising approach would ask for steps onto the ramp.
+            level_landing = abs(raw_ep_z - cz_ref) <= 0.30
+            if rel_along < radius + 0.35 and not level_landing:
                 advance = min(span * 0.42, (radius + 0.40) - rel_along)
                 if advance > 0.05:
                     br_pt_local = _sample_bridge_path_at_along(br, end_name, advance)

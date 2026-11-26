@@ -942,8 +942,33 @@ def solve_pedestrian_bridge(
 
     reg_poly = polygon(region)
     g_bounds = ground['bounds']
-    raw_ux = (raw_lb[0] - raw_la[0]) / raw_length
-    raw_uy = (raw_lb[1] - raw_la[1]) / raw_length
+
+    def _nearest_road_centerline(pt: Sequence[float]) -> list[float] | None:
+        """Nearest road centerline point when `pt` is on or within 2.5 m of that road's edge."""
+        best = None
+        for r in env.data.get('roads', {}).values():
+            if root(env.data, r['ground_id']) != physical_gid:
+                continue
+            r_half = float(r.get('width', 4.0)) * 0.5 + float(r.get('sidewalk', 0.0))
+            r_fr = env.data['frames'][r['frame_id']]
+            lpts = [point(frame, point(r_fr, p), inverse=True) for p in r.get('points', ())]
+            for pa, pb in zip(lpts, lpts[1:]):
+                d, _t, qx, qy = _project_to_seg_2d(pt[0], pt[1], pa, pb)
+                if d <= r_half + 2.5 and (best is None or d - r_half < best[0]):
+                    best = (d - r_half, [float(qx), float(qy)])
+        return None if best is None else best[1]
+
+    click_la, click_lb = list(raw_la), list(raw_lb)
+    raw_ux = raw_uy = 0.0
+
+    def _set_axis(pa: Sequence[float], pb: Sequence[float]) -> None:
+        nonlocal raw_la, raw_lb, raw_length, raw_ux, raw_uy
+        raw_la, raw_lb = [float(pa[0]), float(pa[1])], [float(pb[0]), float(pb[1])]
+        raw_length = math.hypot(raw_lb[0] - raw_la[0], raw_lb[1] - raw_la[1])
+        raw_ux = (raw_lb[0] - raw_la[0]) / raw_length
+        raw_uy = (raw_lb[1] - raw_la[1]) / raw_length
+
+    _set_axis(raw_la, raw_lb)
 
     def _landing_clear(d0: float, d1: float, pad: float = 0.03) -> bool:
         pa = [raw_la[0] + raw_ux * d0, raw_la[1] + raw_uy * d0]
@@ -959,41 +984,65 @@ def solve_pedestrian_bridge(
                 return False
         return True
 
-    probe_len = min(1.5, raw_length * 0.28)
-    trim_a = 0.0
-    if not _landing_clear(0.0, probe_len):
-        max_ta = min(10.0, raw_length - 4.6)
-        cur = 0.2
-        while cur <= max_ta + 1e-9:
-            if _landing_clear(cur, min(raw_length, cur + probe_len)):
-                # Fine 0.04m polish backwards so landing sits ~3-6cm flush against road curb
-                fine = max(0.0, cur - 0.16)
-                while fine < cur - 1e-9:
-                    if _landing_clear(fine, min(raw_length, fine + probe_len)):
-                        cur = fine
-                        break
-                    fine = round(fine + 0.04, 4)
-                trim_a = cur
-                break
-            cur = round(cur + 0.2, 4)
+    def _trim_landings() -> tuple[float, float, bool, bool]:
+        """Back each end out along the axis until its toe is clear; report whether it ended clear."""
+        probe_len = min(1.5, raw_length * 0.28)
+        trim_a = 0.0
+        if not _landing_clear(0.0, probe_len):
+            max_ta = min(10.0, raw_length - 4.6)
+            cur = 0.2
+            while cur <= max_ta + 1e-9:
+                if _landing_clear(cur, min(raw_length, cur + probe_len)):
+                    # Fine 0.04m polish backwards so landing sits ~3-6cm flush against road curb
+                    fine = max(0.0, cur - 0.16)
+                    while fine < cur - 1e-9:
+                        if _landing_clear(fine, min(raw_length, fine + probe_len)):
+                            cur = fine
+                            break
+                        fine = round(fine + 0.04, 4)
+                    trim_a = cur
+                    break
+                cur = round(cur + 0.2, 4)
 
-    trim_b = 0.0
-    if not _landing_clear(max(trim_a, raw_length - probe_len), raw_length):
-        max_tb = min(10.0, raw_length - trim_a - 4.6)
-        cur = 0.2
-        while cur <= max_tb + 1e-9:
-            end_d = raw_length - cur
-            if _landing_clear(max(trim_a, end_d - probe_len), end_d):
-                fine = max(0.0, cur - 0.16)
-                while fine < cur - 1e-9:
-                    fd = raw_length - fine
-                    if _landing_clear(max(trim_a, fd - probe_len), fd):
-                        cur = fine
-                        break
-                    fine = round(fine + 0.04, 4)
-                trim_b = cur
-                break
-            cur = round(cur + 0.2, 4)
+        trim_b = 0.0
+        if not _landing_clear(max(trim_a, raw_length - probe_len), raw_length):
+            max_tb = min(10.0, raw_length - trim_a - 4.6)
+            cur = 0.2
+            while cur <= max_tb + 1e-9:
+                end_d = raw_length - cur
+                if _landing_clear(max(trim_a, end_d - probe_len), end_d):
+                    fine = max(0.0, cur - 0.16)
+                    while fine < cur - 1e-9:
+                        fd = raw_length - fine
+                        if _landing_clear(max(trim_a, fd - probe_len), fd):
+                            cur = fine
+                            break
+                        fine = round(fine + 0.04, 4)
+                    trim_b = cur
+                    break
+                cur = round(cur + 0.2, 4)
+        ok_a = _landing_clear(trim_a, min(raw_length, trim_a + probe_len))
+        end_b = raw_length - trim_b
+        ok_b = _landing_clear(max(trim_a, end_b - probe_len), end_b)
+        return trim_a, trim_b, ok_a, ok_b
+
+    # A click on or just beside a road means "land on that road". Left where it was
+    # clicked, the landing sits on the embankment below the road and needs stairs to
+    # reach it. Aim at the road centerline instead; trimming then backs the toe out
+    # until it is flush to the curb. Keep the click itself if that leaves no clear toe.
+    snap_la = _nearest_road_centerline(click_la) or click_la
+    snap_lb = _nearest_road_centerline(click_lb) or click_lb
+    trim_a = trim_b = 0.0
+    for cand_a, cand_b in ((snap_la, snap_lb), (click_la, snap_lb), (snap_la, click_lb), (click_la, click_lb)):
+        if math.hypot(cand_b[0] - cand_a[0], cand_b[1] - cand_a[1]) < 4.5:
+            continue
+        _set_axis(cand_a, cand_b)
+        trim_a, trim_b, ok_a, ok_b = _trim_landings()
+        if (ok_a or cand_a is click_la) and (ok_b or cand_b is click_lb):
+            break
+    else:
+        _set_axis(click_la, click_lb)
+        trim_a, trim_b, _ok_a, _ok_b = _trim_landings()
 
     cand_la = [raw_la[0] + raw_ux * trim_a, raw_la[1] + raw_uy * trim_a]
     cand_lb = [raw_lb[0] - raw_ux * trim_b, raw_lb[1] - raw_uy * trim_b]
@@ -1010,8 +1059,14 @@ def solve_pedestrian_bridge(
         raise ValueError('도로·경계 여유를 확보하면 다리 길이가 4.5m 미만입니다. 조금 더 넓게 두 지점을 클릭하세요.')
 
     surface = SupportSurface(env.data, gid, bounds_of([la, lb], max(4.0, width + 1.0)))
-    za = float(surface.height(la[0], la[1]))
-    zb = float(surface.height(lb[0], lb[1]))
+    # A landing whose toe touches a road meets that road's surface, not the
+    # embankment soil beside it (which can already be a metre lower).
+    from building_creator.generators.bridges import road_landing_height
+    landing_ref = {'width': width, 'ground_id': gid, 'frame_id': region['frame_id']}
+    road_za = road_landing_height(env.data, landing_ref, la)
+    road_zb = road_landing_height(env.data, landing_ref, lb)
+    za = float(surface.height(la[0], la[1])) if road_za is None else float(road_za)
+    zb = float(surface.height(lb[0], lb[1])) if road_zb is None else float(road_zb)
 
     ux = (lb[0] - la[0]) / length
     uy = (lb[1] - la[1]) / length

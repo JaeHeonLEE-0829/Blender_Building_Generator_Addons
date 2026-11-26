@@ -156,7 +156,12 @@ class _MeshBuilder:
             'hub_id': hub_id,
             'hub_style': style,
             'region_id': region_id,
-            'ground_id': ground_id,
+            # Not 'ground_id': a geometry payload carrying that key IS the ground
+            # mesh to every surface reader (road contacts, terrain application,
+            # ground editing). A hub stands on the ground; with that key its curbs
+            # and gate posts were sampled as terrain and every later edit of a
+            # road under a hub failed its ground-contact check.
+            'hub_ground_id': ground_id,
         }
 
 
@@ -217,6 +222,18 @@ def _build_port_transition(
 
     # Respect slight lateral offset of port center so apron aims dead-center at target
     end_pt = (cx + ux * target_along + nx * (rel_lat * 0.85), cy + uy * target_along + ny * (rel_lat * 0.85))
+    off = math.hypot(px - cx, py - cy)
+    if port['target_kind'] == 'BRIDGE' and off > 0.3 and abs(rel_lat) > 0.35:
+        # The bridge does not aim at the hub centre (an oblique landing beside a
+        # through road). Leaving the rim along the bridge direction would start the
+        # apron far around the rim from the toe and run it diagonally across the
+        # walkway. Leave the rim where the toe actually is instead.
+        rx, ry = (px - cx) / off, (py - cy) / off
+        start = max(0.30, min(rim_start, off - 0.25))
+        s0 = (cx + rx * start, cy + ry * start)
+        end_pt = (px + ux * 0.16, py + uy * 0.16)
+        half_port *= 1.25
+        half_hub = half_port
     span_len = math.hypot(end_pt[0] - s0[0], end_pt[1] - s0[1])
     if span_len < 0.25:
         return
@@ -370,6 +387,10 @@ def _build_port_transition(
         )
         # Add safety rail only on bridge portals or genuine canyon drop-offs (never blocking flat highway shoulders)
         mid_gz = _sample_ground_z(ground, strokes, (cw0[0] + cw1[0]) * 0.5, (cw0[1] + cw1[1]) * 0.5, cz)
+        # A short level apron ends where the bridge's own railing begins; a second
+        # stub rail there only doubles the posts.
+        if span_len < 1.0 and abs(dz) <= 0.24 and port['target_kind'] == 'BRIDGE':
+            continue
         if not is_highway_gate and (port['target_kind'] == 'BRIDGE' or ((cz + target_z) * 0.5 - mid_gz > 0.75)):
             mb.add_quad_box_oriented(
                 cw0,
@@ -478,6 +499,17 @@ def geometry(data: dict, hub: dict) -> dict:
         is_highway = port['target_end'] in ('INTERIOR_A', 'INTERIOR_B')
         pad = 0.42 if is_highway else 0.25
         half_ang = min(math.pi * 0.46, math.atan2(port_w * 0.55 + pad, max(0.8, radius)))
+        # A bridge that meets the rim off-axis (an oblique landing beside a through
+        # road) arrives where its toe is, not where its direction would leave the
+        # centre. Open the rim there, wider for the slanted end face, so no curb,
+        # rail or gate post is left standing in the walkway.
+        off_x, off_y = float(port['point'][0]) - cx, float(port['point'][1]) - cy
+        off = math.hypot(off_x, off_y)
+        if port['target_kind'] == 'BRIDGE' and off > 0.3:
+            toe_ang = math.atan2(off_y, off_x)
+            slant = abs(math.sin(_wrap_angle_diff(ang, toe_ang)))
+            ang = toe_ang
+            half_ang = min(math.pi * 0.46, half_ang * (1.0 + 0.8 * slant) + 0.5 * (math.tau / n_sides))
         open_sectors.append((ang, half_ang, port['target_kind'] == 'BRIDGE'))
 
     def _is_seg_open(seg_idx: int) -> bool:

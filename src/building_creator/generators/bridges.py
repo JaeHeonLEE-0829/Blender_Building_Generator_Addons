@@ -41,6 +41,27 @@ def reset_foundations(data,bridge):
     b['foundations']=foundations;validate_record(b);return b
 
 
+def road_landing_height(data,bridge,point):
+    """Road surface height where a pedestrian landing's toe touches a road, else None.
+
+    The soil beside a road on an embankment can be a metre below the carriageway
+    within the width of the toe. A landing that touches the road therefore meets
+    the road surface; everywhere else it still rests on the actual ground.
+    """
+    from building_creator.core.environment import road_strips
+    reach=bridge['width']/2+.3;best=None
+    for r in data.get('roads',{}).values():
+        if r['ground_id']!=bridge['ground_id'] or r.get('frame_id')!=bridge['frame_id']:continue
+        strips=road_strips(r)
+        if not strips or min(polygon_distance(*point[:2],sp) for sp in strips)>reach:continue
+        for a,b in zip(r['points'],r['points'][1:]):
+            dx,dy=b[0]-a[0],b[1]-a[1];length2=dx*dx+dy*dy
+            if length2<=1e-12:continue
+            t=max(0.,min(1.,((point[0]-a[0])*dx+(point[1]-a[1])*dy)/length2));distance=math.hypot(point[0]-a[0]-t*dx,point[1]-a[1]-t*dy)
+            if best is None or distance<best[0]:best=(distance,a[2]+t*(b[2]-a[2]))
+    return None if best is None else best[1]
+
+
 def verify_support(data,bridge,surface=None):
     geometry=validate_record(bridge);surface=surface or SupportSurface(data,bridge['ground_id'],bounds_of(geometry['footprint'],1.))
     near_road_ends=(False,False)
@@ -56,6 +77,8 @@ def verify_support(data,bridge,surface=None):
             )
             flags.append(near_road)
             tol=.35 if near_road else .001
+            road_z=road_landing_height(data,bridge,point)
+            if road_z is not None and abs(road_z-point[2])<=.02:continue
             if abs(surface.height(*point[:2])-point[2])>tol:raise ValueError('교량의 명시적 진입점이 실제 지면 높이와 맞지 않습니다. 지면·진입점을 자동 이동하지 않습니다: '+bridge['bridge_id'])
         near_road_ends=(flags[0],flags[1])
     # A ROAD landing meets its explicitly bound asphalt/sidewalk profile,

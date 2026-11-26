@@ -86,7 +86,10 @@ class ConnectionHubTests(unittest.TestCase):
         self.assertGreater(len(mesh['faces']), 60)
         self.assertIn('retaining', mesh['materials'])
         self.assertIn('curb', mesh['materials'])
-        self.assertIn('fence_metal_dark', mesh['materials'])
+        # The landing beside the contour road now meets the road surface, so the hub
+        # joins it level: no elevation steps, and no stub railing doubling the bridge's own.
+        bridge_port = next(p for p in hub['ports'] if p['target_kind'] == 'BRIDGE')
+        self.assertAlmostEqual(hub['center'][2], bridge_port['point'][2], delta=0.05)
         min_z = min(v[2] for v in mesh['vertices'])
         self.assertLess(min_z, hub['center'][2] - 2.0)
 
