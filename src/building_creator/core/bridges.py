@@ -12,11 +12,84 @@ from building_creator.core.parcels import contains_polygon
 from building_creator.core.regions import polygon,overlap
 
 VERSION='1.0.0'
+# A freely placed vehicle bridge is a newer record: an add-on that only knows
+# ROAD/PEDESTRIAN keeps such a document read-only instead of rejecting it.
+VEHICLE_VERSION='1.1.0'
+KINDS={'ROAD':VERSION,'PEDESTRIAN':VERSION,'VEHICLE':VEHICLE_VERSION}
 ENVIRONMENT_VERSION='1.38.0'
 FLAGS=('locked','detached','user_modified','overrides')
 
 
-def known(record):return isinstance(record,dict) and record.get('bridge_version')==VERSION
+def known(record):return isinstance(record,dict) and record.get('bridge_version') in (VERSION,VEHICLE_VERSION)
+
+
+def free(bridge):
+    """Landings are explicit ground points, not bound road endpoints."""
+    return bridge['kind']!='ROAD'
+
+
+def deck_edge_height(bridge):
+    """Walking surface along the outer edge of the level deck."""
+    return bridge['deck_height']+(.15 if bridge['sidewalk'] else 0.)
+
+
+def deck_joint(bridge,end,other):
+    """Where landing `end` of `bridge` meets the side of `other`'s level deck, else None.
+
+    Derived from the two records alone; nothing about the joint is stored. The
+    landing must sit at the other deck's edge and height, between its approaches,
+    and arrive at 30 degrees or more. `extend`+`skew`*offset is how far each
+    lateral offset of this deck runs on, along its own axis, to close against
+    that edge; `start`..`end` is the opening it needs in the other deck's rail.
+    """
+    if not free(bridge) or other['bridge_id']==bridge['bridge_id'] or any(other.get(k)!=bridge.get(k) for k in ('ground_id','frame_id')):return None
+    a,b=bridge['points'];p=bridge['points'][end];q=bridge['points'][1-end]
+    if abs(p[2]-deck_edge_height(other))>.02:return None
+    length=math.dist(a[:2],b[:2]);oa,ob=other['points'];other_length=math.dist(oa[:2],ob[:2])
+    if length<=1e-9 or other_length<=1e-9:return None
+    u=[(b[k]-a[k])/length for k in (0,1)];v=[(ob[k]-oa[k])/other_length for k in (0,1)];normal=[-v[1],v[0]]
+    sine=u[0]*v[1]-u[1]*v[0];cosine=u[0]*v[0]+u[1]*v[1]
+    if abs(sine)<.5:return None
+    half=bridge['width']/2+bridge['sidewalk'];other_half=other['width']/2+other['sidewalk']
+    station=sum((p[k]-oa[k])*v[k] for k in (0,1));lateral=sum((p[k]-oa[k])*normal[k] for k in (0,1));side=1 if lateral>0 else -1
+    if (sum((q[k]-oa[k])*normal[k] for k in (0,1))-lateral)*side<=0:return None
+    # The nearest corner of the square toe is what trimming keeps clear of the other deck.
+    if not -.03<=abs(lateral)-other_half-half*abs(cosine)<=.2:return None
+    edge=[oa[k]+normal[k]*side*other_half-p[k] for k in (0,1)]
+    extend=(edge[0]*v[1]-edge[1]*v[0])/sine;centre=station+extend*cosine;opening=half/abs(sine);ramp=other['approach_length']
+    if centre-opening<ramp+.35 or centre+opening>other_length-ramp-.35:return None
+    # 1 cm short of the other deck's side face, so the two faces never coincide.
+    return {'bridge_id':other['bridge_id'],'side':side,'start':centre-opening,'end':centre+opening,'extend':extend-(.01 if end else -.01),'skew':cosine/sine}
+
+
+def deck_joints(data,bridge):
+    """The deck joint at each landing of `bridge`: [start, end], None where it stands on the ground."""
+    result=[None,None]
+    if not free(bridge):return result
+    for end in (0,1):
+        for bid,other in sorted(data.get('bridges',{}).items()):
+            joint=deck_joint(bridge,end,other) if bid!=bridge['bridge_id'] and known(other) and len(other.get('points',()))==2 else None
+            if joint is not None:result[end]=joint;break
+    return result
+
+
+def deck_guests(data,bridge):
+    """IDs of the bridges whose landing stands on `bridge`'s deck."""
+    result=[]
+    for bid,other in sorted(data.get('bridges',{}).items()):
+        if bid!=bridge['bridge_id'] and known(other) and len(other.get('points',()))==2 and any(deck_joint(other,end,bridge) is not None for end in (0,1)):result.append(bid)
+    return result
+
+
+def deck_openings(data,bridge):
+    """Rail openings other bridges need in `bridge`: sorted (side, start, end) along its axis."""
+    result=[]
+    for bid,other in sorted(data.get('bridges',{}).items()):
+        if bid==bridge['bridge_id'] or not known(other) or len(other.get('points',()))!=2:continue
+        for end in (0,1):
+            joint=deck_joint(other,end,bridge)
+            if joint is not None:result.append((joint['side'],joint['start'],joint['end']))
+    return sorted(result)
 
 
 def port_profile(bridge):
@@ -49,7 +122,8 @@ def shape(bridge):
 def validate_record(bridge,*,require_foundations=True):
     bid=bridge.get('bridge_id','');validate_id(bid,'brdg')
     if not known(bridge):raise ValueError('미지원 교량 기록을 보존합니다: '+bid)
-    if bridge.get('kind') not in ('ROAD','PEDESTRIAN'):raise ValueError('도로교 또는 보행교를 명시하세요: '+bid)
+    if bridge.get('kind') not in KINDS:raise ValueError('도로교·차량교·보행교 중 하나를 명시하세요: '+bid)
+    if bridge['bridge_version']!=KINDS[bridge['kind']]:raise ValueError('교량 종류와 기록 버전이 맞지 않습니다: '+bid)
     points=bridge.get('points');ids=bridge.get('point_ids')
     if not isinstance(points,list) or len(points)!=2 or not isinstance(ids,list) or len(ids)!=2 or len(set(ids))!=2:raise ValueError('교량은 두 명시적 진입점과 안정적 점 ID가 필요합니다: '+bid)
     for pid,p in zip(ids,points):validate_id(pid,'brpt');position(p)
@@ -57,11 +131,11 @@ def validate_record(bridge,*,require_foundations=True):
         number(bridge,key,lo,hi)
     number(bridge,'deck_height',-10000.,10000.)
     if bridge['kind']=='PEDESTRIAN' and bridge['sidewalk']!=0:raise ValueError('보행교는 전체 폭을 통과 폭으로 사용합니다. 별도 보도 폭은0입니다: '+bid)
-    if bridge['kind']=='ROAD' and bridge['width']<3:raise ValueError('도로교 차도 폭은3m 이상입니다: '+bid)
+    if bridge['kind'] in ('ROAD','VEHICLE') and bridge['width']<3:raise ValueError('도로교·차량교 차도 폭은3m 이상입니다: '+bid)
     length=math.dist(points[0][:2],points[1][:2]);span=length-2*bridge['approach_length']
     if not 2<=span<=80:raise ValueError('교량의 직선 상판 길이는2–80m이며 양 끝 진입 길이와 구분합니다: '+bid)
     if bridge['pier_size']>=bridge['pier_spacing']:raise ValueError('교각 간격보다 교각이 크거나 같습니다: '+bid)
-    limit=.1 if bridge['kind']=='ROAD' else 1.
+    limit={'ROAD':.1,'VEHICLE':.15}.get(bridge['kind'],1.)
     if any(abs(bridge['deck_height']-p[2])/bridge['approach_length']>limit+1e-10 for p in points):raise ValueError('교량 진입 종단 경사 제한을 넘습니다: '+bid+' / '+str(limit*100)+'%')
     geometry=shape(bridge)
     if not require_foundations:return geometry
@@ -77,8 +151,8 @@ def road_bindings(data,bridge):
     """Reuse the existing road's endpoint/segment/physical binding contract."""
     from building_creator.core.road_connections import endpoint,binding
     refs=bridge.get('road_endpoints',[])
-    if bridge['kind']=='PEDESTRIAN':
-        if refs:raise ValueError('보행교의 도로 끝점 연결은 아직 지원하지 않습니다. 지면 진입점을 명시하세요: '+bridge['bridge_id'])
+    if free(bridge):
+        if refs:raise ValueError('보행교·차량교의 도로 끝점 결합은 지원하지 않습니다. 진입점을 명시하세요: '+bridge['bridge_id'])
         return []
     if not isinstance(refs,list) or len(refs)!=2 or refs[0]==refs[1]:raise ValueError('도로교 양쪽의 서로 다른 기존 도로 끝점을 명시하세요: '+bridge['bridge_id'])
     values=[endpoint(data,r.get('road_id'),r.get('point_id')) for r in refs];geometry=shape(bridge)
@@ -133,8 +207,10 @@ def validate(data,*,local=False):
                     if overlap(support['polygon'],water['outline'])>1e-8:
                         raise ValueError('교량 기초가 선택하지 않은 수계를 침범합니다: '+bid+' / '+support['part_id']+' / '+water['identity'])
             if not deck_overlap:continue
-            for a,b in ((geometry['path'][0],geometry['path'][1]),(geometry['path'][-2],geometry['path'][-1])):
-                if overlap(strip(a,b,geometry['total_width']/2),water['outline'])>1e-8:raise ValueError('교량 진입 경사가 수계·강변 안에 있습니다. 지면을 자동 평탄화하지 않습니다: '+bid+' / '+water['identity'])
+            # A landing joined to another bridge's deck is level at deck height: it may hang over water.
+            joints=deck_joints(data,bridge)
+            for end,(a,b) in enumerate(((geometry['path'][0],geometry['path'][1]),(geometry['path'][-2],geometry['path'][-1]))):
+                if joints[end] is None and overlap(strip(a,b,geometry['total_width']/2),water['outline'])>1e-8:raise ValueError('교량 진입 경사가 수계·강변 안에 있습니다. 지면을 자동 평탄화하지 않습니다: '+bid+' / '+water['identity'])
             from building_creator.core.ground_surface import clip_halfplane,polygon_area
             levels=[]
             for face in water['water_faces']:

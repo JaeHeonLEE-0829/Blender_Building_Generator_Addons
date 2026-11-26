@@ -885,9 +885,17 @@ def solve_pedestrian_bridge(
     world_a: Sequence[float],
     world_b: Sequence[float],
     preferred_width: float = 2.4,
+    *,
+    kind: str = 'PEDESTRIAN',
+    sidewalk: float = 0.0,
+    _deck_ends: tuple[bool, bool] = (True, True),
 ) -> dict:
-    """Compute valid pedestrian bridge endpoints (curb-flush to roads), deck height, ramps, piers, and waters."""
-    from building_creator.core.bridges import shape as bridge_shape
+    """Compute valid free bridge endpoints (curb-flush to roads), deck height, ramps, piers, and waters.
+
+    `kind` is 'PEDESTRIAN' or 'VEHICLE' (a road-like deck with a gentle grade). A click that
+    hit the level deck of another bridge joins that deck at its edge and height.
+    """
+    from building_creator.core.bridges import deck_edge_height, deck_joint, shape as bridge_shape
     from building_creator.core.environment import bounds_of, contains, road_strips
     from building_creator.core.facilities import areas as facility_areas
     from building_creator.core.fences import layout as fence_layout
@@ -913,11 +921,16 @@ def solve_pedestrian_bridge(
     if raw_length > 136.0:
         raise ValueError('다리 길이가 너무 깁니다 (최대 약 136m). 더 가까운 두 지점을 선택하세요.')
 
-    width = min(16.0, max(1.2, float(preferred_width or 2.4)))
-    deck_thickness = 0.4
+    vehicle = kind == 'VEHICLE'
+    walk = min(3.0, max(0.0, float(sidewalk or 0.0))) if vehicle else 0.0
+    width = min(16.0, max(3.0 if vehicle else 1.2, float(preferred_width or 2.4)))
+    # Everything that occupies ground uses the full deck width, sidewalks included.
+    total = width + 2.0 * walk
+    deck_thickness = 0.6 if vehicle else 0.4
+    pier_size = 1.0 if vehicle else 0.5
     water_clearance = 0.5
     wave_allowance = 0.2
-    slope_limit = 0.96
+    slope_limit = 0.145 if vehicle else 0.96
 
     def _to_local_poly(rec, poly):
         if rec.get('frame_id') == region['frame_id']:
@@ -935,10 +948,12 @@ def solve_pedestrian_bridge(
                 acc = rec.get('access', ())
                 for pa, pb in zip(acc, acc[1:]):
                     obstacle_polys.append(_to_local_poly(rec, strip(pa, pb, 0.95)))
+    road_polys: list[list[list[float]]] = []
     for r in env.data.get('roads', {}).values():
         if root(env.data, r['ground_id']) == physical_gid:
             for sp in road_strips(r):
                 obstacle_polys.append(_to_local_poly(r, sp))
+                road_polys.append(obstacle_polys[-1])
     for f in env.data.get('fences', {}).values():
         if root(env.data, f['ground_id']) == physical_gid:
             for part in fence_layout(env.data, f):
@@ -961,6 +976,8 @@ def solve_pedestrian_bridge(
     reg_poly = polygon(region)
     g_bounds = ground['bounds']
 
+    road_slides: dict[int, list[list[float]]] = {}
+
     def _nearest_road_centerline(pt: Sequence[float]) -> list[float] | None:
         """Nearest road centerline point when `pt` is on or within 2.5 m of that road's edge."""
         best = None
@@ -971,10 +988,71 @@ def solve_pedestrian_bridge(
             r_fr = env.data['frames'][r['frame_id']]
             lpts = [point(frame, point(r_fr, p), inverse=True) for p in r.get('points', ())]
             for pa, pb in zip(lpts, lpts[1:]):
-                d, _t, qx, qy = _project_to_seg_2d(pt[0], pt[1], pa, pb)
+                d, t, qx, qy = _project_to_seg_2d(pt[0], pt[1], pa, pb)
                 if d <= r_half + 2.5 and (best is None or d - r_half < best[0]):
-                    best = (d - r_half, [float(qx), float(qy)])
+                    best = (d - r_half, [float(qx), float(qy)], pa, pb, t)
+        if best is None:
+            return None
+        # Other points of the same stretch of road, nearest first: where the landing may
+        # move to when the spot that was clicked is already taken by another landing.
+        _gap, snap, pa, pb, t = best
+        seg = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+        slides: list[list[float]] = []
+        if seg > 1e-6:
+            step = max(0.75, total * 0.5)
+            for k in range(1, 11):
+                for sign in (1.0, -1.0):
+                    along = t * seg + sign * k * step
+                    if 0.0 <= along <= seg:
+                        slides.append([pa[0] + (pb[0] - pa[0]) * along / seg, pa[1] + (pb[1] - pa[1]) * along / seg])
+        road_slides[id(snap)] = slides
+        return snap
+
+    def _deck_under(world_pt: Sequence[float]) -> dict | None:
+        """The other bridge whose level deck the click itself hit (not the ground below it)."""
+        if len(world_pt) < 3:
+            return None
+        lp = point(frame, [float(world_pt[0]), float(world_pt[1]), float(world_pt[2])], inverse=True)
+        best = None
+        for br in env.data.get('bridges', {}).values():
+            if br.get('ground_id') != gid or br.get('frame_id') != region['frame_id'] or len(br.get('points', ())) != 2:
+                continue
+            spec = bridge_shape(br)
+            oa = br['points'][0]
+            v, on = spec['direction'], spec['normal']
+            station = (lp[0] - oa[0]) * v[0] + (lp[1] - oa[1]) * v[1]
+            lateral = (lp[0] - oa[0]) * on[0] + (lp[1] - oa[1]) * on[1]
+            top = deck_edge_height(br)
+            ramp = float(br['approach_length'])
+            if (
+                abs(lateral) <= spec['total_width'] * 0.5 + 0.35
+                and ramp <= station <= spec['length'] - ramp
+                and top - 0.25 <= lp[2] <= top + float(br['rail_height']) + 0.4
+                and (best is None or abs(lateral) < best[0])
+            ):
+                best = (abs(lateral), {'bridge': br, 'spec': spec, 'station': station})
         return None if best is None else best[1]
+
+    def _deck_axis_point(deck: dict, other_xy: Sequence[float]) -> list[float] | None:
+        """Point on the host deck's centreline to aim at so the new deck arrives at 30 degrees or more."""
+        br, spec = deck['bridge'], deck['spec']
+        oa = br['points'][0]
+        v, on = spec['direction'], spec['normal']
+        foot = (other_xy[0] - oa[0]) * v[0] + (other_xy[1] - oa[1]) * v[1]
+        away = abs((other_xy[0] - oa[0]) * on[0] + (other_xy[1] - oa[1]) * on[1])
+        if away <= spec['total_width'] * 0.5 + 1.0:
+            return None
+        ramp = float(br['approach_length'])
+        station = float(deck['station'])
+        for _ in range(3):
+            sine = away / math.hypot(away, station - foot)
+            opening = total * 0.5 / max(sine, 0.5)
+            lo = max(ramp + 0.4 + opening, foot - 1.6 * away)
+            hi = min(spec['length'] - ramp - 0.4 - opening, foot + 1.6 * away)
+            if lo > hi:
+                return None
+            station = min(hi, max(lo, station))
+        return [oa[0] + v[0] * station, oa[1] + v[1] * station]
 
     def _nearest_bridge_landing(pt: Sequence[float]) -> list[float] | None:
         """Landing point of another bridge within reach of `pt`: continue from that bridge."""
@@ -1003,33 +1081,40 @@ def solve_pedestrian_bridge(
 
     _set_axis(raw_la, raw_lb)
 
-    def _landing_clear(d0: float, d1: float, pad: float = 0.03) -> bool:
+    def _landing_clear(d0: float, d1: float, pad: float = 0.03, over_water: bool = False) -> bool:
         pa = [raw_la[0] + raw_ux * d0, raw_la[1] + raw_uy * d0]
         pb = [raw_la[0] + raw_ux * d1, raw_la[1] + raw_uy * d1]
         # Toe uses exact deck width + tiny 3cm curb gap so bridges land virtually flush against roads
-        probe = strip(pa, pb, width * 0.5 + pad)
+        probe = strip(pa, pb, total * 0.5 + pad)
         if not contains_polygon(reg_poly, probe) or not all(contains(g_bounds, *pt) for pt in probe):
             return False
         if any(overlap(probe, obs) > 1e-8 for obs in obstacle_polys):
             return False
+        if over_water:
+            return True
         for wspec in waters.values():
             if wspec['ground_id'] == gid and overlap(probe, wspec['outline']) > 1e-8:
                 return False
         return True
 
+    # An end joined to another bridge's deck is level at deck height: it may hang over water.
+    deck_a = _deck_under(world_a) if _deck_ends[0] else None
+    deck_b = _deck_under(world_b) if _deck_ends[1] else None
+
     def _trim_landings() -> tuple[float, float, bool, bool]:
         """Back each end out along the axis until its toe is clear; report whether it ended clear."""
+        wet_a, wet_b = deck_a is not None, deck_b is not None
         probe_len = min(1.5, raw_length * 0.28)
         trim_a = 0.0
-        if not _landing_clear(0.0, probe_len):
+        if not _landing_clear(0.0, probe_len, over_water=wet_a):
             max_ta = min(10.0, raw_length - 4.6)
             cur = 0.2
             while cur <= max_ta + 1e-9:
-                if _landing_clear(cur, min(raw_length, cur + probe_len)):
+                if _landing_clear(cur, min(raw_length, cur + probe_len), over_water=wet_a):
                     # Fine 0.04m polish backwards so landing sits ~3-6cm flush against road curb
                     fine = max(0.0, cur - 0.16)
                     while fine < cur - 1e-9:
-                        if _landing_clear(fine, min(raw_length, fine + probe_len)):
+                        if _landing_clear(fine, min(raw_length, fine + probe_len), over_water=wet_a):
                             cur = fine
                             break
                         fine = round(fine + 0.04, 4)
@@ -1038,25 +1123,25 @@ def solve_pedestrian_bridge(
                 cur = round(cur + 0.2, 4)
 
         trim_b = 0.0
-        if not _landing_clear(max(trim_a, raw_length - probe_len), raw_length):
+        if not _landing_clear(max(trim_a, raw_length - probe_len), raw_length, over_water=wet_b):
             max_tb = min(10.0, raw_length - trim_a - 4.6)
             cur = 0.2
             while cur <= max_tb + 1e-9:
                 end_d = raw_length - cur
-                if _landing_clear(max(trim_a, end_d - probe_len), end_d):
+                if _landing_clear(max(trim_a, end_d - probe_len), end_d, over_water=wet_b):
                     fine = max(0.0, cur - 0.16)
                     while fine < cur - 1e-9:
                         fd = raw_length - fine
-                        if _landing_clear(max(trim_a, fd - probe_len), fd):
+                        if _landing_clear(max(trim_a, fd - probe_len), fd, over_water=wet_b):
                             cur = fine
                             break
                         fine = round(fine + 0.04, 4)
                     trim_b = cur
                     break
                 cur = round(cur + 0.2, 4)
-        ok_a = _landing_clear(trim_a, min(raw_length, trim_a + probe_len))
+        ok_a = _landing_clear(trim_a, min(raw_length, trim_a + probe_len), over_water=wet_a)
         end_b = raw_length - trim_b
-        ok_b = _landing_clear(max(trim_a, end_b - probe_len), end_b)
+        ok_b = _landing_clear(max(trim_a, end_b - probe_len), end_b, over_water=wet_b)
         return trim_a, trim_b, ok_a, ok_b
 
     # A click on or just beside a road means "land on that road". Left where it was
@@ -1064,18 +1149,77 @@ def solve_pedestrian_bridge(
     # reach it. Aim at the road centerline instead; trimming then backs the toe out
     # until it is flush to the curb. Keep the click itself if that leaves no clear toe.
     # A click beside another bridge's landing continues from that landing the same way.
-    snap_la = _nearest_road_centerline(click_la) or _nearest_bridge_landing(click_la) or click_la
-    snap_lb = _nearest_road_centerline(click_lb) or _nearest_bridge_landing(click_lb) or click_lb
+    road_la = None if deck_a else _nearest_road_centerline(click_la)
+    road_lb = None if deck_b else _nearest_road_centerline(click_lb)
+    snap_la = road_la or _nearest_bridge_landing(click_la) or click_la
+    snap_lb = road_lb or _nearest_bridge_landing(click_lb) or click_lb
+    # A click on another bridge's deck aims at that deck's centreline; trimming then
+    # backs the toe out to the deck's edge exactly as it does against a road.
+    if deck_a is not None:
+        aim = _deck_axis_point(deck_a, click_lb if deck_b is not None else snap_lb)
+        if aim is None:
+            deck_a = None
+        else:
+            snap_la = click_la = aim
+    if deck_b is not None:
+        aim = _deck_axis_point(deck_b, snap_la)
+        if aim is None:
+            deck_b = None
+        else:
+            snap_lb = click_lb = aim
+
+    from building_creator.generators.bridges import road_landing_height
+    landing_ref = {'width': width, 'ground_id': gid, 'frame_id': region['frame_id']}
+
+    def _toes(trims: tuple[float, float, bool, bool]) -> tuple[list[float], list[float]]:
+        return (
+            [raw_la[0] + raw_ux * trims[0], raw_la[1] + raw_uy * trims[0]],
+            [raw_lb[0] - raw_ux * trims[1], raw_lb[1] - raw_uy * trims[1]],
+        )
+
     trim_a = trim_b = 0.0
+    chosen_a, chosen_b = click_la, click_lb
     for cand_a, cand_b in ((snap_la, snap_lb), (click_la, snap_lb), (snap_la, click_lb), (click_la, click_lb)):
         if math.hypot(cand_b[0] - cand_a[0], cand_b[1] - cand_a[1]) < 4.5:
             continue
         _set_axis(cand_a, cand_b)
         trim_a, trim_b, ok_a, ok_b = _trim_landings()
         if (ok_a or cand_a is click_la) and (ok_b or cand_b is click_lb):
+            chosen_a, chosen_b = cand_a, cand_b
             break
     else:
         _set_axis(click_la, click_lb)
+        trim_a, trim_b, _ok_a, _ok_b = _trim_landings()
+
+    # A landing aimed at a road must end up touching it. Where the clicked spot is taken
+    # (another bridge already lands there) trimming backs the toe far out onto the low
+    # ground beside the embankment; slide along the road to the nearest free curb instead.
+    from building_creator.core.environment import polygon_distance
+
+    def _road_gap(end: int, trims: tuple[float, float, bool, bool]) -> float:
+        """How far the toe stands from the nearest road; infinite when it is not a clear landing on one."""
+        toe = _toes(trims)[end]
+        if not trims[2 + end] or road_landing_height(env.data, landing_ref, toe) is None:
+            return math.inf
+        return min((max(0.0, polygon_distance(toe[0], toe[1], poly)) for poly in road_polys), default=math.inf)
+
+    for end, road_pt in ((0, road_la), (1, road_lb)):
+        if road_pt is None or _road_gap(end, (trim_a, trim_b, True, True)) < math.inf:
+            continue
+        best_gap = math.inf
+        for slide in road_slides.get(id(road_pt), ()):
+            cand_a, cand_b = (slide, chosen_b) if end == 0 else (chosen_a, slide)
+            if math.hypot(cand_b[0] - cand_a[0], cand_b[1] - cand_a[1]) < 4.5:
+                continue
+            _set_axis(cand_a, cand_b)
+            gap = _road_gap(end, _trim_landings())
+            # Nearest free spot first; a later one only when it sits clearly closer to the curb.
+            if gap < best_gap - 0.25:
+                best_gap = gap
+                chosen_a, chosen_b = cand_a, cand_b
+            if best_gap <= 0.35:
+                break
+        _set_axis(chosen_a, chosen_b)
         trim_a, trim_b, _ok_a, _ok_b = _trim_landings()
 
     cand_la = [raw_la[0] + raw_ux * trim_a, raw_la[1] + raw_uy * trim_a]
@@ -1092,15 +1236,38 @@ def solve_pedestrian_bridge(
     if length < 4.5:
         raise ValueError('도로·경계 여유를 확보하면 다리 길이가 4.5m 미만입니다. 조금 더 넓게 두 지점을 클릭하세요.')
 
-    surface = SupportSurface(env.data, gid, bounds_of([la, lb], max(4.0, width + 1.0)))
+    surface = SupportSurface(env.data, gid, bounds_of([la, lb], max(4.0, total + 1.0)))
     # A landing whose toe touches a road meets that road's surface, not the
     # embankment soil beside it (which can already be a metre lower).
-    from building_creator.generators.bridges import road_landing_height
-    landing_ref = {'width': width, 'ground_id': gid, 'frame_id': region['frame_id']}
     road_za = road_landing_height(env.data, landing_ref, la)
     road_zb = road_landing_height(env.data, landing_ref, lb)
     za = float(surface.height(la[0], la[1])) if road_za is None else float(road_za)
     zb = float(surface.height(lb[0], lb[1])) if road_zb is None else float(road_zb)
+
+    # A landing against another bridge's deck stands at that deck's height. Confirm with the
+    # same rule the generator uses; a toe that did not reach the edge lands on the ground instead.
+    def _joined(end: int, deck: dict | None) -> bool:
+        if deck is None:
+            return False
+        host_z = float(deck_edge_height(deck['bridge']))
+        probe = {
+            'bridge_id': '', 'kind': kind, 'ground_id': gid, 'frame_id': region['frame_id'],
+            'width': width, 'sidewalk': walk,
+            'points': [[la[0], la[1], host_z if end == 0 else za], [lb[0], lb[1], host_z if end == 1 else zb]],
+        }
+        return deck_joint(probe, end, deck['bridge']) is not None
+
+    joined = (_joined(0, deck_a), _joined(1, deck_b))
+    if (deck_a is not None, deck_b is not None) != joined:
+        return solve_pedestrian_bridge(
+            env, region_id, world_a, world_b, preferred_width, kind=kind, sidewalk=sidewalk, _deck_ends=joined
+        )
+    if joined[0]:
+        za = float(deck_edge_height(deck_a['bridge']))
+    if joined[1]:
+        zb = float(deck_edge_height(deck_b['bridge']))
+    # The deck must not hump above a landing that is itself another bridge's deck.
+    top_joined = (joined[0] and za >= zb) or (joined[1] and zb >= za)
 
     ux = (lb[0] - la[0]) / length
     uy = (lb[1] - la[1]) / length
@@ -1109,8 +1276,8 @@ def solve_pedestrian_bridge(
     def _at(dist: float) -> list[float]:
         return [la[0] + ux * dist, la[1] + uy * dist]
 
-    footprint = strip(la, lb, width * 0.5)
-    overhang_fp = strip(la, lb, (width + 0.4) * 0.5)
+    footprint = strip(la, lb, total * 0.5)
+    overhang_fp = strip(la, lb, (total + 0.4) * 0.5)
 
     crossed_ids: list[str] = []
     max_water_z = -math.inf
@@ -1136,9 +1303,11 @@ def solve_pedestrian_bridge(
                         max_water_z = float(p[2])
         for step_i in range(1, 60):
             r_try = length * 0.48 * (step_i / 60.0)
-            ramp_a = strip(la, _at(r_try), (width + 0.4) * 0.5)
-            ramp_b = strip(_at(length - r_try), lb, (width + 0.4) * 0.5)
-            if overlap(ramp_a, wspec['outline']) > 1e-8 or overlap(ramp_b, wspec['outline']) > 1e-8:
+            ramp_a = strip(la, _at(r_try), (total + 0.4) * 0.5)
+            ramp_b = strip(_at(length - r_try), lb, (total + 0.4) * 0.5)
+            if (not joined[0] and overlap(ramp_a, wspec['outline']) > 1e-8) or (
+                not joined[1] and overlap(ramp_b, wspec['outline']) > 1e-8
+            ):
                 dry_ramp_cap = min(dry_ramp_cap, max(1.0, r_try - 0.35))
                 break
         edge_rec = env.data.get('water_edges', {}).get(wid)
@@ -1167,101 +1336,126 @@ def solve_pedestrian_bridge(
             candidates.append(extra_c)
 
     chosen_ramp = ideal_ramp
-    chosen_deck = max(za, zb) + 0.75
+    chosen_deck = max(za, zb) + (0.0 if top_joined else 0.75)
     chosen_pier_sp = min(20.0, max(4.0, round(max(6.0, max(2.0, length - 2.0 * ideal_ramp) * 0.35), 2)))
-    best_fallback_deck = max(za, zb) + 0.75
+    best_fallback_deck = max(za, zb) + (0.0 if top_joined else 0.75)
     found_solution = False
 
-    for ramp in candidates:
-        span = length - 2.0 * ramp
-        if not (2.0 <= span <= 80.0):
-            continue
-        abut_0 = strip(_at(ramp - 0.3), _at(ramp + 0.3), (width + 0.4) * 0.5)
-        abut_1 = strip(_at(length - ramp - 0.3), _at(length - ramp + 0.3), (width + 0.4) * 0.5)
-        if any(overlap(ab, obs) > 1e-8 for ab in (abut_0, abut_1) for obs in obstacle_polys):
-            continue
-        if any(overlap(ab, corr) > 1e-8 for ab in (abut_0, abut_1) for corr in corridors):
-            continue
-        try:
-            abut_high = max(surface.support(abut_0)[1], surface.support(abut_1)[1])
-        except ValueError:
-            continue
+    joint_level = max([z for z, on_deck in ((za, joined[0]), (zb, joined[1])) if on_deck], default=0.0)
 
-        seg0_area = strip(la, _at(ramp), width * 0.5)
-        seg1_area = strip(_at(ramp), _at(length - ramp), width * 0.5)
-        seg2_area = strip(_at(length - ramp), lb, width * 0.5)
-
-        base_req = max(za, zb) + 0.15
-        base_req = max(base_req, abut_high + deck_thickness + 0.12)
-        if math.isfinite(max_water_z):
-            base_req = max(base_req, max_water_z + wave_allowance + water_clearance + deck_thickness + 0.08)
-
-        for px, py in contact_points(seg1_area, surface.triangles):
-            base_req = max(base_req, float(surface.height(px, py)) + deck_thickness + 0.12)
-
-        for px, py in contact_points(seg0_area, surface.triangles):
-            t = max(0.0, min(1.0, ((px - la[0]) * ux + (py - la[1]) * uy) / ramp))
-            lat = abs((px - la[0]) * nx + (py - la[1]) * ny)
-            allow = (1.0 - t) * (0.06 + 2.5 * lat)
-            needed_top = float(surface.height(px, py)) - allow + 0.015
-            if t > 1e-4 and needed_top > za:
-                base_req = max(base_req, za + (needed_top - za) / t)
-
-        p2_start = _at(length - ramp)
-        for px, py in contact_points(seg2_area, surface.triangles):
-            t = max(0.0, min(1.0, ((px - p2_start[0]) * ux + (py - p2_start[1]) * uy) / ramp))
-            lat = abs((px - la[0]) * nx + (py - la[1]) * ny)
-            allow = t * (0.06 + 2.5 * lat)
-            needed_top = float(surface.height(px, py)) - allow + 0.015
-            rem = 1.0 - t
-            if rem > 1e-4 and needed_top > zb:
-                base_req = max(base_req, zb + (needed_top - zb) / rem)
-
-        default_sp = min(20.0, max(4.0, round(max(6.0, span * 0.35), 2)))
-        sp_candidates = [default_sp]
-        for try_sp in (min(20.0, round(span + 0.5, 2)), 8.0, 10.0, 12.0, 15.0, 6.0, 5.0, 4.0, 20.0):
-            if 2.0 <= try_sp <= 20.0 and try_sp not in sp_candidates:
-                sp_candidates.append(try_sp)
-
-        for try_sp in sp_candidates:
-            cnt = max(1, math.floor(span / try_sp))
-            st = (span - (cnt - 1) * try_sp) * 0.5
-            pier_ok = True
-            pier_high = -math.inf
-            for i in range(cnt):
-                pd = ramp + st + i * try_sp
-                p_area = strip(_at(pd - 0.25), _at(pd + 0.25), 0.25)
-                if any(overlap(p_area, corr) > 1e-8 for corr in corridors) or any(
-                    overlap(p_area, obs) > 1e-8 for obs in obstacle_polys
-                ):
-                    pier_ok = False
-                    break
-                try:
-                    pier_high = max(pier_high, surface.support(p_area)[1])
-                except ValueError:
-                    pier_ok = False
-                    break
-            if not pier_ok:
+    def _search(level: bool) -> None:
+        nonlocal chosen_ramp, chosen_deck, chosen_pier_sp, best_fallback_deck, found_solution
+        for ramp in candidates:
+            span = length - 2.0 * ramp
+            if not (2.0 <= span <= 80.0):
+                continue
+            abut_0 = strip(_at(ramp - 0.3), _at(ramp + 0.3), (total + 0.4) * 0.5)
+            abut_1 = strip(_at(length - ramp - 0.3), _at(length - ramp + 0.3), (total + 0.4) * 0.5)
+            if any(overlap(ab, obs) > 1e-8 for ab in (abut_0, abut_1) for obs in obstacle_polys):
+                continue
+            if any(overlap(ab, corr) > 1e-8 for ab in (abut_0, abut_1) for corr in corridors):
+                continue
+            try:
+                abut_high = max(surface.support(abut_0)[1], surface.support(abut_1)[1])
+            except ValueError:
                 continue
 
-            req_deck = max(base_req, pier_high + deck_thickness + 0.12)
-            best_fallback_deck = max(best_fallback_deck, req_deck)
-            max_allowed_deck = min(za, zb) + slope_limit * ramp
-            if req_deck <= max_allowed_deck:
-                chosen_ramp = ramp
-                chosen_pier_sp = try_sp
-                chosen_deck = min(
-                    max_allowed_deck,
-                    max(req_deck, max(za, zb) + min(1.1, 0.08 * ramp)),
-                )
-                found_solution = True
+            seg0_area = strip(la, _at(ramp), total * 0.5)
+            seg1_area = strip(_at(ramp), _at(length - ramp), total * 0.5)
+            seg2_area = strip(_at(length - ramp), lb, total * 0.5)
+
+            free_req = abut_high + deck_thickness + 0.12
+            if math.isfinite(max_water_z):
+                free_req = max(free_req, max_water_z + wave_allowance + water_clearance + deck_thickness + 0.08)
+
+            for px, py in contact_points(seg1_area, surface.triangles):
+                free_req = max(free_req, float(surface.height(px, py)) + deck_thickness + 0.12)
+            base_req = max(free_req, max(za, zb) + (0.0 if top_joined else 0.15))
+
+            for px, py in contact_points(seg0_area, surface.triangles):
+                t = max(0.0, min(1.0, ((px - la[0]) * ux + (py - la[1]) * uy) / ramp))
+                lat = abs((px - la[0]) * nx + (py - la[1]) * ny)
+                allow = (1.0 - t) * (0.06 + 2.5 * lat)
+                needed_top = float(surface.height(px, py)) - allow + 0.015
+                if t > 1e-4:
+                    free_req = max(free_req, za + (needed_top - za) / t)
+                    if needed_top > za:
+                        base_req = max(base_req, za + (needed_top - za) / t)
+
+            p2_start = _at(length - ramp)
+            for px, py in contact_points(seg2_area, surface.triangles):
+                t = max(0.0, min(1.0, ((px - p2_start[0]) * ux + (py - p2_start[1]) * uy) / ramp))
+                lat = abs((px - la[0]) * nx + (py - la[1]) * ny)
+                allow = t * (0.06 + 2.5 * lat)
+                needed_top = float(surface.height(px, py)) - allow + 0.015
+                rem = 1.0 - t
+                if rem > 1e-4:
+                    free_req = max(free_req, zb + (needed_top - zb) / rem)
+                    if needed_top > zb:
+                        base_req = max(base_req, zb + (needed_top - zb) / rem)
+
+            default_sp = min(20.0, max(4.0, round(max(6.0, span * 0.35), 2)))
+            sp_candidates = [default_sp]
+            for try_sp in (min(20.0, round(span + 0.5, 2)), 8.0, 10.0, 12.0, 15.0, 6.0, 5.0, 4.0, 20.0):
+                if 2.0 <= try_sp <= 20.0 and try_sp not in sp_candidates:
+                    sp_candidates.append(try_sp)
+
+            for try_sp in sp_candidates:
+                cnt = max(1, math.floor(span / try_sp))
+                st = (span - (cnt - 1) * try_sp) * 0.5
+                pier_ok = True
+                pier_high = -math.inf
+                for i in range(cnt):
+                    pd = ramp + st + i * try_sp
+                    p_area = strip(_at(pd - pier_size * 0.5), _at(pd + pier_size * 0.5), pier_size * 0.5)
+                    if any(overlap(p_area, corr) > 1e-8 for corr in corridors) or any(
+                        overlap(p_area, obs) > 1e-8 for obs in obstacle_polys
+                    ):
+                        pier_ok = False
+                        break
+                    try:
+                        pier_high = max(pier_high, surface.support(p_area)[1])
+                    except ValueError:
+                        pier_ok = False
+                        break
+                if not pier_ok:
+                    continue
+
+                if level:
+                    # Run level into the other bridge's deck; the far landing ramps up or down to it.
+                    if (
+                        max(free_req, pier_high + deck_thickness + 0.12) <= joint_level + 1e-4
+                        and max(abs(joint_level - za), abs(joint_level - zb)) <= slope_limit * ramp
+                    ):
+                        chosen_ramp = ramp
+                        chosen_pier_sp = try_sp
+                        chosen_deck = joint_level
+                        found_solution = True
+                        break
+                    continue
+                req_deck = max(base_req, pier_high + deck_thickness + 0.12)
+                best_fallback_deck = max(best_fallback_deck, req_deck)
+                max_allowed_deck = min(za, zb) + slope_limit * ramp
+                if req_deck <= max_allowed_deck:
+                    chosen_ramp = ramp
+                    chosen_pier_sp = try_sp
+                    hump = 0.0 if top_joined else (min(0.6, 0.03 * ramp) if vehicle else min(1.1, 0.08 * ramp))
+                    chosen_deck = min(max_allowed_deck, max(req_deck, max(za, zb) + hump))
+                    found_solution = True
+                    break
+            if found_solution:
                 break
-        if found_solution:
-            break
+
+    # A landing on another bridge's deck is best met level: try that first, and only
+    # then the ordinary deck that rises above both of its landings.
+    if any(joined):
+        _search(True)
+    if not found_solution:
+        _search(False)
 
     if not found_solution:
         chosen_ramp = max(1.0, min(max_ramp, round((length - 2.2) * 0.5, 2)))
-        chosen_deck = max(best_fallback_deck, max(za, zb) + 0.25)
+        chosen_deck = max(best_fallback_deck, max(za, zb) + (0.0 if top_joined else 0.25))
 
     origin_z = float(frame['origin'][2])
     wa_z32 = _f32(za + origin_z)
@@ -1270,7 +1464,10 @@ def solve_pedestrian_bridge(
 
     # Identify any bridge landings close to an existing road or Connection Hub -> auto-place 3D Bridgehead Hub!
     hub_anchors: list[tuple[float, float, float]] = []
-    for cand_w, cand_l in (((wa_x32, wa_y32, wa_z32), la), ((wb_x32, wb_y32, wb_z32), lb)):
+    for end, (cand_w, cand_l) in enumerate((((wa_x32, wa_y32, wa_z32), la), ((wb_x32, wb_y32, wb_z32), lb))):
+        if joined[end]:
+            # Deck to deck: the two slabs close against each other, there is nothing to pave.
+            continue
         near_road_or_hub = False
         for r in env.data.get('roads', {}).values():
             if root(env.data, r['ground_id']) != physical_gid:
@@ -1279,7 +1476,7 @@ def solve_pedestrian_bridge(
             r_fr = env.data['frames'][r['frame_id']]
             r_lpts = [point(frame, point(r_fr, p), inverse=True) for p in r.get('points', ())]
             for pa, pb in zip(r_lpts, r_lpts[1:]):
-                if _project_to_seg_2d(cand_l[0], cand_l[1], pa, pb)[0] <= r_half + width * 0.5 + 3.2:
+                if _project_to_seg_2d(cand_l[0], cand_l[1], pa, pb)[0] <= r_half + total * 0.5 + 3.2:
                     near_road_or_hub = True
                     break
             if near_road_or_hub:
@@ -1302,7 +1499,7 @@ def solve_pedestrian_bridge(
             if root(env.data, br['ground_id']) != physical_gid:
                 continue
             br_fr = env.data['frames'][br['frame_id']]
-            reach = 3.0 + (width + float(br.get('width', 2.0))) * 0.5
+            reach = 3.0 + (total + float(br.get('width', 2.0))) * 0.5
             for bp in br.get('points', ()):
                 tw = point(br_fr, bp)
                 d = math.hypot(cand_w[0] - tw[0], cand_w[1] - tw[1])
@@ -1317,7 +1514,7 @@ def solve_pedestrian_bridge(
             ))
 
     return {
-        'kind': 'PEDESTRIAN',
+        'kind': kind,
         'region_id': region_id,
         'world_start': (float(wa_x32), float(wa_y32), float(wa_z32)),
         'world_end': (float(wb_x32), float(wb_y32), float(wb_z32)),
@@ -1325,7 +1522,10 @@ def solve_pedestrian_bridge(
         'approach_length': round(float(chosen_ramp), 3),
         'pier_spacing': round(float(chosen_pier_sp), 3),
         'width': round(float(width), 3),
-        'sidewalk': 0.0,
+        'sidewalk': round(float(walk), 3),
+        'deck_thickness': deck_thickness,
+        'pier_size': pier_size,
+        'deck_joined': joined,
         'channel_clearance': channel_clearance,
         'water_ids': sorted(set(crossed_ids)),
         'road_a_id': '',
@@ -1344,8 +1544,14 @@ def solve_bridge_plan(
     preferred_width: float = 2.4,
     *,
     city=None,
+    kind: str = 'PEDESTRIAN',
+    sidewalk: float = 0.0,
 ) -> dict:
-    """Try a true vertex-welded ROAD bridge when two aligned road endpoints are clicked, else curb-flush PEDESTRIAN."""
+    """Try a true vertex-welded ROAD bridge when two aligned road endpoints are clicked, else a free bridge.
+
+    The free bridge is `kind`: 'PEDESTRIAN', or 'VEHICLE' for a road-like deck that may land
+    anywhere. A vehicle bridge started at a road's end carries that road's width and sidewalks on.
+    """
     from building_creator.application.commands.bridges import propose as bridge_propose
     from building_creator.core.city import CityDocument
     from building_creator.core.frames import point
@@ -1447,6 +1653,15 @@ def solve_bridge_plan(
                         except Exception:
                             pass
 
+    if kind == 'VEHICLE':
+        near = None
+        if region is not None:
+            near = cand_a or cand_b
+        if near is not None:
+            preferred_width, sidewalk = float(near[4]['width']), float(near[4]['sidewalk'])
+        return solve_pedestrian_bridge(
+            env, region_id, world_a, world_b, preferred_width=preferred_width, kind='VEHICLE', sidewalk=sidewalk
+        )
     return solve_pedestrian_bridge(env, region_id, world_a, world_b, preferred_width=preferred_width)
 
 
@@ -1465,6 +1680,7 @@ def build_snap_cache(env) -> dict:
     road_ends: list[dict] = []
     road_segs: list[dict] = []
     bridge_ends: list[dict] = []
+    bridge_decks: list[dict] = []
 
     for rid, r in env.data.get('roads', {}).items():
         pts = r.get('points', ())
@@ -1489,6 +1705,19 @@ def build_snap_cache(env) -> dict:
         fr = frames.get(br.get('frame_id'), {'origin': [0.0, 0.0, 0.0], 'yaw': 0.0})
         w0, w1 = point(fr, pts[0]), point(fr, pts[1])
         half_b = float(br.get('width', 2.0)) * 0.5
+        span_len = math.hypot(w1[0] - w0[0], w1[1] - w0[1])
+        ramp_len = float(br.get('approach_length', 0.0))
+        if span_len - 2.0 * ramp_len > 0.5:
+            bridge_decks.append({
+                'bridge_id': bid,
+                'a': w0,
+                'b': w1,
+                'length': span_len,
+                'ramp': ramp_len,
+                'half': half_b + float(br.get('sidewalk', 0.0)),
+                'top': float(br.get('deck_height', 0.0)) + float(fr['origin'][2]),
+                'rail': float(br.get('rail_height', 1.1)),
+            })
         for end_idx, (ep, op) in enumerate(((w0, w1), (w1, w0))):
             occupied = any(
                 math.hypot(re['pos'][0] - ep[0], re['pos'][1] - ep[1]) <= max(2.8, re['half'] + half_b + 0.9)
@@ -1515,7 +1744,13 @@ def build_snap_cache(env) -> dict:
             'style': str(hub.get('style', 'BRIDGEHEAD')),
         })
 
-    return {'road_ends': road_ends, 'road_segs': road_segs, 'bridge_ends': bridge_ends, 'hubs': hubs}
+    return {
+        'road_ends': road_ends,
+        'road_segs': road_segs,
+        'bridge_ends': bridge_ends,
+        'bridge_decks': bridge_decks,
+        'hubs': hubs,
+    }
 
 
 def solve_short_bridge_to_road_snap(
@@ -1690,6 +1925,19 @@ def preview_hover_snap(
                     qz = seg['a'][2] + t * (seg['b'][2] - seg['a'][2])
                     return ('T_JUNCTION', 'T자 교차로 자동 합치기', (float(qx), float(qy), float(qz)))
         elif mode == 'BRIDGE_DRAW':
+            # The cursor is on another bridge's level deck itself: the new bridge joins that deck.
+            if len(pt) >= 3:
+                for deck in snap_cache.get('bridge_decks', ()):
+                    ax, ay = deck['a'][0], deck['a'][1]
+                    vx, vy = (deck['b'][0] - ax) / deck['length'], (deck['b'][1] - ay) / deck['length']
+                    station = (px - ax) * vx + (py - ay) * vy
+                    lateral = abs((px - ax) * -vy + (py - ay) * vx)
+                    if (
+                        lateral <= deck['half'] + 0.35
+                        and deck['ramp'] <= station <= deck['length'] - deck['ramp']
+                        and deck['top'] - 0.25 <= float(pt[2]) <= deck['top'] + deck['rail'] + 0.55
+                    ):
+                        return ('DECK_JOIN', '다리 상판에 바로 이어 붙이기', (float(px), float(py), float(deck['top'])))
             for item in snap_cache['bridge_ends']:
                 wp = item['pos']
                 if math.hypot(px - wp[0], py - wp[1]) <= max(3.0, item['half'] * 1.5 + 1.4):

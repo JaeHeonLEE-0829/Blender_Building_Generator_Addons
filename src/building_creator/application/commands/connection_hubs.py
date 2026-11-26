@@ -33,6 +33,11 @@ def _prune_dangling_hub_ports(data: dict) -> None:
         ]
 
 
+def _distinct_targets(ports: Sequence[dict]) -> int:
+    """How many different roads/bridges a hub joins. One road passing through is still one."""
+    return len({(p.get('target_kind'), p.get('target_id')) for p in ports})
+
+
 def _default_radius_for_ports(ports: Sequence[dict], style: str) -> float:
     if not ports:
         return 2.4
@@ -81,8 +86,14 @@ def propose_sync_hub_at_point(
     radius: float | None = None,
     material: str | None = None,
     hub_id: str | None = None,
+    standalone: bool = False,
 ) -> dict:
-    """Create or update a 3D Connection Hub around `center_world`, discovering all nearby roads & bridges."""
+    """Create or update a 3D Connection Hub around `center_world`, discovering all nearby roads & bridges.
+
+    A hub exists to join things. Unless it is placed explicitly (`standalone`), a spot where
+    fewer than two different roads/bridges meet gets no hub, and an automatic hub that has
+    lost its second branch is removed instead of being left as a lone tower beside a road.
+    """
     if environment is None or environment.read_only:
         raise ValueError('편집 가능한 환경 문서가 필요합니다.')
     d = environment.to_dict()
@@ -166,6 +177,24 @@ def propose_sync_hub_at_point(
             'extensions': {},
         }
 
+    if standalone:
+        hub['standalone'] = True
+    if not hub.get('standalone') and _distinct_targets(hub['ports']) < 2:
+        if created:
+            raise ValueError('도로·다리가 두 갈래 이상 만나는 곳에만 연결점 모듈을 만듭니다.')
+        d['connection_hubs'].pop(hid)
+        d['revision'] = int(d.get('revision', 0)) + 1
+        return {
+            'blocked': False,
+            'environment': EnvironmentDocument(d),
+            'city': city,
+            'hub_id': hid,
+            'hub': None,
+            'created': False,
+            'removed': True,
+            'report': {'hub_id': hid, 'created': False, 'removed': True, 'port_count': len(hub['ports']), 'reasons': []},
+        }
+
     validate_record(hub)
     d['connection_hubs'][hid] = hub
     d['revision'] = int(d.get('revision', 0)) + 1
@@ -177,6 +206,7 @@ def propose_sync_hub_at_point(
         'hub_id': hid,
         'hub': deepcopy(hub),
         'created': created,
+        'removed': False,
         'report': {'hub_id': hid, 'created': created, 'port_count': len(hub['ports']), 'reasons': []},
     }
 
@@ -275,6 +305,10 @@ def propose_auto_hubs_for_seams(
         cur_env = res['environment']
         updated_ids.append(hid)
 
+    pruned = prune_lonely_hubs(cur_env)
+    cur_env = pruned['environment']
+    updated_ids = [hid for hid in updated_ids if hid not in pruned['pruned_hub_ids']]
+
     # 2. Scan every bridge landing that sits near a road (<= 4.5m)
     d = cur_env.to_dict()
     for bid, br in sorted(d.get('bridges', {}).items()):
@@ -292,8 +326,13 @@ def propose_auto_hubs_for_seams(
             has_road = any(p['target_kind'] == 'ROAD' for p in ports)
             if not has_road:
                 continue
-            res = propose_sync_hub_at_point(cur_env, city, rid, ep_w, style='BRIDGEHEAD')
+            try:
+                res = propose_sync_hub_at_point(cur_env, city, rid, ep_w, style='BRIDGEHEAD')
+            except ValueError:
+                continue
             cur_env = res['environment']
+            if res.get('removed'):
+                continue
             if res['created']:
                 created_ids.append(res['hub_id'])
             elif res['hub_id'] not in updated_ids:
@@ -305,7 +344,8 @@ def propose_auto_hubs_for_seams(
         'city': city,
         'created_ids': created_ids,
         'updated_ids': updated_ids,
-        'report': {'created': created_ids, 'updated': updated_ids, 'reasons': []},
+        'pruned_hub_ids': pruned['pruned_hub_ids'],
+        'report': {'created': created_ids, 'updated': updated_ids, 'pruned': pruned['pruned_hub_ids'], 'reasons': []},
     }
 
 
@@ -315,13 +355,23 @@ def _prune_orphaned_hubs(data: dict) -> list[str]:
     hubs = data.get('connection_hubs', {})
     for hid in list(hubs.keys()):
         hub = hubs[hid]
-        if hub.get('locked') or hub.get('detached'):
+        if hub.get('locked') or hub.get('detached') or hub.get('standalone'):
             continue
-        targets = {(p.get('target_kind'), p.get('target_id')) for p in hub.get('ports', ())}
-        if len(targets) <= 1:
+        if _distinct_targets(hub.get('ports', ())) <= 1:
             hubs.pop(hid, None)
             pruned.append(hid)
     return pruned
+
+
+def prune_lonely_hubs(environment: EnvironmentDocument) -> dict:
+    """Drop automatic hubs that no longer join two different roads/bridges."""
+    d = environment.to_dict()
+    _prune_dangling_hub_ports(d)
+    pruned = _prune_orphaned_hubs(d)
+    if not pruned:
+        return {'environment': environment, 'pruned_hub_ids': []}
+    d['revision'] = int(d.get('revision', 0)) + 1
+    return {'environment': EnvironmentDocument(d), 'pruned_hub_ids': pruned}
 
 
 def propose_remove_entity(
@@ -358,6 +408,14 @@ def propose_remove_entity(
             raise ValueError('삭제할 기존 교량을 찾을 수 없습니다: ' + str(target_id))
         if any(br.get(k) for k in ('locked', 'detached', 'user_modified', 'overrides')):
             raise ValueError('잠금·보호된 기존 교량은 삭제할 수 없습니다: ' + str(target_id))
+        from building_creator.core.bridges import deck_guests
+
+        guests = deck_guests(d, br)
+        if guests:
+            raise ValueError(
+                '이 다리 상판에 이어진 다른 다리가 있습니다. 이어진 다리를 먼저 삭제하세요: '
+                + ', '.join(g[-6:] for g in guests)
+            )
         d['bridges'].pop(target_id)
         pruned_hubs = _prune_orphaned_hubs(d) if prune_orphan_hubs else []
         d['revision'] = int(d.get('revision', 0)) + 1

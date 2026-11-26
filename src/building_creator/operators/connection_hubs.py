@@ -58,7 +58,7 @@ def sync_hubs_after_commit(
     style: str | None = None,
 ) -> list[str]:
     """Create or update 3D Connection Hub modules at `anchor_points_world` right after a road/bridge commit."""
-    from building_creator.application.commands.connection_hubs import propose_sync_hub_at_point
+    from building_creator.application.commands.connection_hubs import propose_sync_hub_at_point, prune_lonely_hubs
     from building_creator.blender.adapters.city import load_city
     from building_creator.blender.adapters.environment import load_environment
 
@@ -82,11 +82,15 @@ def sync_hubs_after_commit(
         try:
             res = propose_sync_hub_at_point(cur_env, city, region_id, anchor, style=style)
             cur_env = res['environment']
-            touched_ids.append(res['hub_id'])
+            if not res.get('removed'):
+                touched_ids.append(res['hub_id'])
         except Exception:
             continue
 
-    if touched_ids and cur_env is not env:
+    # The commit that asked for this sync may have moved or removed a branch elsewhere.
+    cur_env = prune_lonely_hubs(cur_env)['environment']
+
+    if cur_env is not env:
         commit_environment_document(
             scene,
             cur_env,
@@ -205,6 +209,7 @@ def execute_road_or_bridge_placement(
     if draw_mode == 'BRIDGE_DRAW':
         if dist < 4.5:
             raise ValueError('다리 끝점은 시작점에서 최소 4.5m 이상 떨어져야 합니다.')
+        draw_kind = getattr(s, 'bridge_draw_kind', 'PEDESTRIAN')
         solved = solve_bridge_plan(
             env,
             region_id,
@@ -212,12 +217,18 @@ def execute_road_or_bridge_placement(
             pb,
             preferred_width=max(2.0, float(getattr(s, 'bridge_width', 2.4))),
             city=city,
+            kind=draw_kind,
+            sidewalk=float(getattr(s, 'bridge_sidewalk', 0.0)) if draw_kind == 'VEHICLE' else 0.0,
         )
         s.region_selection_id = region_id
         s.bridge_action = 'CREATE'
         s.bridge_kind = solved.get('kind', 'PEDESTRIAN')
         s.bridge_width = solved['width']
         s.bridge_sidewalk = solved.get('sidewalk', 0.0)
+        # The plan was cleared against the ground with these sizes; build with the same ones.
+        if 'deck_thickness' in solved:
+            s.bridge_deck_thickness = solved['deck_thickness']
+            s.bridge_pier_size = solved['pier_size']
         s.bridge_start = solved['world_start']
         s.bridge_end = solved['world_end']
         s.bridge_deck_height = solved['deck_height']
@@ -289,18 +300,21 @@ class BC_OT_connection_hub_edit(bpy.types.Operator):
                 res = propose_auto_hubs_for_seams(env, city, region_id=self.region_id or None)
                 created = len(res['created_ids'])
                 updated = len(res['updated_ids'])
-                if created == 0 and updated == 0:
+                pruned = len(res.get('pruned_hub_ids', ()))
+                if created == 0 and updated == 0 and pruned == 0:
                     self.report({'INFO'}, '새로 연결점 모듈을 추가할 다리·도로 접합부가 없습니다.')
                     return {'FINISHED'}
                 commit_environment_document(
                     scene,
                     res['environment'],
                     city,
-                    message=f'연결점 모듈 정리 완료 (신규 {created} · 갱신 {updated})',
+                    message=f'연결점 모듈 정리 완료 (신규 {created} · 갱신 {updated} · 빈 연결점 정리 {pruned})',
                 )
                 if res['created_ids']:
                     s.hub_selection_id = res['created_ids'][0]
-                self.report({'INFO'}, f'연결점 모듈 {created}개 생성, {updated}개 갱신했습니다.')
+                elif s.hub_selection_id in res.get('pruned_hub_ids', ()):
+                    s.hub_selection_id = ''
+                self.report({'INFO'}, f'연결점 모듈 {created}개 생성, {updated}개 갱신, 빈 연결점 {pruned}개 정리했습니다.')
                 return {'FINISHED'}
 
             if self.action == 'CREATE_AT_POINT':
@@ -315,6 +329,7 @@ class BC_OT_connection_hub_edit(bpy.types.Operator):
                     style=s.hub_style,
                     radius=float(s.hub_radius),
                     material=s.hub_material,
+                    standalone=True,
                 )
                 commit_environment_document(scene, res['environment'], city, message='연결점 모듈 배치 완료')
                 s.hub_selection_id = res['hub_id']
@@ -435,13 +450,18 @@ class BC_OT_confirm_connection_action(bpy.types.Operator):
                 )
             elif self.choice == 'ADD_BRANCH' and not self.hub_id:
                 # Ensure a 3D Connection Hub exists first so the new branch snaps cleanly onto its rim!
-                pre_hub = propose_sync_hub_at_point(env, city, self.region_id, hub_anchor)
-                commit_environment_document(
-                    scene,
-                    pre_hub['environment'],
-                    city,
-                    message='연결점 모듈 생성 완료 · 새 갈래 연결 중',
-                )
+                # A lone bridge landing joins nothing yet; its hub is built with the new branch.
+                try:
+                    pre_hub = propose_sync_hub_at_point(env, city, self.region_id, hub_anchor)
+                except ValueError:
+                    pre_hub = None
+                if pre_hub is not None and not pre_hub.get('removed'):
+                    commit_environment_document(
+                        scene,
+                        pre_hub['environment'],
+                        city,
+                        message='연결점 모듈 생성 완료 · 새 갈래 연결 중',
+                    )
 
             return execute_road_or_bridge_placement(
                 context,

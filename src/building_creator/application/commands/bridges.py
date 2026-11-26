@@ -1,6 +1,6 @@
 """Explicit bridge proposals through the existing Environment/City pair."""
 from copy import deepcopy
-from building_creator.core.bridges import VERSION,ENVIRONMENT_VERSION,FLAGS,FIELDS,shape,validate_record,road_bindings
+from building_creator.core.bridges import VERSION,KINDS,ENVIRONMENT_VERSION,FLAGS,FIELDS,shape,validate_record,road_bindings,deck_joints,deck_guests
 from building_creator.core.environment import EnvironmentDocument,latest_version,bounds_of
 from building_creator.core.values import new_id
 
@@ -32,7 +32,7 @@ def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=No
         # Capture the requested geometry before protection/binding validation.
         # It is only a preview candidate; a blocked proposal keeps the source pair.
         if action not in ('LOCK','UNLOCK','REMOVE'):
-            if kind is not None:b['kind']=kind
+            if kind is not None:b['kind']=kind;b['bridge_version']=KINDS.get(kind,b['bridge_version'])
             if points is not None:b['points']=deepcopy(points)
             if water_ids is not None:b['water_ids']=list(water_ids)
             if road_endpoints is not None:b['road_endpoints']=deepcopy(road_endpoints)
@@ -42,6 +42,8 @@ def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=No
         elif action=='REMOVE':
             from building_creator.application.commands.water_network import _unused
             if b.get('extensions') or set(b)-{'bridge_version','bridge_id',*FIELDS,'kind','points','point_ids','road_endpoints','road_binding','water_ids','foundations','extensions',*PARAMETERS,*FLAGS}:raise ValueError('삭제할 교량의 미지 데이터를 먼저 보존하세요: '+bid)
+            guests=deck_guests(d,b)
+            if guests:raise ValueError('이 다리 상판에 이어진 다른 다리가 있습니다. 이어진 다리를 먼저 삭제하세요: '+', '.join(g[-6:] for g in guests))
             for pid,foundation in b['foundations'].items():
                 if any(foundation.get(k) for k in FLAGS) or set(foundation)-{'position','bottom'}:raise ValueError('삭제할 기초의 사용자 데이터·잠금을 먼저 보존하세요: '+pid)
             _unused(d,city,'bridges',bid,{bid,*b['point_ids'],*shape(b)['part_ids']})
@@ -74,8 +76,19 @@ def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=No
             for ref in refs:
                 if any(state.get('point_state',{}).get(ref['point_id'],{}).get(k) for k in FLAGS):raise ValueError('교량에 연결한 잠긴 도로 끝점은 먼저 명시적으로 해제하세요: '+rid+' / '+ref['point_id'])
         d['version']=latest_version(d['version'],ENVIRONMENT_VERSION);d['revision']+=1;d.setdefault('bridges',{})
+        # Bridges this one stands on get a rail opening; bridges standing on this one follow its deck.
+        joined=before is not None and action not in ('LOCK','UNLOCK')
+        hosts={j['bridge_id'] for j in deck_joints(environment.data,before) if j} if joined else set();guests=set(deck_guests(environment.data,before)) if joined else set()
         if action=='REMOVE':d['bridges'].pop(bid)
-        else:d['bridges'][bid]=b;report['after']=deepcopy(b)
+        else:
+            d['bridges'][bid]=b;report['after']=deepcopy(b)
+            if action not in ('LOCK','UNLOCK'):
+                hosts|={j['bridge_id'] for j in deck_joints(d,b) if j};kept=set(deck_guests(d,b))
+                if guests-kept:raise ValueError('이 다리 상판에 이어진 다른 다리가 떨어집니다. 이어진 다리를 먼저 옮기거나 삭제하세요: '+', '.join(g[-6:] for g in sorted(guests-kept)))
+                guests|=kept
+        for other in sorted(hosts|guests):
+            _editable(d,d['bridges'][other],other)
+            if other not in report['affected_bridge_ids']:report['affected_bridge_ids'].append(other)
         desired=EnvironmentDocument(d)
         if desired.read_only:raise ValueError('미지원 교량 형식을 읽기 전용으로 보존합니다.')
         if action not in ('REMOVE','LOCK','UNLOCK'):

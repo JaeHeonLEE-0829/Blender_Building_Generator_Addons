@@ -27,6 +27,16 @@ def _draw_detail_toggle(layout, settings, ko: bool) -> bool:
     return open_flag
 
 
+def _draw_bridge_kind_choice(layout, s, ko: bool) -> None:
+    """Which bridge the next two clicks place: a footbridge or a road-carrying bridge."""
+    row = layout.row(align=True)
+    row.prop(s, 'bridge_draw_kind', expand=True)
+    size = layout.row(align=True)
+    size.prop(s, 'bridge_width', text='다리 폭 (m)' if ko else 'Width (m)')
+    if s.bridge_draw_kind == 'VEHICLE':
+        size.prop(s, 'bridge_sidewalk', text='보도 폭 (m)' if ko else 'Sidewalk (m)')
+
+
 def _draw_smart_fixes(layout, selection: SelectionContext | None, ko: bool) -> None:
     if selection is None or not selection.smart_fixes:
         return
@@ -105,6 +115,7 @@ def _draw_overview_or_terrain(layout, context, env, s, settings, ko: bool) -> No
         icon='MOD_BUILD',
     )
     bridge_pick.mode = 'BRIDGE_DRAW'
+    _draw_bridge_kind_choice(brush_box, s, ko)
 
     infra_clean_row = brush_box.row(align=True)
     infra_clean_row.scale_y = 1.2
@@ -626,6 +637,7 @@ def _draw_connection_hub_card(layout, env, s, settings, ko: bool) -> None:
         if ko else 'Branch New Roads or Bridges from Hub',
         icon='PIVOT_ACTIVE',
     )
+    _draw_bridge_kind_choice(branch_box, s, ko)
     b_row = branch_box.row(align=True)
     b_row.scale_y = 1.3
     rd_op = b_row.operator(
@@ -692,6 +704,7 @@ def _draw_connection_hub_card(layout, env, s, settings, ko: bool) -> None:
 
 def _draw_bridge_card(layout, s, settings, ko: bool) -> None:
     pick_box = layout.box()
+    _draw_bridge_kind_choice(pick_box, s, ko)
     pick_row = pick_box.row(align=True)
     pick_row.scale_y = 1.3
     br_pick = pick_row.operator(
@@ -1491,6 +1504,7 @@ def _draw_wire_card(layout, s, settings, ko: bool) -> None:
 
 def _draw_water_card(layout, s, settings, ko: bool) -> None:
     br_box = layout.box()
+    _draw_bridge_kind_choice(br_box, s, ko)
     br_row = br_box.row(align=True)
     br_row.scale_y = 1.3
     br_pick = br_row.operator(

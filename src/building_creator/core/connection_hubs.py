@@ -270,9 +270,22 @@ def discover_ports_around(
         r_half = rw * 0.5 + rsw
 
         matched_endpoint = False
+        end_reach = radius + search_extra
+        end_dist = {
+            end_name: math.hypot(ep[0] - cx, ep[1] - cy)
+            for end_name, ep in (('START', lpts[0]), ('END', lpts[-1]))
+        }
+        # A road shorter than the hub's reach has both ends inside it. It still arrives
+        # from one side only: its far end is the same road, not a second approach, and
+        # counting it made a 4 m road on a hill look like a junction with a height step.
+        far_end = ''
+        if max(end_dist.values()) <= end_reach:
+            road_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(lpts, lpts[1:]))
+            if road_len <= 2.0 * end_reach:
+                far_end = 'START' if end_dist['START'] > end_dist['END'] else 'END'
         for end_name, ep, adj in (('START', lpts[0], lpts[1]), ('END', lpts[-1], lpts[-2])):
-            d = math.hypot(ep[0] - cx, ep[1] - cy)
-            if d > radius + search_extra or abs(ep[2] - cz_ref) > max_dz:
+            d = end_dist[end_name]
+            if end_name == far_end or d > end_reach or abs(ep[2] - cz_ref) > max_dz:
                 continue
             seg_len = math.hypot(adj[0] - ep[0], adj[1] - ep[1])
             if seg_len <= 1e-4:
@@ -509,22 +522,9 @@ def detect_occupied_connections(
                         'center_world': ep,
                         'label_ko': f'이 다리 끝({bid[-6:]})에는 이미 도로({attached_roads[0][-6:]})가 연결되어 있습니다',
                     })
-        # Also detect placing a new bridge right on top of an existing bridge's span!
-        if mode == 'BRIDGE_DRAW':
-            seg_d, t, qx, qy = _project_seg_2d(wx, wy, w0, w1)
-            if 0.08 < t < 0.92 and seg_d <= max(2.2, bw * 0.65 + 1.1):
-                qz = w0[2] + t * (w1[2] - w0[2])
-                hits.append({
-                    'dist': seg_d,
-                    'kind': 'BRIDGE',
-                    'id': bid,
-                    'hub_id': '',
-                    'replace_kind': 'BRIDGE',
-                    'replace_id': bid,
-                    'port_count': 1,
-                    'center_world': [qx, qy, qz],
-                    'label_ko': f'이미 설치된 다리({bid[-6:]}) 구간과 겹치는 위치입니다',
-                })
+        # A click on another bridge's span is not an occupied spot: the new bridge joins
+        # that deck at its edge (or lands beside it). Asking to replace the bridge, or
+        # planting a hub in mid-air under it, only got in the way.
 
     # Deduplicate by (kind, id) keeping closest
     hits.sort(key=lambda item: (0 if item['kind'] == 'HUB' else 1, item['dist']))

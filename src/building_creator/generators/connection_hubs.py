@@ -482,6 +482,12 @@ def geometry(data: dict, hub: dict) -> dict:
     bridge_ports = [p for p in ports if p['target_kind'] == 'BRIDGE']
     other_roads = [p for p in ports if p['target_kind'] == 'ROAD' and p not in through]
 
+    def _drivable(port: dict) -> bool:
+        """Cars use this branch: a road, or a bridge that carries a road."""
+        if port['target_kind'] == 'ROAD':
+            return True
+        return data.get('bridges', {}).get(port['target_id'], {}).get('kind') in ('ROAD', 'VEHICLE')
+
     def _flush_with_road(port: dict) -> bool:
         # On a sloping road, or beside a sidewalk, the landing is level when it is flush
         # with the road surface where its toe is, not when it equals the hub centre height.
@@ -522,7 +528,16 @@ def geometry(data: dict, hub: dict) -> dict:
             end = (px + nx * outward, py + ny * outward)
             half = min(half_port * 2.0, half_port / across_road) + 0.10
             top = pz + 0.012
-            mb.add_tapered_prism(start, end, half, half, base_z, top, base_z, top, top_role='sidewalk', side_role='retaining')
+            paving = 'asphalt' if _drivable(port) else 'sidewalk'
+            mb.add_tapered_prism(start, end, half, half, base_z, top, base_z, top, top_role=paving, side_role='retaining')
+            walk = float(through[0].get('sidewalk', 0.0))
+            if paving == 'asphalt' and walk > 0.0:
+                # A driveway across the sidewalk: from the carriageway edge up to the landing.
+                carriage = (px - nx * (inward - 0.25 + walk + 0.05), py - ny * (inward - 0.25 + walk + 0.05))
+                mb.add_tapered_prism(
+                    carriage, start, half, half, base_z, top - 0.15 + 0.01, base_z, top,
+                    top_role='asphalt', side_role='retaining', cap_end=False,
+                )
         return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
 
     # Ends that already meet at one level (bridge to bridge on open ground, a road
@@ -543,7 +558,7 @@ def geometry(data: dict, hub: dict) -> dict:
                     corners.append((px + ux * along - uy * side * half, py + uy * along + ux * side * half, z + 0.012))
         outline = _convex_outline(corners)
         if len(outline) >= 3:
-            role = 'asphalt' if all(p['target_kind'] == 'ROAD' for p in ports) else 'sidewalk'
+            role = 'asphalt' if all(_drivable(p) for p in ports) else 'sidewalk'
             mid = mb.add_vert(
                 sum(v[0] for v in outline) / len(outline),
                 sum(v[1] for v in outline) / len(outline),

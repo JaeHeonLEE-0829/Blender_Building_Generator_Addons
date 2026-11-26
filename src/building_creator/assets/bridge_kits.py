@@ -9,7 +9,7 @@ PARTS=('DECK','RAMP','RAIL','PIER','ABUTMENT')
 @lru_cache(maxsize=1)
 def registry():
     result=AssetRegistry()
-    for kind in ('ROAD','PEDESTRIAN'):
+    for kind in ('ROAD','PEDESTRIAN','VEHICLE'):
         for role in PARTS:
             aid=stable_id('ast','ordinary-bridge-kit-1',kind,role);linear=role in ('DECK','RAMP','RAIL')
             dimensions={'DECK':([2,1,.2],[80,22,2]),'RAMP':([1,1,.2],[30,22,2]),'RAIL':([1,.04,.9],[140,.3,1.5]),'PIER':([.2,.2,.1],[2,2,40]),'ABUTMENT':([.6,1,.1],[.6,22.4,40])}[role]
