@@ -4,9 +4,9 @@
 
 24개 전문가 패널 대신 큰 그림을 먼저 만들고 뷰포트에서 클릭한 부분만 다듬는 Guided Hub를 기본 화면으로 도입했다(`ui/hub/`, `blender/selection_intent.py`, `operators/viewport_pick.py`, `operators/smart_fix.py`, `ui/gizmos/hud_overlay.py`). 선 미리보기 대신 실제 3D 결과를 바로 반영하고(`blender/live_apply.py`), 클릭으로 놓은 도로·다리의 교차점을 자동으로 합치며(`application/services/auto_merge.py`), 연결부는 `BRIDGEHEAD`·`PLAZA`·`ROUNDABOUT` 3D 연결점 모듈로 잇는다(`core|generators|application/commands|operators/connection_hubs.py`). 도로·다리·연결점 모듈의 1클릭 삭제와 `INFRA_ERASE` 클릭 지우개를 추가했다. 기존 패널은 삭제하지 않고 `CLASSIC` 모드에서 그대로 쓴다. [0.9.1 릴리스 노트](../../release/v0.9.1.md).
 
-- **검증(2026-11-26)**: `tools/verify_repo.py --strict` 통과, 단위 시험 198개 파일 중 191개 통과, `tests/integration/test_guided_hub_ui.py` 5/5 통과. 실패 7개 파일은 과거 버전 읽기 호환 시험이 요구하는 `.local/environment-v1/full-goal-20261025/`의 예전 설치본·ZIP이 D: 드라이브 손상으로 사라져서 생긴 것이며 코드 변경과 무관하다.
+- **검증(2026-11-26)**: `tools/verify_repo.py --strict` 통과, 단위 시험 198/198 파일 통과, `tests/integration/test_guided_hub_ui.py` 5/5 통과. 첫 실행에서 실패한 7개 파일은 과거 버전 읽기 호환 시험이 요구하는 `.local/environment-v1/full-goal-20261025/`가 D: 드라이브 손상으로 떨어져 나가 있던 탓이었고, `chkdsk`가 되찾은 폴더를 제자리에 돌려놓은 뒤 모두 통과했다.
 - **아직 확인하지 않은 것**: 설치본에서의 실제 UI 조작(특히 도로 놓기 — 구현 중 사용자가 반복해서 실패를 보고함), 건물·부품 카드와 조명·내보내기 카드의 실사용, 0.9.0에서 통과한 나머지 네이티브 통합 시험의 재실행.
-- **환경 제약**: D: 드라이브에 불량 블록이 있어 교체 전까지 F400급 대규모 증거 생성과 D: 전체 스캔을 하지 않는다. `active-evidence/compositing-bundle`은 격리 폴더로 읽지도 지우지도 않는다. Blender 사용자 폴더가 사라져 설치본이 없으므로 실사용 확인 전에 `dist/building_creator-0.9.1.zip`을 다시 설치해야 한다.
+- **환경 제약**: D: 드라이브에 불량 블록이 있어 교체 전까지 F400급 대규모 증거 생성과 D: 전체 스캔을 하지 않는다. `active-evidence/compositing-bundle`은 격리 폴더로 읽지도 지우지도 않는다. 사라졌던 Blender 사용자 폴더(`D:/BlenderUserData/Blender`)는 2026-11-26에 `chkdsk` 복구본에서 되돌렸다.
 
 ## 0.9.0 통합·최적화·8환경 활성화 완료 (2026-11-24)
 
