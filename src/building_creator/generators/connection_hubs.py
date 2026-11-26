@@ -143,6 +143,31 @@ class _MeshBuilder:
         if cap_end:
             self.add_face((b1r, b1l, t1l, t1r), side_role)
 
+    def add_prism(
+        self,
+        outline: Sequence[Sequence[float]],
+        z_bottom: float,
+        *,
+        top_role: str,
+        side_role: str,
+    ) -> None:
+        """Closed prism under a planar top outline of `(x, y, z)` points, down to `z_bottom`."""
+        points = [(float(x), float(y), float(z)) for x, y, z in outline]
+        if len(points) < 3:
+            return
+        area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
+        if abs(area) <= 1e-9:
+            return
+        if area < 0.0:
+            points.reverse()
+        top = [self.add_vert(*v) for v in points]
+        bottom = [self.add_vert(v[0], v[1], z_bottom) for v in points]
+        self.add_face(top, top_role)
+        self.add_face(list(reversed(bottom)), side_role)
+        for i in range(len(points)):
+            j = (i + 1) % len(points)
+            self.add_face((bottom[i], bottom[j], top[j], top[i]), side_role)
+
     def build(self, *, hub_id: str, style: str, region_id: str, ground_id: str) -> dict:
         materials = list(dict.fromkeys(self.roles))
         index = {role: i for i, role in enumerate(materials)}
@@ -517,24 +542,30 @@ def geometry(data: dict, hub: dict) -> dict:
             sign = 1.0 if side >= 0.0 else -1.0
             nx, ny = -ty * sign, tx * sign
             half_port = max(0.65, float(port['width']) * 0.5 + float(port.get('sidewalk', 0.0)))
-            along_road = abs(ux * tx + uy * ty)
-            across_road = max(0.5, abs(ux * nx + uy * ny))
-            # From 25 cm inside the road edge out to the far corner of the slanted bridge end.
-            inward = max(0.0, abs(side) - half_road) + 0.25
-            outward = half_port * along_road + 0.10
-            start = (px - nx * inward, py - ny * inward)
-            end = (px + nx * outward, py + ny * outward)
-            half = min(half_port * 2.0, half_port / across_road) + 0.10
             top = pz + 0.012
             paving = 'asphalt' if _drivable(port) else 'sidewalk'
-            mb.add_tapered_prism(start, end, half, half, base_z, top, base_z, top, top_role=paving, side_role='retaining')
+            # Exactly the ground between the road and the bridge's end face: each corner of the
+            # end face, and the point 25 cm inside the road edge straight across from it. A
+            # bridge arriving at an angle gets a wedge. (A box squared to the road also covered
+            # the deck itself, and stood above it wherever the deck dipped away from the road.)
+            face = []
+            for lateral in (half_port, -half_port):
+                fx, fy = px - uy * lateral, py + ux * lateral
+                out = (fx - cx) * nx + (fy - cy) * ny
+                face.append((fx, fy, out))
+            curb = [(fx - nx * max(0.0, out - half_road + 0.25), fy - ny * max(0.0, out - half_road + 0.25)) for fx, fy, out in face]
+            mb.add_prism(
+                [(curb[0][0], curb[0][1], top), (curb[1][0], curb[1][1], top), (face[1][0], face[1][1], top), (face[0][0], face[0][1], top)],
+                base_z, top_role=paving, side_role='retaining',
+            )
             walk = float(through[0].get('sidewalk', 0.0))
             if paving == 'asphalt' and walk > 0.0:
                 # A driveway across the sidewalk: from the carriageway edge up to the landing.
-                carriage = (px - nx * (inward - 0.25 + walk + 0.05), py - ny * (inward - 0.25 + walk + 0.05))
-                mb.add_tapered_prism(
-                    carriage, start, half, half, base_z, top - 0.15 + 0.01, base_z, top,
-                    top_role='asphalt', side_role='retaining', cap_end=False,
+                low = top - 0.15 + 0.01
+                lane = [(x - nx * (walk - 0.25 + 0.05), y - ny * (walk - 0.25 + 0.05)) for x, y in curb]
+                mb.add_prism(
+                    [(lane[0][0], lane[0][1], low), (lane[1][0], lane[1][1], low), (curb[1][0], curb[1][1], top), (curb[0][0], curb[0][1], top)],
+                    base_z, top_role='asphalt', side_role='retaining',
                 )
         return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
 

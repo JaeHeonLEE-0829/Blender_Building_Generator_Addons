@@ -6,6 +6,13 @@ from building_creator.core.values import digest
 
 FIELDS=('region','bridge_action','bridge_id','bridge_kind','bridge_start','bridge_end','bridge_road_a_id','bridge_road_a_end','bridge_road_b_id','bridge_road_b_end','bridge_reset','bridge_coedit_roads',*('bridge_'+k for k in PARAMETERS))
 _loaded={}
+_companions={}
+
+
+def set_companions(scene,bridge_id='',kind='',edits=None):
+    """Bridges to re-lay together with the next edit of `bridge_id` as `kind` (cleared when empty)."""
+    if edits:_companions[scene.as_pointer()]={'bridge_id':bridge_id,'kind':kind,'edits':deepcopy(edits)}
+    else:_companions.pop(scene.as_pointer(),None)
 
 
 def inputs(scene):
@@ -29,6 +36,7 @@ def load(scene):
     from building_creator.blender.adapters.environment import load_environment
     from building_creator.blender.road_runtime import raw
     s=scene.bc_environment;env=load_environment(scene);b=env.data.get('bridges',{}).get(s.bridge_id) if env else None
+    _companions.pop(scene.as_pointer(),None)
     if not b or b['region_id']!=s.region:raise ValueError('기존 교량과 소유 구역을 명시적으로 선택하세요.')
     frame=env.data['frames'][b['frame_id']];s.bridge_kind=b['kind'];s.bridge_start,s.bridge_end=[point(frame,p) for p in b['points']]
     for key in PARAMETERS:setattr(s,'bridge_'+key,b[key]+frame['origin'][2] if key=='deck_height' else b[key])
@@ -59,6 +67,8 @@ def capture(scene):
     # The whole footbridge deck is walkway. The guided card hides the sidewalk field for it,
     # so a value left over from another bridge must not block the edit.
     if s.bridge_kind=='PEDESTRIAN':request['bridge_sidewalk']=0.
+    pending=_companions.get(scene.as_pointer())
+    request['companions']=deepcopy(pending['edits']) if pending and s.bridge_action=='EDIT' and pending['bridge_id']==s.bridge_id and pending['kind']==s.bridge_kind else None
     loaded=_loaded.get(scene.as_pointer())
     if loaded and loaded['raw']==signature and loaded['record']['bridge_id']==s.bridge_id:
         b,display=loaded['record'],loaded['display']
@@ -79,6 +89,7 @@ def prepare(env,city,old,request):
     args={'bridge_id':identity}
     if action in ('CREATE','EDIT'):
         args.update(kind=r['bridge_kind'],points=r['local_points'],road_endpoints=r['road_endpoints'],water_ids=r['water_ids'],reset=r['bridge_reset'],coedit_roads=r['bridge_coedit_roads'],**{k:r['bridge_'+k] for k in PARAMETERS})
+        if action=='EDIT' and r.get('companions'):args['companions']=r['companions']
     elif action=='RESET_FOUNDATIONS':args['foundation_embed']=r['bridge_foundation_embed']
     try:q=propose(env,city,r['region'],action,**args)
     except ValueError as exc:

@@ -324,7 +324,7 @@ class BridgeConversionTests(PlainScene):
             water_ids=plan['water_ids'], reset=True, width=plan['width'], sidewalk=plan['sidewalk'],
             deck_thickness=plan['deck_thickness'], deck_height=plan['deck_height'] - self.frame['origin'][2],
             approach_length=plan['approach_length'], pier_spacing=plan['pier_spacing'], pier_size=plan['pier_size'],
-            channel_clearance=plan['channel_clearance'],
+            channel_clearance=plan['channel_clearance'], companions=plan.get('companions') or None,
         )
 
     def test_footbridge_becomes_a_vehicle_bridge_between_the_same_landings_and_back(self):
@@ -362,11 +362,43 @@ class BridgeConversionTests(PlainScene):
         bound = SimpleNamespace(data={'bridges': {'brdg_road': {'kind': 'ROAD'}}})
         with self.assertRaisesRegex(ValueError, '도로교는 종류를 바꿀 수 없습니다'):
             solve_bridge_conversion(bound, 'brdg_road', 'VEHICLE')
-        # A bridge that carries another keeps its deck as it is.
+
+    def test_bridge_carrying_another_changes_kind_and_takes_it_along(self):
         top = self.host['deck_height']
-        joined = self.commit(self.with_host, self.solve(self.with_host, (-26.0, -62.0, 0.5), (-26.0, -48.2, top), preferred_width=2.0))
-        with self.assertRaisesRegex(ValueError, '붙어 있습니다. ① 붙어 있는 다리를 먼저 삭제'):
-            solve_bridge_conversion(joined['environment'], self.host['bridge_id'], 'VEHICLE')
+        env = self.commit(self.with_host, self.solve(self.with_host, (-26.0, -62.0, 0.5), (-26.0, -48.2, top), preferred_width=2.0))['environment']
+        host_id = self.host['bridge_id']
+        guest_id = next(b for b in env.data['bridges'] if b != host_id)
+
+        plan = solve_bridge_conversion(env, host_id, 'VEHICLE', width=6.0, sidewalk=1.0)
+        self.assertEqual([guest_id], list(plan['companions']))
+        # Without re-laying the footbridge the wider, higher deck would leave it behind.
+        alone = self.relay(env, {**plan, 'companions': {}})
+        self.assertTrue(alone['blocked'])
+        self.assertIn('떨어집니다', alone['report']['reasons'][0])
+
+        together = self.relay(env, plan)
+        self.assertFalse(together['blocked'], together['report']['reasons'])
+        data = together['environment'].data
+        self.assertEqual({host_id, guest_id}, set(data['bridges']))
+        host, guest = data['bridges'][host_id], data['bridges'][guest_id]
+        self.assertEqual(('VEHICLE', 'PEDESTRIAN'), (host['kind'], guest['kind']))
+        joint = deck_joints(data, guest)[1]
+        self.assertEqual(host_id, joint['bridge_id'])
+        # The footbridge now meets the road bridge's sidewalk, at the new edge 4 m from its axis.
+        self.assertAlmostEqual(host['deck_height'] + 0.15, guest['points'][1][2], places=5)
+        self.assertAlmostEqual(-52.0, guest['points'][1][1], delta=0.1)
+        self.assertEqual(
+            {'DECK', 'RAIL'},
+            {key.split(':')[0] for key in self.parts(EnvironmentGenerator().generate(together['environment']), guest_id)} & {'DECK', 'RAIL'},
+        )
+
+        # With a road deck under it, the footbridge itself may be planned as a road bridge next
+        # and still closes against that deck. (Here it is too short to climb 0.9 m at 15%.)
+        second = solve_bridge_conversion(together['environment'], guest_id, 'VEHICLE', width=4.0, sidewalk=0.0)
+        self.assertEqual(('VEHICLE', True), (second['kind'], second['deck_joined'][1]))
+        # On a footbridge's deck it could not: cars do not drive onto a footbridge.
+        with self.assertRaisesRegex(ValueError, '받는 다리를 먼저 차량교로'):
+            solve_bridge_conversion(env, guest_id, 'VEHICLE', width=4.0, sidewalk=0.0)
 
     def test_conversion_keeps_the_bridge_on_its_own_line_or_refuses(self):
         # A footbridge leaving the road at a strong angle.

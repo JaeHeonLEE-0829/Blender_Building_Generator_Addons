@@ -1706,6 +1706,30 @@ def solve_bridge_plan(
     return solve_pedestrian_bridge(env, region_id, world_a, world_b, preferred_width=preferred_width)
 
 
+def _axis_road_aim(data: dict, bridge: dict, end: int, reach: float) -> list[float] | None:
+    """Where the bridge's own axis, run on past landing `end`, meets a road centreline within `reach`."""
+    from building_creator.core.parcels import root
+
+    points = bridge['points']
+    toe, far = points[end], points[1 - end]
+    length = math.hypot(toe[0] - far[0], toe[1] - far[1])
+    if length <= 1e-9:
+        return None
+    ux, uy = (toe[0] - far[0]) / length, (toe[1] - far[1]) / length
+    physical_gid = root(data, bridge['ground_id'])
+    best = None
+    for r in data.get('roads', {}).values():
+        if root(data, r['ground_id']) != physical_gid or r.get('frame_id') != bridge['frame_id']:
+            continue
+        span = float(r.get('width', 4.0)) * 0.5 + float(r.get('sidewalk', 0.0)) + reach
+        tip = (toe[0] + ux * span, toe[1] + uy * span)
+        for pa, pb in zip(r['points'], r['points'][1:]):
+            hit = _seg_intersect_2d(toe, tip, pa, pb)
+            if hit is not None and (best is None or hit[0] * span < best[0]):
+                best = (hit[0] * span, [hit[2], hit[3]])
+    return None if best is None else best[1]
+
+
 def solve_bridge_conversion(
     env,
     bridge_id: str,
@@ -1737,12 +1761,16 @@ def solve_bridge_conversion(
         raise ValueError('이미 ' + ('차량교' if kind == 'VEHICLE' else '보행교') + '입니다.')
     if any(bridge.get(k) for k in ('locked', 'detached', 'user_modified', 'overrides')):
         raise ValueError('잠금·보호된 다리는 종류를 바꿀 수 없습니다. 먼저 잠금을 해제하세요.')
+    # Bridges standing on this deck are re-laid against the new deck in the same change.
     guests = deck_guests(env.data, bridge)
+    for gid in guests:
+        if deck_guests(env.data, env.data['bridges'][gid]):
+            raise ValueError(
+                '이 다리에 붙은 다리(' + gid[-6:] + ') 위에 또 다른 다리가 붙어 있습니다. 가장 끝에 붙은 다리부터 지운 뒤 다시 시도하세요.'
+            )
+    full_env = env
     if guests:
-        raise ValueError(
-            '이 다리 상판에 다른 다리(' + ', '.join(g[-6:] for g in guests) + ')가 붙어 있습니다. '
-            '① 붙어 있는 다리를 먼저 삭제하고 ② 이 다리의 종류를 바꾼 뒤 ③ 지운 다리를 새 상판에 다시 놓으세요.'
-        )
+        env = env.edited(lambda d: [d['bridges'].pop(g) for g in guests])
     frame = env.data['frames'][bridge['frame_id']]
     region = env.data['regions'][bridge['region_id']]
     points = bridge['points']
@@ -1829,6 +1857,73 @@ def solve_bridge_conversion(
         )
     plan['bridge_id'] = bridge_id
     plan['matched_road'] = adopted is not None
+    plan['companions'] = {}
+    if guests:
+        from building_creator.application.commands.bridges import propose as bridge_propose
+        from building_creator.core.bridges import deck_edge_height
+        from building_creator.core.city import CityDocument
+
+        town = CityDocument().edited(lambda d: d.update(version='1.2.0'))
+        origin_z = float(frame['origin'][2])
+        staged = bridge_propose(
+            env, town, bridge['region_id'], 'EDIT', bridge_id=bridge_id, kind=plan['kind'], points=landings,
+            water_ids=plan['water_ids'], reset=True, width=plan['width'], sidewalk=plan['sidewalk'],
+            deck_thickness=plan['deck_thickness'], deck_height=plan['deck_height'] - origin_z,
+            approach_length=plan['approach_length'], pier_spacing=plan['pier_spacing'], pier_size=plan['pier_size'],
+            channel_clearance=plan['channel_clearance'],
+        )
+        if staged['blocked']:
+            raise ValueError(staged['report']['reasons'][0] if staged['report']['reasons'] else '이 자리에는 놓을 수 없습니다.')
+        host = staged['environment'].data['bridges'][bridge_id]
+        for gid in guests:
+            guest = full_env.data['bridges'][gid]
+            joints = deck_joints(full_env.data, guest)
+            end = next(e for e in (0, 1) if joints[e] is not None and joints[e]['bridge_id'] == bridge_id)
+            guest_frame = full_env.data['frames'][guest['frame_id']]
+            near, far = guest['points'][end], guest['points'][1 - end]
+            # Aim where its own axis crosses the host's centreline, so it stays on its line and
+            # only stops earlier (or later) at the deck's new edge.
+            gx, gy = near[0] - far[0], near[1] - far[1]
+            hx, hy = host['points'][1][0] - host['points'][0][0], host['points'][1][1] - host['points'][0][1]
+            cross = gx * hy - gy * hx
+            target = [near[0], near[1]]
+            if abs(cross) > 1e-9:
+                along = ((host['points'][0][0] - far[0]) * hy - (host['points'][0][1] - far[1]) * hx) / cross
+                target = [far[0] + gx * along, far[1] + gy * along]
+            near_world = point(guest_frame, [target[0], target[1], deck_edge_height(host)])
+            far_world = point(guest_frame, far)
+            worlds = (near_world, far_world) if end == 0 else (far_world, near_world)
+            # Its other landing stays where it is: on a road, aim along its own axis again.
+            guest_aims: list = [None, None]
+            if guest['frame_id'] == full_env.data['regions'][guest['region_id']]['frame_id'] and road_landing_height(
+                full_env.data, guest, far
+            ) is not None:
+                guest_aims[1 - end] = _axis_road_aim(
+                    full_env.data, guest, 1 - end, float(guest['width']) + 2.0 * float(guest['sidewalk']) + 6.0
+                )
+            try:
+                relaid = solve_pedestrian_bridge(
+                    staged['environment'], guest['region_id'], worlds[0], worlds[1], preferred_width=float(guest['width']),
+                    kind=guest['kind'], sidewalk=float(guest['sidewalk']), _aims=tuple(guest_aims),
+                )
+            except ValueError:
+                relaid = None
+            if relaid is None or not relaid['deck_joined'][end]:
+                raise ValueError(
+                    '이 다리에 붙어 있는 다리(' + gid[-6:] + ')를 바뀐 상판에 다시 붙일 자리가 없습니다. '
+                    '그 다리를 먼저 지우고 종류를 바꾼 뒤 새 상판에 다시 놓으세요.'
+                )
+            guest_origin = float(guest_frame['origin'][2])
+            plan['companions'][gid] = {
+                'points': [point(guest_frame, p, inverse=True) for p in (relaid['world_start'], relaid['world_end'])],
+                'water_ids': relaid['water_ids'],
+                'deck_thickness': relaid['deck_thickness'],
+                'deck_height': relaid['deck_height'] - guest_origin,
+                'approach_length': relaid['approach_length'],
+                'pier_spacing': relaid['pier_spacing'],
+                'pier_size': relaid['pier_size'],
+                'channel_clearance': relaid['channel_clearance'],
+            }
     return plan
 
 

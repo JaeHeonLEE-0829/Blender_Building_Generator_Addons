@@ -107,6 +107,27 @@ class LevelLandingHubTests(unittest.TestCase):
         # A level landing needs no stair treads: no horizontal face sits between hub and landing height.
         self.assertTrue(all(abs(v[2] - 9.66) < 0.3 or v[2] < 9.0 or v[2] > 9.66 + 0.4 for v in mesh['vertices']))
 
+    def test_landing_pad_of_a_bridge_arriving_at_an_angle_stops_at_its_end_face(self):
+        data = hub_fixture(9.66)
+        ports = discover_ports_around(data, 'region_a', [0.0, 0.0, 9.66], 1.9)
+        hub = {
+            'hub_version': '1.0.0', 'hub_id': 'chub_00000000-0000-4000-8000-000000000001', 'region_id': 'region_a',
+            'ground_id': 'gnd_a', 'owner_id': 'env_a', 'frame_id': 'frame_a', 'center': [0.0, 0.0, 9.66],
+            'radius': 1.9, 'style': 'PLAZA', 'material': 'asphalt', 'ports': ports, 'locked': False, 'extensions': {},
+        }
+        mesh = hub_geometry(data, hub)
+        port = next(p for p in ports if p['target_kind'] == 'BRIDGE')
+        toe, into = port['point'], port['direction']
+        # Nothing of the pad lies on the bridge's side of its end face: a pad squared to the
+        # road used to cover the deck, and stood above it where the deck dipped away.
+        beyond = [v for v in mesh['vertices'] if (v[0] - toe[0]) * into[0] + (v[1] - toe[1]) * into[1] > 1e-6]
+        self.assertEqual([], beyond)
+        # It still reaches 25 cm into the road (edge at y = -1.1) and both corners of the end face.
+        self.assertAlmostEqual(-0.85, max(v[1] for v in mesh['vertices']), places=6)
+        for lateral in (1.0, -1.0):
+            corner = (toe[0] - into[1] * lateral, toe[1] + into[0] * lateral)
+            self.assertTrue(any(abs(v[0] - corner[0]) < 1e-6 and abs(v[1] - corner[1]) < 1e-6 for v in mesh['vertices']))
+
     def test_sloping_through_road_with_sidewalk_and_a_junction_road_end_still_gets_a_plain_pad(self):
         # The road climbs 1 m over 10 m and has a sidewalk, so a landing 4 m along it sits
         # 0.55 m above the height at the hub centre while being exactly flush with the sidewalk.

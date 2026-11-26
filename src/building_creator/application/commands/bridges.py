@@ -17,7 +17,8 @@ def _editable(d,b,identity,*,own_lock=False):
     if ground.get('applications') or ground.get('application_target'):raise ValueError('적용 지형은 Undo 후 교량을 편집하세요. 기존0.8.11 제한을 유지합니다: '+identity)
 
 
-def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=None,road_endpoints=None,water_ids=None,reset=False,coedit_roads=False,**parameters):
+def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=None,road_endpoints=None,water_ids=None,reset=False,coedit_roads=False,companions=None,**parameters):
+    """`companions` re-lays bridges standing on this one's deck within the same change: {bridge_id: fields}."""
     if type(reset) is not bool or type(coedit_roads) is not bool:raise ValueError('기초 재설정·도로 공동 편집은 명시적인 참/거짓 선택이 필요합니다.')
     if environment.read_only or city is None or city.read_only or city.data['version']!='1.2.0' or not environment.data.get('frames'):raise ValueError('편집 가능한 기존 환경·도시·구역이 필요합니다.')
     d=environment.to_dict();before=d.get('bridges',{}).get(bridge_id);region=d['regions'].get(region_id)
@@ -82,6 +83,13 @@ def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=No
         if action=='REMOVE':d['bridges'].pop(bid)
         else:
             d['bridges'][bid]=b;report['after']=deepcopy(b)
+            if companions and action!='EDIT':raise ValueError('함께 옮길 다리는 기존 교량 편집에서만 지정합니다.')
+            for gid,fields in sorted((companions or {}).items()):
+                # A bridge standing on this deck follows it: same record, landings and deck re-laid.
+                if set(fields)-{'points','water_ids',*PARAMETERS}:raise ValueError('함께 옮길 다리의 알 수 없는 값을 채택하지 않습니다: '+gid)
+                g=deepcopy(d['bridges'][gid]);_editable(d,g,gid);g.update(deepcopy(fields));validate_record(g,require_foundations=False)
+                from building_creator.generators.bridges import reset_foundations
+                d['bridges'][gid]=reset_foundations(d,g)
             if action not in ('LOCK','UNLOCK'):
                 hosts|={j['bridge_id'] for j in deck_joints(d,b) if j};kept=set(deck_guests(d,b))
                 if guests-kept:raise ValueError('이 다리 상판에 이어진 다른 다리가 떨어집니다. 이어진 다리를 먼저 옮기거나 삭제하세요: '+', '.join(g[-6:] for g in sorted(guests-kept)))
@@ -94,6 +102,7 @@ def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=No
         if action not in ('REMOVE','LOCK','UNLOCK'):
             from building_creator.generators.bridges import verify_support
             verify_support(d,b)
+            for gid in sorted(companions or {}):verify_support(d,d['bridges'][gid])
         result.update(blocked=False,environment=desired)
     except (ValueError,KeyError,TypeError) as exc:report['reasons'].append(str(exc))
     _preview_scope(report,b,d,environment.data,coedit_roads)

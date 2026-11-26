@@ -103,7 +103,9 @@ class BC_OT_bridges(bpy.types.Operator):
         if self._guard:self._guard.__exit__(None,None,None);self._guard=None
         self._steps=None;self._future=None;self._scene.bc_environment.busy=False
         if error:self._scene.bc_environment.message=error
-        elif self.action=='APPLY':self._scene.bc_environment.message='교량 반영 완료 · 문서·기존 보호 대상 유지'
+        elif self.action=='APPLY':
+            from building_creator.blender.bridge_editor import set_companions
+            set_companions(self._scene);self._scene.bc_environment.message='교량 반영 완료 · 문서·기존 보호 대상 유지'
 
     def cancel(self,context):
         if not getattr(self,'_scene',None):return

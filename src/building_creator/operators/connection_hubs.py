@@ -121,6 +121,8 @@ def apply_bridge_plan(scene, region_id: str, plan: dict, *, bridge_id: str = '',
     from building_creator.blender.live_apply import schedule_hub_sync
 
     s = scene.bc_environment
+    # Bridges standing on a re-laid deck are moved by the same edit.
+    bridge_editor.set_companions(scene, bridge_id, plan.get('kind', 'PEDESTRIAN'), plan.get('companions') if bridge_id else None)
     s.region_selection_id = region_id
     s.bridge_action = 'EDIT' if bridge_id else 'CREATE'
     if bridge_id:
@@ -578,6 +580,7 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
                 pier_spacing=plan['pier_spacing'],
                 pier_size=plan['pier_size'],
                 channel_clearance=plan['channel_clearance'],
+                companions=plan.get('companions') or None,
             )
             reasons = check['report']['reasons']
             if check['blocked'] and not _is_veg_only_block(reasons):
@@ -627,6 +630,8 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
             note = (
                 f" 요청한 폭은 이 자리에 맞지 않아 차도 {plan['width']:g}m · 보도 {plan['sidewalk']:g}m로 줄여 놓았습니다."
             )
+        if plan.get('companions'):
+            note += ' 붙어 있던 다리(' + ', '.join(g[-6:] for g in sorted(plan['companions'])) + ')도 새 상판에 맞춰 다시 붙였습니다.'
         message = f'다리({bid[-6:]})를 {label}로 바꿨습니다.{note} Ctrl+Z로 되돌릴 수 있습니다.'
         s.bridge_convert_note = bid + '|' + message
         self.report({'INFO'}, message)
