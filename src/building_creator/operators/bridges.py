@@ -76,6 +76,8 @@ class BC_OT_bridges(bpy.types.Operator):
                 yield {'stage':'PLAN'}
             if self._task.cancelled.is_set():raise Cancelled('교량 계산 취소 · 원래 문서·자원 유지')
             q=finalize(self._scene,*self._capture,self._future.result());preview(self._scene,q)
+            # Shown under the selected bridge's card, like the outcome of changing its kind.
+            if q['report'].get('note') and not q['blocked']:self._scene.bc_environment.bridge_convert_note=self._capture[3]['bridge_id']+'|'+q['report']['note']
             _drafts[key]={'before':state(self._scene),'inputs':inputs(self._scene),'proposal':q};self._scene.bc_environment.message='교량 미리보기 · 연결·영향 ID·차단 이유를 확인하세요.';return
         from building_creator.blender.village_runtime import commit_steps
         from building_creator.blender.adapters.environment import load_environment
@@ -105,7 +107,14 @@ class BC_OT_bridges(bpy.types.Operator):
         if error:self._scene.bc_environment.message=error
         elif self.action=='APPLY':
             from building_creator.blender.bridge_editor import set_companions
-            set_companions(self._scene);self._scene.bc_environment.message='교량 반영 완료 · 문서·기존 보호 대상 유지'
+            set_companions(self._scene);s=self._scene.bc_environment
+            # The editor shows the bridge as it now is: a changed width may have moved its landings.
+            if s.bridge_action=='EDIT':
+                try:
+                    from building_creator.blender.bridge_editor import load
+                    load(self._scene)
+                except Exception:pass
+            s.message='교량 반영 완료 · 문서·기존 보호 대상 유지'
 
     def cancel(self,context):
         if not getattr(self,'_scene',None):return

@@ -55,7 +55,9 @@ def road_landing_height(data,bridge,point,*,laid=True):
     record alone: what a landing was given before junctions were looked at.
     """
     from building_creator.core.environment import road_strips
-    reach=bridge['width']/2+.3;best=None
+    # Arriving at an angle, the centre of a square toe stands up to half the whole deck (sidewalks
+    # included) from the edge its corner touches.
+    reach=bridge['width']/2+bridge.get('sidewalk',0)+.3;best=None
     for rid,r in data.get('roads',{}).items():
         if r['ground_id']!=bridge['ground_id'] or r.get('frame_id')!=bridge['frame_id']:continue
         strips=road_strips(r)

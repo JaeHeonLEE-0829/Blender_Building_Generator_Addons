@@ -81,6 +81,33 @@ def capture(scene):
     return env,city,old,request,signature,settings
 
 
+def refit(env,request):
+    """Arguments that lay a free bridge again where only its width was changed, else None.
+
+    A wider deck no longer fits between the landings its record holds: its square toe stands
+    in the road it meets. Left where it was, the edit is refused for overlapping that road.
+    The bridge is therefore planned again on its own line at the new width, as it would be
+    placed new. Every other value the user did not touch follows that plan; one they changed
+    is kept as they set it. `note` says what was done where the asked width did not fit as asked.
+    """
+    import math
+    from building_creator.application.services.auto_merge import solve_bridge_resize
+    r=request;b=env.data.get('bridges',{}).get(r['bridge_id'])
+    if r['bridge_action']!='EDIT' or b is None or b['kind'] not in ('PEDESTRIAN','VEHICLE') or r['bridge_kind']!=b['kind'] or r.get('companions'):return None
+    if all(abs(r['bridge_'+k]-b[k])<=1e-6 for k in ('width','sidewalk')):return None
+    # Landings the user moved by hand are theirs; only an untouched line is planned again.
+    if any(math.dist(p,q)>1e-3 for p,q in zip(r['local_points'],b['points'])):return None
+    plan=solve_bridge_resize(env,b['bridge_id'],width=r['bridge_width'],sidewalk=r['bridge_sidewalk'])
+    frame=env.data['frames'][b['frame_id']]
+    planned={'deck_thickness':plan['deck_thickness'],'deck_height':plan['deck_height']-frame['origin'][2],'approach_length':plan['approach_length'],
+             'pier_spacing':plan['pier_spacing'],'pier_size':plan['pier_size'],'channel_clearance':plan['channel_clearance']}
+    values={k:v for k,v in planned.items() if abs(r['bridge_'+k]-b[k])<=1e-6}
+    values.update(points=[point(frame,p,inverse=True) for p in (plan['world_start'],plan['world_end'])],width=plan['width'],sidewalk=plan['sidewalk'],water_ids=plan['water_ids'],reset=True)
+    if plan.get('companions'):values['companions']=plan['companions']
+    values['note']=plan.get('note','')
+    return values
+
+
 def prepare(env,city,old,request):
     from building_creator.application.commands.bridges import propose
     from building_creator.blender.environment_runtime import prepare_environment
@@ -91,10 +118,14 @@ def prepare(env,city,old,request):
         args.update(kind=r['bridge_kind'],points=r['local_points'],road_endpoints=r['road_endpoints'],water_ids=r['water_ids'],reset=r['bridge_reset'],coedit_roads=r['bridge_coedit_roads'],**{k:r['bridge_'+k] for k in PARAMETERS})
         if action=='EDIT' and r.get('companions'):args['companions']=r['companions']
     elif action=='RESET_FOUNDATIONS':args['foundation_embed']=r['bridge_foundation_embed']
-    try:q=propose(env,city,r['region'],action,**args)
+    note=''
+    try:
+        fitted=refit(env,r)
+        if fitted:note=fitted.pop('note');args.update(fitted)
+        q=propose(env,city,r['region'],action,**args)
     except ValueError as exc:
         before=deepcopy(env.data.get('bridges',{}).get(identity));q={'environment':env,'city':city,'blocked':True,'report':{'action':action,'bridge_id':identity,'before':before,'after':before,'affected_bridge_ids':[identity] if identity else [],'affected_part_ids':[],'affected_road_ids':[],'water_ids':r['water_ids'],'reasons':[str(exc)]}}
-    q.update(candidate=q['environment'],plan=old);q['report'].update(changed_components=[],removed_components=[])
+    q.update(candidate=q['environment'],plan=old);q['report'].update(changed_components=[],removed_components=[],note=note)
     if not q['blocked']:
         try:
             plan,planner=prepare_environment(q['environment'],env,old);q.update(plan=plan,prepared=PreparedEnvironment.capture(env,q['environment'],old,plan,planner))

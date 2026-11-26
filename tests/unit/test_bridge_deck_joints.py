@@ -356,6 +356,58 @@ class BridgeConversionTests(PlainScene):
         bridge = restored['environment'].data['bridges'][bridge_id]
         self.assertEqual(('PEDESTRIAN', '1.0.0', 2.0, 0.0), tuple(bridge[k] for k in ('kind', 'bridge_version', 'width', 'sidewalk')))
 
+    def test_changing_the_width_in_the_editor_lays_the_bridge_again_on_its_own_line(self):
+        from building_creator.application.commands.bridges import PARAMETERS
+        from building_creator.blender.bridge_editor import refit
+        from building_creator.core.bridge_road_joints import road_joints
+
+        # A 4 m roadway without sidewalks, leaving the road at an angle.
+        first = self.solve(self.with_road, (-20.0, -41.4, 0.5), (-10.0, -62.0, 0.5), preferred_width=4.0, kind='VEHICLE', sidewalk=0.0)
+        env = self.commit(self.with_road, first)['environment']
+        bridge_id = next(iter(env.data['bridges']))
+        record = env.data['bridges'][bridge_id]
+
+        def request(**changes):
+            values = {'bridge_action': 'EDIT', 'bridge_id': bridge_id, 'bridge_kind': record['kind'], 'companions': None,
+                      'local_points': [list(p) for p in record['points']], **{'bridge_' + k: record[k] for k in PARAMETERS}}
+            values.update(changes)
+            return values
+
+        def edit(values):
+            args = {k: values['bridge_' + k] for k in PARAMETERS}
+            args.update(kind=record['kind'], points=values['local_points'], water_ids=list(record['water_ids']))
+            fitted = refit(env, values) or {}
+            self.assertEqual('', fitted.pop('note', ''))                # it fits on its own line here
+            args.update(fitted)
+            return bridge_propose(env, self.city, self.rid, 'EDIT', bridge_id=bridge_id, **args)
+
+        # Nothing to plan where the width is as it was, or where the user moved a landing himself.
+        self.assertIsNone(refit(env, request()))
+        moved = [list(p) for p in record['points']]
+        moved[1][0] += 0.5
+        self.assertIsNone(refit(env, request(bridge_sidewalk=1.0, local_points=moved)))
+
+        # Sidewalks added: two metres wider. The landing by the road moves back along the bridge's
+        # own line, and the bridge still closes against that road.
+        wider = request(bridge_sidewalk=1.0)
+        fitted = refit(env, wider)
+        self.assertEqual((4.0, 1.0, True), (fitted['width'], fitted['sidewalk'], fitted['reset']))
+        self.assertGreater(math.dist(fitted['points'][0][:2], record['points'][0][:2]), 0.2)
+        ux, uy = (record['points'][1][k] - record['points'][0][k] for k in (0, 1))
+        off = (fitted['points'][0][0] - record['points'][0][0]) * -uy + (fitted['points'][0][1] - record['points'][0][1]) * ux
+        self.assertLess(abs(off) / math.hypot(ux, uy), 0.05)
+        result = edit(wider)
+        self.assertFalse(result['blocked'], result['report']['reasons'])
+        after = result['environment'].data['bridges'][bridge_id]
+        self.assertEqual((4.0, 1.0), (after['width'], after['sidewalk']))
+        self.assertIsNotNone(road_joints(result['environment'].data, after)[0])
+
+        # A value the user set himself is kept; the ones he left alone follow the new plan.
+        raised = request(bridge_sidewalk=1.0, bridge_deck_height=record['deck_height'] + 0.3)
+        fitted = refit(env, raised)
+        self.assertNotIn('deck_height', fitted)
+        self.assertIn('approach_length', fitted)
+
     def test_conversion_says_why_it_cannot_be_done(self):
         with self.assertRaisesRegex(ValueError, '먼저 선택'):
             solve_bridge_conversion(self.with_host, 'brdg_missing', 'VEHICLE')

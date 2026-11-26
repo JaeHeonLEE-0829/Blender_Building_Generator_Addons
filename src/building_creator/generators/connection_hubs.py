@@ -518,7 +518,7 @@ def geometry(data: dict, hub: dict) -> dict:
         anchor = float(port.get('anchor_z', port['point'][2]))
         if abs(anchor - cz) <= 0.30:
             return True
-        ref = {'width': float(port['width']), 'ground_id': gid, 'frame_id': hub['frame_id']}
+        ref = {'width': float(port['width']), 'sidewalk': float(port.get('sidewalk', 0.0)), 'ground_id': gid, 'frame_id': hub['frame_id']}
         road_z = road_landing_height(data, ref, port['point'])
         if road_z is None:
             return False

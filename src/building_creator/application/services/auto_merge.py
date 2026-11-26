@@ -1178,7 +1178,7 @@ def solve_pedestrian_bridge(
             snap_lb = click_lb = aim
 
     from building_creator.generators.bridges import road_landing_height
-    landing_ref = {'width': width, 'ground_id': gid, 'frame_id': region['frame_id']}
+    landing_ref = {'width': width, 'sidewalk': sidewalk, 'ground_id': gid, 'frame_id': region['frame_id']}
 
     def _toes(trims: tuple[float, float, bool, bool]) -> tuple[list[float], list[float]]:
         return (
@@ -1737,6 +1737,8 @@ def solve_bridge_conversion(
     *,
     width: float | None = None,
     sidewalk: float | None = None,
+    _resize: bool = False,
+    _shift: float = 0.0,
 ) -> dict:
     """Re-plan an existing free bridge as another kind along its own line.
 
@@ -1752,15 +1754,15 @@ def solve_bridge_conversion(
 
     bridge = env.data.get('bridges', {}).get(bridge_id)
     if bridge is None:
-        raise ValueError('종류를 바꿀 다리를 먼저 선택하세요.')
+        raise ValueError('다시 놓을 다리를 먼저 선택하세요.' if _resize else '종류를 바꿀 다리를 먼저 선택하세요.')
     if kind not in ('PEDESTRIAN', 'VEHICLE'):
         raise ValueError('보행교 또는 차량교로만 바꿀 수 있습니다.')
     if bridge['kind'] == 'ROAD':
         raise ValueError('두 도로 끝점에 결합된 도로교는 종류를 바꿀 수 없습니다. 삭제한 뒤 새로 놓으세요.')
-    if bridge['kind'] == kind:
+    if bridge['kind'] == kind and not _resize:
         raise ValueError('이미 ' + ('차량교' if kind == 'VEHICLE' else '보행교') + '입니다.')
     if any(bridge.get(k) for k in ('locked', 'detached', 'user_modified', 'overrides')):
-        raise ValueError('잠금·보호된 다리는 종류를 바꿀 수 없습니다. 먼저 잠금을 해제하세요.')
+        raise ValueError('잠금·보호된 다리는 ' + ('폭' if _resize else '종류') + '를 바꿀 수 없습니다. 먼저 잠금을 해제하세요.')
     # Bridges standing on this deck are re-laid against the new deck in the same change.
     guests = deck_guests(env.data, bridge)
     for gid in guests:
@@ -1786,6 +1788,10 @@ def solve_bridge_conversion(
     on_road = [old_joints[e] is None and road_landing_height(env.data, bridge, points[e]) is not None for e in (0, 1)]
     same_frame = bridge['frame_id'] == region['frame_id']
     physical_gid = root(env.data, bridge['ground_id'])
+    if _shift:
+        # Laid on a line beside its own: the whole bridge moved sideways (to its left when positive).
+        left = (-(points[1][1] - points[0][1]) / old_length, (points[1][0] - points[0][0]) / old_length)
+        points = [[p[0] + left[0] * _shift, p[1] + left[1] * _shift, p[2]] for p in points]
 
     if kind == 'VEHICLE':
         new_width = max(3.0, float(width) if width else 6.0)
@@ -1814,7 +1820,7 @@ def solve_bridge_conversion(
                     best = (hit[0], [hit[2], hit[3]])
             # A vehicle bridge that starts at a road's end face, in line with it, carries that road's
             # width and sidewalks on. Standing near the end of a side road across another road does not.
-            if kind == 'VEHICLE' and adopted is None and float(r.get('width', 0.0)) >= 3.0:
+            if kind == 'VEHICLE' and not _resize and adopted is None and float(r.get('width', 0.0)) >= 3.0:
                 for road_end, inner in ((r['points'][0], r['points'][1]), (r['points'][-1], r['points'][-2])):
                     run = math.hypot(road_end[0] - inner[0], road_end[1] - inner[1])
                     if run <= 1e-6 or math.hypot(road_end[0] - toe[0], road_end[1] - toe[1]) > 1.0:
@@ -1839,7 +1845,7 @@ def solve_bridge_conversion(
     label = '차량교' if kind == 'VEHICLE' else '보행교'
     narrower = ' 차도·보도 폭을 줄여 다시 시도하세요.' if kind == 'VEHICLE' else ''
     landings = [point(frame, p, inverse=True) for p in (plan['world_start'], plan['world_end'])]
-    landing_ref = {'width': plan['width'], 'ground_id': bridge['ground_id'], 'frame_id': bridge['frame_id']}
+    landing_ref = {'width': plan['width'], 'sidewalk': plan['sidewalk'], 'ground_id': bridge['ground_id'], 'frame_id': bridge['frame_id']}
     for end in (0, 1):
         if old_joints[end] is not None and not plan['deck_joined'][end]:
             raise ValueError(
@@ -1925,6 +1931,94 @@ def solve_bridge_conversion(
                 'channel_clearance': relaid['channel_clearance'],
             }
     return plan
+
+
+def solve_bridge_resize(env, bridge_id: str, *, width: float, sidewalk: float = 0.0) -> dict:
+    """Re-plan an existing free bridge at another width along its own line.
+
+    A wider deck that meets a road at an angle has to stop further back, and its ramps and
+    deck height follow; a landing keeps the road or the deck it stood on, and bridges standing
+    on this one are laid against its new edge (`companions`).
+
+    Where the asked width does not fit, the bridge is tried on a line beside its own (a
+    neighbour at the same curb leaves room on one side only), then at the widths between the
+    asked one and the one it has, widest first. `note` tells what was done instead of what was
+    asked; when nothing wider than the present bridge fits, the reason is raised.
+    """
+    from building_creator.application.commands.bridges import propose as bridge_propose
+    from building_creator.core.city import CityDocument
+    from building_creator.core.frames import point
+
+    bridge = env.data.get('bridges', {}).get(bridge_id)
+    if bridge is None:
+        raise ValueError('다시 놓을 다리를 먼저 선택하세요.')
+    kind = bridge['kind']
+    if kind not in ('PEDESTRIAN', 'VEHICLE'):
+        raise ValueError('두 도로 끝점에 결합된 도로교의 폭은 연결된 도로를 따릅니다.')
+    width = max(3.0, float(width)) if kind == 'VEHICLE' else float(width)
+    sidewalk = float(sidewalk) if kind == 'VEHICLE' else 0.0
+    had_width, had_walk = float(bridge['width']), float(bridge['sidewalk'])
+    town = CityDocument().edited(lambda d: d.update(version='1.2.0'))
+    frame = env.data['frames'][bridge['frame_id']]
+    steepest = 0.15 if kind == 'VEHICLE' else 1.0
+
+    def attempt(size, shift):
+        plan = solve_bridge_conversion(env, bridge_id, kind, width=size[0], sidewalk=size[1], _resize=True, _shift=shift)
+        landings = [point(frame, q, inverse=True) for q in (plan['world_start'], plan['world_end'])]
+        deck = plan['deck_height'] - float(frame['origin'][2])
+        if any(abs(deck - q[2]) / plan['approach_length'] > steepest + 1e-6 for q, joined in zip(landings, plan['deck_joined']) if not joined):
+            raise ValueError('기울기')
+        check = bridge_propose(
+            env, town, bridge['region_id'], 'EDIT', bridge_id=bridge_id, kind=kind, points=landings,
+            water_ids=plan['water_ids'], reset=True, width=plan['width'], sidewalk=plan['sidewalk'],
+            deck_thickness=plan['deck_thickness'], deck_height=deck, approach_length=plan['approach_length'],
+            pier_spacing=plan['pier_spacing'], pier_size=plan['pier_size'], channel_clearance=plan['channel_clearance'],
+            companions=plan.get('companions') or None,
+        )
+        if check['blocked'] and not _is_veg_only_block(check['report']['reasons']):
+            raise ValueError(check['report']['reasons'][0] if check['report']['reasons'] else '이 자리에는 놓을 수 없습니다.')
+        plan['shift'] = shift
+        return plan
+
+    def growth(size):
+        return (size[0] + 2.0 * size[1] - had_width - 2.0 * had_walk) / 2.0
+
+    # Widths to try: the one asked, then part of the way back toward the present one. Sidewalks
+    # give way before the carriageway does.
+    sizes = [(width, sidewalk)]
+    if growth(sizes[0]) > 1e-6:
+        for part in (0.75, 0.5, 0.25):
+            lane = had_width + (width - had_width) * part if width > had_width else width
+            walk = had_walk + (sidewalk - had_walk) * part if sidewalk > had_walk else sidewalk
+            size = (round(lane * 4.0) / 4.0, round(walk * 4.0) / 4.0)
+            if 1e-6 < growth(size) < growth(sizes[-1]) - 1e-6:
+                sizes.append(size)
+    refusal = None
+    for index, size in enumerate(sizes):
+        grow = growth(size)
+        # Beside its own line: far enough that the edge facing a neighbour stays where it was.
+        shifts = [0.0] + ([side * step for step in ((grow, grow + 0.75) if index == 0 else (grow,)) for side in (1.0, -1.0)] if grow > 1e-6 else [])
+        for shift in shifts:
+            try:
+                plan = attempt(size, shift)
+            except ValueError as exc:
+                refusal = refusal or exc
+                continue
+            notes = []
+            total = width + 2.0 * sidewalk
+            if index:
+                fitted = f'차도 {size[0]:g}m·보도 {size[1]:g}m' if kind == 'VEHICLE' else f'폭 {size[0]:g}m'
+                notes.append(f'폭 {total:g}m는 이 자리에 들어가지 않아 {fitted}로 놓았습니다.')
+            if shift:
+                notes.append(f'옆 다리·도로와 겹치지 않도록 다리를 옆으로 {abs(shift):g}m 옮겼습니다.')
+            plan['note'] = ' '.join(notes)
+            return plan
+    if '기울기' in str(refusal) or '경사' in str(refusal):
+        raise ValueError(
+            f'폭 {width + 2.0 * sidewalk:g}m로 넓히면 양 끝이 도로에서 더 물러나 다리가 짧아지고, 오르내리는 기울기가 한계를 넘습니다. '
+            '더 좁게 하거나, 다리를 지우고 더 길게 다시 놓으세요.'
+        )
+    raise refusal
 
 
 def build_snap_cache(env) -> dict:

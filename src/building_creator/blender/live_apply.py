@@ -459,6 +459,11 @@ class BC_OT_live_commit(bpy.types.Operator):
                 pass
 
         _SUPPRESS_PREVIEW_PTRS.add(ptr)
+        if dom == 'BRIDGE' and ptr not in _PENDING_HUB_ANCHORS:
+            # An edited bridge may stand elsewhere afterwards: the hubs that join it read it again.
+            env_settings = scene.bc_environment
+            if env_settings.bridge_action == 'EDIT' and env_settings.region:
+                schedule_hub_sync(scene, env_settings.region, [], refresh=True)
         op_name, kwargs = spec
         try:
             if scene.view_layers:
