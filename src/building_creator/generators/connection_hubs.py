@@ -546,10 +546,13 @@ def geometry(data: dict, hub: dict) -> dict:
         # Architectural stone entrance bollards flanking bridge gateways (never jutting into flat road shoulders!)
         prev_closed = closed_flags[(i - 1) % n_sides]
         next_closed = closed_flags[(i + 1) % n_sides]
-        if not prev_closed and (_near_bridge_gate(a0) or style == 'PLAZA'):
+        # A hub that a road passes straight through is a road widening, not a plaza:
+        # gate posts there would stand on the shoulders of the through road.
+        plaza_gates = style == 'PLAZA' and not any(p['target_end'] in ('INTERIOR_A', 'INTERIOR_B') for p in ports)
+        if not prev_closed and (_near_bridge_gate(a0) or plaza_gates):
             mb.add_post(p0[0], p0[1], cz - 0.02, cz + 0.78, 0.26, 'curb', yaw=a0)
             mb.add_post(p0[0], p0[1], cz + 0.78, cz + 0.85, 0.30, 'retaining', yaw=a0)
-        if not next_closed and (_near_bridge_gate(a1) or style == 'PLAZA'):
+        if not next_closed and (_near_bridge_gate(a1) or plaza_gates):
             mb.add_post(p1[0], p1[1], cz - 0.02, cz + 0.78, 0.26, 'curb', yaw=a1)
             mb.add_post(p1[0], p1[1], cz + 0.78, cz + 0.85, 0.30, 'retaining', yaw=a1)
 
