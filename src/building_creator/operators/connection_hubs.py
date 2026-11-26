@@ -819,12 +819,23 @@ class BC_OT_delete_infra_entity(bpy.types.Operator):
             return {'CANCELLED'}
 
         try:
+            from building_creator.application.commands.connection_hubs import released_ends, settle_hubs
+
+            released = released_ends(env, kind, eid) if kind in ('ROAD', 'BRIDGE') else []
             res = propose_remove_entity(env, city, kind, eid, prune_orphan_hubs=True)
             label_map = {'ROAD': '도로', 'BRIDGE': '교량', 'HUB': '연결점 모듈'}
             pruned = len(res.get('pruned_hub_ids', ()))
             extra = f' · 빈 연결점 {pruned}개 함께 정리' if pruned else ''
             msg = f'{label_map.get(kind, kind)}({eid[-6:]}) 삭제 완료{extra} (Ctrl+Z로 복구 가능)'
-            commit_environment_document(scene, res['environment'], city, message=msg)
+            final = res['environment']
+            if kind in ('ROAD', 'BRIDGE'):
+                # The joints it was part of read their branches again: a road cut back for it
+                # runs to its drawn end again.
+                try:
+                    final = settle_hubs(final, city, released)
+                except ValueError:
+                    final = res['environment']
+            commit_environment_document(scene, final, city, message=msg)
             if kind == 'ROAD' and s.road_selection_id == eid:
                 s.road_selection_id = ''
             elif kind == 'BRIDGE' and s.bridge_id == eid:

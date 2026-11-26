@@ -382,18 +382,16 @@ def road_joints(data: dict, bridge: dict) -> list[dict | None]:
 
 
 def in_junction(data: dict, bridge_id: str, end: int) -> bool:
-    """A landing taken into a junction that has cut its road back ends square, as a mouth of that junction.
+    """A landing a junction has taken into itself ends square, as a mouth of that junction.
 
-    The road's edge it would close against is no longer there: the junction paves that ground.
+    The road's edge it would close against is cut away: the junction paves that ground. The
+    junction says so on the landing's port (`merged`) when it cuts the road back past its mouth.
     """
     name = 'END' if end else 'START'
-    for hub in data.get('connection_hubs', {}).values():
-        ports = hub.get('ports', ())
-        if any(p.get('trim') for p in ports) and any(
-            p.get('target_kind') == 'BRIDGE' and p.get('target_id') == bridge_id and p.get('target_end') == name for p in ports
-        ):
-            return True
-    return False
+    return any(
+        p.get('merged') and p.get('target_kind') == 'BRIDGE' and p.get('target_id') == bridge_id and p.get('target_end') == name
+        for hub in data.get('connection_hubs', {}).values() for p in hub.get('ports', ())
+    )
 
 
 def signature(data: dict, bridge: dict) -> tuple:

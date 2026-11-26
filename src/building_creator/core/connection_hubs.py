@@ -185,14 +185,149 @@ def road_end_setback(port: dict, others: Sequence[dict], margin: float = 0.6) ->
         mx, my = -ey, ex
         reach = max(0.65, float(other['width']) * 0.5 + float(other.get('sidewalk', 0.0)))
         drift = dx * mx + dy * my          # how fast a cut moves the face across the other's way
-        if abs(drift) < 0.25:
-            continue                       # nearly in line: they meet end to end
+        if abs(drift) < 0.5:
+            continue                       # within 30 degrees of in line: they meet end to end
         toward = 1.0 if drift > 0.0 else -1.0
         sides = [((px - dy * half * side - ox) * mx + (py + dx * half * side - oy) * my) * toward for side in (1.0, -1.0)]
         if max(sides) <= -reach or min(sides) >= reach:
             continue                       # not in its way at all
         need = max(need, max((reach + margin - value) / abs(drift) for value in sides))
     return need
+
+
+def gentle(ports: Sequence[dict]) -> bool:
+    """Mouths the paving between them can join in one surface: level, or no two more than a 10 % slope apart."""
+    def height(port):
+        return float(port.get('anchor_z', port['point'][2]))
+
+    return all(
+        abs(height(a) - height(b)) <= max(0.30, 0.10 * math.dist(a['point'][:2], b['point'][:2]))
+        for i, a in enumerate(ports) for b in ports[i + 1:]
+    )
+
+
+def _seat_road_ends(env_data: dict, ports: list, seen_targets: set, excluded, to_local) -> None:
+    """Cut each road end of a joint back to a clean mouth and take the joints that cut overlaps into this one.
+
+    Worked out on a copy and kept only if the mouths can then be paved in one surface: a road is
+    never cut back for a joint that is going to be drawn another way.
+    """
+    from copy import deepcopy
+
+    from building_creator.core.bridge_road_joints import _curved, road_joint
+    from building_creator.core.road_junctions import laid
+
+    bound = {ep.get('road_id') for b in env_data.get('bridges', {}).values() for ep in b.get('road_endpoints', ())}
+    for position in range(len(ports)):
+        port = ports[position]
+        if port['target_kind'] != 'ROAD' or port['target_end'] not in ('START', 'END') or port['target_id'] in bound:
+            continue
+        rid = port['target_id']
+        road = env_data['roads'][rid]
+        first = port['target_end'] == 'START'
+        end, inner = (road['points'][0], road['points'][1]) if first else (road['points'][-1], road['points'][-2])
+        run = math.hypot(inner[0] - end[0], inner[1] - end[1])
+        if run <= 2.0:
+            continue
+        try:
+            if (0 if first else len(road['points']) - 2) in _curved(road, rid):
+                continue                   # a curved end is not cut along its chord
+        except (KeyError, ValueError):
+            pass
+        along = [(inner[0] - end[0]) / run, (inner[1] - end[1]) / run]
+        # No further than the bend after this stretch (half of a road that is one stretch: its
+        # other end may be seated too), nor within 5 m of the road's next crossing.
+        room = run - 1.0 if len(road['points']) > 2 else run * 0.5 - 0.5
+        for junction in env_data.get('road_junctions', {}).values():
+            if any(m.get('road_id') == rid for m in junction.get('members', ())):
+                reach = (junction['center'][0] - end[0]) * along[0] + (junction['center'][1] - end[1]) * along[1]
+                if reach > 0.0:
+                    room = min(room, reach - 5.0)
+        half_road = float(road['width']) * 0.5 + float(road.get('sidewalk', 0.0) or 0.0)
+        # The port may already stand in from the road's end (a hub well above or below it).
+        origin = to_local(road['frame_id'], end)
+        scale = math.hypot(*(float(v) for v in port['into'])) or 1.0
+        ux, uy = float(port['into'][0]) / scale, float(port['into'][1]) / scale
+        lead = max(0.0, (port['point'][0] - origin[0]) * ux + (port['point'][1] - origin[1]) * uy)
+        trial = deepcopy(ports)
+        seat = trial[position]
+        taken: set = set()
+        floor, cut = 0.0, lead
+        for _ in range(8):
+            need = max(road_end_setback(seat, [o for o in trial if o is not seat]), floor - lead)
+            cut = lead + max(0.0, min(need, room - lead))
+            grown = False
+            for bid, br in sorted(env_data.get('bridges', {}).items()):
+                if bid in excluded or len(br.get('points', ())) != 2 or br.get('frame_id') != road.get('frame_id'):
+                    continue
+                for index, end_name in enumerate(('START', 'END')):
+                    key = ('BRIDGE', bid, end_name)
+                    found = next((o for o in trial if (o['target_kind'], o['target_id'], o['target_end']) == key), None)
+                    if found is not None and found.get('merged'):
+                        continue
+                    joint = road_joint(env_data, br, index)
+                    if joint is None or joint['road_id'] != rid:
+                        continue
+                    spans = [
+                        ((m[0] - end[0]) * along[0] + (m[1] - end[1]) * along[1], abs((m[0] - end[0]) * -along[1] + (m[1] - end[1]) * along[0]))
+                        for m in joint['mouth']
+                    ]
+                    # Beside this very stretch of the road, not another leg of a road that bends.
+                    if any(d < -1.0 or d > run + 1.0 or off > half_road + 1.0 for d, off in spans):
+                        continue
+                    if min(d for d, _off in spans) > cut + 1.5:
+                        continue
+                    # Its whole mouth has to come inside the cut, or it keeps its joint beside the road.
+                    whole = max(d for d, _off in spans) + 0.6
+                    if whole > room:
+                        continue
+                    if found is not None:
+                        found['merged'] = True
+                        found['direction'] = list(found.get('into', found['direction']))
+                        found.pop('joint', None)
+                    else:
+                        ep = to_local(br['frame_id'], br['points'][index])
+                        op = to_local(br['frame_id'], br['points'][1 - index])
+                        span = math.hypot(op[0] - ep[0], op[1] - ep[1]) or 1.0
+                        into = [round((op[0] - ep[0]) / span, 6), round((op[1] - ep[1]) / span, 6)]
+                        trial.append({
+                            'port_id': stable_id('hpt', *key), 'target_kind': 'BRIDGE', 'target_id': bid, 'target_end': end_name,
+                            'point': [round(ep[0], 5), round(ep[1], 5), round(ep[2], 5)], 'direction': into, 'into': into,
+                            'width': round(float(br.get('width', 2.4)), 4), 'sidewalk': round(float(br.get('sidewalk', 0.0)), 4),
+                            # This junction has taken the landing from the joint it had beside the road.
+                            'merged': True,
+                        })
+                        if br.get('kind') in ('ROAD', 'VEHICLE'):
+                            trial[-1]['paved'] = True
+                    taken.add(key)
+                    floor = max(floor, whole)
+                    grown = True
+            if not grown:
+                break
+        if cut - lead <= 0.05:
+            continue
+        # The height of the road as it is laid there (level through its crossings), not the
+        # straight line between its recorded points.
+        try:
+            line = laid(env_data, rid)['points']
+        except (KeyError, ValueError):
+            line = road['points']
+        mouth = (end[0] + along[0] * cut, end[1] + along[1] * cut)
+        rise, nearest = (inner[2] - end[2]) / run * cut, None
+        for a, b in zip(line, line[1:]):
+            length2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+            t = 0.0 if length2 <= 1e-18 else max(0.0, min(1.0, ((mouth[0] - a[0]) * (b[0] - a[0]) + (mouth[1] - a[1]) * (b[1] - a[1])) / length2))
+            gap = math.hypot(mouth[0] - a[0] - (b[0] - a[0]) * t, mouth[1] - a[1] - (b[1] - a[1]) * t)
+            if nearest is None or gap < nearest:
+                nearest, rise = gap, a[2] + (b[2] - a[2]) * t - end[2]
+        seat['point'] = [round(origin[0] + ux * cut, 5), round(origin[1] + uy * cut, 5), round(origin[2] + rise, 5)]
+        # The joint meets the road at its mouth now, not at the end it was drawn to.
+        seat['anchor_z'] = seat['point'][2]
+        seat['trim'] = round(cut, 4)
+        if not gentle(trial):
+            continue                       # cannot be paved in one surface: the road keeps its end
+        ports[:] = trial
+        seen_targets.update(taken)
 
 
 def discover_ports_around(
@@ -438,91 +573,11 @@ def discover_ports_around(
                         'sidewalk': 0.0,
                     })
 
-    # Road ends that reach into the way of another branch are cut back to a clean mouth. Not at
-    # a joint beside a through road (the road's own edge is the joint there), nor a road end a
-    # road bridge is bound to.
+    # Road ends that reach into the way of another branch are cut back to a clean mouth, and the
+    # joints that cut overlaps become part of this junction. Not beside a through road: there the
+    # road's own edge is the joint.
     if not any(p['target_end'].startswith('INTERIOR') for p in ports):
-        from building_creator.core.bridge_road_joints import road_joint
-
-        bound = {ep.get('road_id') for b in env_data.get('bridges', {}).values() for ep in b.get('road_endpoints', ())}
-        for port in list(ports):
-            if port['target_kind'] != 'ROAD' or port['target_end'] not in ('START', 'END') or port['target_id'] in bound:
-                continue
-            rid = port['target_id']
-            road = env_data['roads'][rid]
-            end, inner = (road['points'][0], road['points'][1]) if port['target_end'] == 'START' else (road['points'][-1], road['points'][-2])
-            run = math.hypot(inner[0] - end[0], inner[1] - end[1])
-            along = [(inner[0] - end[0]) / run, (inner[1] - end[1]) / run]
-            # No further than the next crossing of this road, nor its far end.
-            room = run - 1.0
-            for junction in env_data.get('road_junctions', {}).values():
-                if any(m.get('road_id') == rid for m in junction.get('members', ())):
-                    reach = (junction['center'][0] - end[0]) * along[0] + (junction['center'][1] - end[1]) * along[1]
-                    if reach > 0.0:
-                        room = min(room, reach - 5.0)
-            # Bridges closed against the side of this road on the stretch that is cut away have
-            # their place in the same junction: one junction, every branch stopping at its edge,
-            # instead of two joints laid over each other.
-            # The port may already stand in from the road's end (a hub well above or below it).
-            origin = _to_region_local(road['frame_id'], end)
-            scale = math.hypot(*(float(v) for v in port['into'])) or 1.0
-            ux, uy = float(port['into'][0]) / scale, float(port['into'][1]) / scale
-            lead = max(0.0, (port['point'][0] - origin[0]) * ux + (port['point'][1] - origin[1]) * uy)
-            cut = 0.0
-            for _ in range(6):
-                cut = lead + min(road_end_setback(port, [o for o in ports if o is not port]), room - lead)
-                taken = False
-                for bid, br in sorted(env_data.get('bridges', {}).items()):
-                    if bid in excluded or len(br.get('points', ())) != 2 or br.get('frame_id') != road.get('frame_id'):
-                        continue
-                    for index, end_name in enumerate(('START', 'END')):
-                        key = ('BRIDGE', bid, end_name)
-                        if key in seen_targets:
-                            continue
-                        joint = road_joint(env_data, br, index)
-                        if joint is None or joint['road_id'] != rid:
-                            continue
-                        if min((m[0] - end[0]) * along[0] + (m[1] - end[1]) * along[1] for m in joint['mouth']) > cut + 1.5:
-                            continue
-                        seen_targets.add(key)
-                        ep = _to_region_local(br['frame_id'], br['points'][index])
-                        op = _to_region_local(br['frame_id'], br['points'][1 - index])
-                        span = math.hypot(op[0] - ep[0], op[1] - ep[1]) or 1.0
-                        into = [round((op[0] - ep[0]) / span, 6), round((op[1] - ep[1]) / span, 6)]
-                        ports.append({
-                            'port_id': stable_id('hpt', *key), 'target_kind': 'BRIDGE', 'target_id': bid, 'target_end': end_name,
-                            'point': [round(ep[0], 5), round(ep[1], 5), round(ep[2], 5)], 'direction': into, 'into': into,
-                            'width': round(float(br.get('width', 2.4)), 4), 'sidewalk': round(float(br.get('sidewalk', 0.0)), 4),
-                            # This junction has taken the landing from the joint it had beside the road.
-                            'merged': True,
-                        })
-                        if br.get('kind') in ('ROAD', 'VEHICLE'):
-                            ports[-1]['paved'] = True
-                        taken = True
-                if not taken:
-                    break
-            if cut - lead <= 0.05:
-                continue
-            # The height of the road as it is laid there (level through its crossings), not the
-            # straight line between its recorded points.
-            from building_creator.core.road_junctions import laid
-
-            try:
-                line = laid(env_data, rid)['points']
-            except (KeyError, ValueError):
-                line = road['points']
-            mouth = (end[0] + along[0] * cut, end[1] + along[1] * cut)
-            rise, nearest = (inner[2] - end[2]) / run * cut, None
-            for a, b in zip(line, line[1:]):
-                length2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
-                t = 0.0 if length2 <= 1e-18 else max(0.0, min(1.0, ((mouth[0] - a[0]) * (b[0] - a[0]) + (mouth[1] - a[1]) * (b[1] - a[1])) / length2))
-                gap = math.hypot(mouth[0] - a[0] - (b[0] - a[0]) * t, mouth[1] - a[1] - (b[1] - a[1]) * t)
-                if nearest is None or gap < nearest:
-                    nearest, rise = gap, a[2] + (b[2] - a[2]) * t - end[2]
-            port['point'] = [round(origin[0] + ux * cut, 5), round(origin[1] + uy * cut, 5), round(origin[2] + rise, 5)]
-            # The joint meets the road at its mouth now, not at the end it was drawn to.
-            port['anchor_z'] = port['point'][2]
-            port['trim'] = round(cut, 4)
+        _seat_road_ends(env_data, ports, seen_targets, excluded, _to_region_local)
 
     return ports
 

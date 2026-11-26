@@ -7,7 +7,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
 
 from building_creator.application.commands.bridges import propose as bridge_propose
-from building_creator.application.commands.connection_hubs import propose_sync_hub_at_point, refresh_hub_ports
+from building_creator.application.commands.connection_hubs import (
+    propose_remove_entity, propose_sync_hub_at_point, prune_lonely_hubs, refresh_hub_ports, released_ends, settle_hubs,
+)
 from building_creator.application.commands.roads import propose as road_propose
 from building_creator.application.services.auto_merge import solve_bridge_plan
 from building_creator.core.bridge_road_joints import in_junction, road_joint, road_joints
@@ -71,6 +73,41 @@ class MergedJunctionTests(unittest.TestCase):
         self.assertAlmostEqual(10.0 - trim, max(v[0] for v in mesh['vertices']), places=3)
         joint = next(e.payload['geometry'] for e in plan.components if e.component['semantic'].startswith('hub:') and e.payload['geometry'].get('hub_id') == hub['hub_id'])
         self.assertIn('asphalt', joint['materials'])
+
+    def test_side_bridge_with_a_hub_of_its_own_is_taken_over_and_given_back(self):
+        # The side bridge first, with the hub that joins it to the road it stands beside.
+        side, env = self.place(self.env, (0.0, -41.4, 0.5), (0.0, -62.0, 0.5), preferred_width=6.0, kind='VEHICLE', sidewalk=1.0)
+        side_id = next(iter(env.data['bridges']))
+        for anchor in side['hub_anchors']:
+            env = propose_sync_hub_at_point(env, self.city, self.rid, anchor)['environment']
+        env = prune_lonely_hubs(refresh_hub_ports(env)['environment'])['environment']
+        before = len(env.data['connection_hubs'])
+        self.assertGreaterEqual(before, 1)
+        # Then a bridge that turns away from the road's end: the cut it needs runs past the side bridge.
+        turn, env = self.place(env, (10.4, -38.4, 0.56), (30.0, -52.0, 0.5), preferred_width=4.0, kind='VEHICLE', sidewalk=1.0)
+        turn_id = next(b for b in env.data['bridges'] if b != side_id)
+        env = propose_sync_hub_at_point(env, self.city, self.rid, turn['world_start'])['environment']
+        env = prune_lonely_hubs(refresh_hub_ports(env)['environment'])['environment']
+        holders = [h for h in env.data['connection_hubs'].values() if any(p['target_id'] == side_id and p['target_end'] == 'START' for p in h['ports'])]
+        self.assertEqual(1, len(holders))
+        junction = holders[0]
+        self.assertTrue(any(p['target_id'] == turn_id for p in junction['ports']))
+        road_port = next(p for p in junction['ports'] if p['target_kind'] == 'ROAD')
+        # Cut back past the whole of the side bridge's mouth (x from -4 to 4): at least 14 m from x = 10.
+        self.assertGreaterEqual(road_port['trim'], 14.0)
+        self.assertTrue(in_junction(env.data, side_id, 0))
+        # Reading the hubs again changes nothing more.
+        self.assertEqual([], refresh_hub_ports(env)['changed_hub_ids'])
+
+        # The turning bridge removed: the road runs to its drawn end again and the side bridge closes against it.
+        released = released_ends(env, 'BRIDGE', turn_id)
+        removed = propose_remove_entity(env, self.city, 'BRIDGE', turn_id, prune_orphan_hubs=True)
+        after = settle_hubs(removed['environment'], self.city, released)
+        self.assertFalse(any(p.get('trim') for h in after.data['connection_hubs'].values() for p in h['ports']))
+        self.assertFalse(in_junction(after.data, side_id, 0))
+        self.assertIsNotNone(road_joints(after.data, after.data['bridges'][side_id])[0])
+        mesh = next(e.payload['geometry'] for e in EnvironmentGenerator().generate(after).components if e.component['semantic'] == 'road:' + self.road_id)
+        self.assertAlmostEqual(10.0, max(v[0] for v in mesh['vertices']), places=3)
 
 
 if __name__ == '__main__':

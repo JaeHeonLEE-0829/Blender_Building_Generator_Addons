@@ -69,7 +69,14 @@ def _refine_hub_center(
         return [round(cx, 5), round(cy, 5), round(cz, 5)]
     if br_ports and rd_ports:
         bp = br_ports[0]['point']
-        rp = rd_ports[0]['point']
+        rp = list(rd_ports[0]['point'])
+        if rd_ports[0].get('trim'):
+            # The road's end as drawn, not the mouth it was cut back to: the hub has to stay
+            # within reach of both ends to find them again.
+            ix, iy = (float(v) for v in rd_ports[0].get('into', rd_ports[0]['direction']))
+            scale = math.hypot(ix, iy) or 1.0
+            rp[0] -= ix / scale * rd_ports[0]['trim']
+            rp[1] -= iy / scale * rd_ports[0]['trim']
         cx = (rp[0] + bp[0]) * 0.5
         cy = (rp[1] + bp[1]) * 0.5
     cz = compute_hub_center_z(ports, cz)
@@ -390,13 +397,14 @@ def refresh_hub_ports(environment: EnvironmentDocument) -> dict:
     owner: dict[tuple, tuple] = {}
     for hid, ports in fresh.items():
         cx, cy = hubs[hid]['center'][0], hubs[hid]['center'][1]
-        for port in ports:
-            if port['target_end'] not in ('START', 'END'):
-                continue
+        ends = [p for p in ports if p['target_end'] in ('START', 'END')]
+        reaches = [math.hypot(p['point'][0] - cx, p['point'][1] - cy) for p in ends]
+        # A junction that has seated a road worked its cut out from all of its ends together:
+        # it keeps them together, before any plain hub, the junction with more ends first.
+        junction = any(p.get('trim') or p.get('merged') for p in ports)
+        for port, reach in zip(ends, reaches):
             key = (port['target_kind'], port['target_id'], port['target_end'])
-            reach = math.hypot(port['point'][0] - cx, port['point'][1] - cy)
-            # A junction that has taken an end into itself keeps it, however near another hub stands.
-            rank = (0 if port.get('merged') else 1, reach, hid)
+            rank = (0, -len(ends), sum(reaches), hid) if junction else (1, 0, reach, hid)
             if key not in owner or rank < owner[key]:
                 owner[key] = rank
     changed: list[str] = []
@@ -405,7 +413,7 @@ def refresh_hub_ports(environment: EnvironmentDocument) -> dict:
         kept = [
             port for port in ports
             if port['target_end'] not in ('START', 'END')
-            or owner[(port['target_kind'], port['target_id'], port['target_end'])][2] == hid
+            or owner[(port['target_kind'], port['target_id'], port['target_end'])][-1] == hid
         ]
         center = [hub['center'][0], hub['center'][1], compute_hub_center_z(kept, hub['center'][2])]
         hub['ports'] = kept
@@ -417,6 +425,50 @@ def refresh_hub_ports(environment: EnvironmentDocument) -> dict:
         return {'environment': environment, 'changed_hub_ids': []}
     d['revision'] = int(d.get('revision', 0)) + 1
     return {'environment': EnvironmentDocument(d), 'changed_hub_ids': changed}
+
+
+def released_ends(environment: EnvironmentDocument, target_kind: str, target_id: str) -> list[tuple]:
+    """Landings a junction holds only because of the road or bridge about to be removed: (region, kind, id, end, world point)."""
+    from building_creator.core.frames import point
+
+    d = environment.data
+    result = []
+    for hub in d.get('connection_hubs', {}).values():
+        ports = hub.get('ports', ())
+        if not any(p.get('target_kind') == target_kind and p.get('target_id') == target_id for p in ports):
+            continue
+        frame = d['frames'][d['regions'][hub['region_id']]['frame_id']]
+        for p in ports:
+            if p.get('merged') and p.get('target_id') != target_id:
+                result.append((hub['region_id'], p['target_kind'], p['target_id'], p['target_end'], [float(v) for v in point(frame, p['point'])]))
+    return result
+
+
+def settle_hubs(environment: EnvironmentDocument, city, released: Sequence[tuple] = ()) -> EnvironmentDocument:
+    """After a road or bridge is gone: every hub reads its branches again and lonely hubs go.
+
+    A road cut back for the joint with what was removed comes back to its drawn end, and a
+    landing the junction had taken from its own joint beside the road gets that joint again.
+    """
+    env = prune_lonely_hubs(refresh_hub_ports(environment)['environment'])['environment']
+    again = False
+    for region_id, kind, tid, end_name, world in released:
+        d = env.data
+        if tid not in d.get('bridges' if kind == 'BRIDGE' else 'roads', {}):
+            continue
+        if any(
+            p.get('target_kind') == kind and p.get('target_id') == tid and p.get('target_end') == end_name
+            for hub in d.get('connection_hubs', {}).values() for p in hub.get('ports', ())
+        ):
+            continue
+        try:
+            env = propose_sync_hub_at_point(env, city, region_id, world)['environment']
+            again = True
+        except ValueError:
+            continue
+    if again:
+        env = prune_lonely_hubs(refresh_hub_ports(env)['environment'])['environment']
+    return env
 
 
 def prune_lonely_hubs(environment: EnvironmentDocument) -> dict:

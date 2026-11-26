@@ -500,8 +500,24 @@ def _corner_run(a, da, b, db, target_radius: float, reach: float, steps: int = 6
     return [(a[0], a[1])] + arc + [(b[0], b[1])]
 
 
+def _corner_meets(a, da, b, db, reach: float) -> bool:
+    """Whether the two edges of `_corner_run` meet in a corner (else the run is straight)."""
+    cross = da[0] * db[1] - da[1] * db[0]
+    if abs(cross) < 0.09:
+        return False
+    ex, ey = b[0] - a[0], b[1] - a[1]
+    t = (ex * db[1] - ey * db[0]) / -cross
+    s = (-da[0] * ey + da[1] * ex) / -cross
+    if t < -1e-6 or s < -1e-6 or max(t, s) > reach:
+        return False
+    phi = math.acos(max(-1.0, min(1.0, da[0] * db[0] + da[1] * db[1])))
+    return math.radians(8) <= phi <= math.radians(172)
+
+
 def _simple_outline(points: Sequence[Sequence[float]]) -> bool:
     """A counter-clockwise outline whose edges do not cross each other."""
+    # Points a rounding error apart are one point (an arc that starts on a mouth's corner).
+    points = [q for index, q in enumerate(points) if math.dist(q[:2], points[index - 1][:2]) > 1e-6]
     count = len(points)
     if count < 3 or sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(points, list(points[1:]) + [points[0]])) <= 1e-6:
         return False
@@ -585,14 +601,23 @@ def _level_joint(mb: '_MeshBuilder', ports: Sequence[dict], port_z: Sequence[flo
     def corner(b, half, side):
         return (b['p'][0] + b['n'][0] * half * side, b['p'][1] + b['n'][1] * half * side)
 
+    def climb(run):
+        """How far along a run each of its points lies, 0 to 1 by distance: heights follow the ground covered, not the count of points."""
+        lengths = [0.0]
+        for v, w in zip(run, run[1:]):
+            lengths.append(lengths[-1] + math.dist(v, w))
+        return [0.0 if lengths[-1] <= 1e-9 else length / lengths[-1] for length in lengths]
+
     rings = {}
     for name in ('outer', 'inner') if banded else ('outer',):
         ring = []
         for index, b in enumerate(branches):
             nxt = branches[(index + 1) % count]
-            run = _corner_run(corner(b, b[name], 1.0), b['d'], corner(nxt, nxt[name], -1.0), nxt['d'], 1.5 if roadway else 0.6, reach)
-            steps = len(run) - 1
-            ring.append([(x, y, b['z'] + (nxt['z'] - b['z']) * k / steps) for k, (x, y) in enumerate(run)])
+            # The roadway's edge turns where the outer edge turns, and runs straight where it does:
+            # each choosing for itself can put the roadway outside the outline.
+            turns = _corner_meets(corner(b, b['outer'], 1.0), b['d'], corner(nxt, nxt['outer'], -1.0), nxt['d'], reach)
+            run = _corner_run(corner(b, b[name], 1.0), b['d'], corner(nxt, nxt[name], -1.0), nxt['d'], 1.5 if roadway else 0.6, reach if turns else -1.0)
+            ring.append([(x, y, b['z'] + (nxt['z'] - b['z']) * part) for (x, y), part in zip(run, climb(run))])
         rings[name] = ring
     # Round the joint: each branch's mouth (right corner, left corner), then the run to the next.
     outline = [v for index, run in enumerate(rings['outer']) for v in [(*corner(branches[index], branches[index]['outer'], -1.0), branches[index]['z'])] + run[:-1]]
@@ -625,14 +650,24 @@ def _level_joint(mb: '_MeshBuilder', ports: Sequence[dict], port_z: Sequence[flo
                 # The curb between band and roadway.
                 low = [mb.add_vert(i0[0], i0[1], i0[2] + lift), mb.add_vert(i1[0], i1[1], i1[2] + lift)]
                 mb.add_face((quad[2], low[1], low[0], quad[3]), 'curb')
-    # Masonry underneath, closed all round and below.
-    for index, v in enumerate(outline):
-        w = outline[(index + 1) % len(outline)]
-        if math.dist(v[:2], w[:2]) <= 1e-6:
-            continue
-        rise = walk_top if banded else lift
-        quad = [mb.add_vert(v[0], v[1], base_z), mb.add_vert(w[0], w[1], base_z), mb.add_vert(w[0], w[1], w[2] + rise), mb.add_vert(v[0], v[1], v[2] + rise)]
-        mb.add_face(quad, 'retaining')
+    # Masonry underneath, closed all round and below. Along a turn it stands to the top of the
+    # sidewalk band; across a mouth only where that branch has a sidewalk: over the roadway it
+    # stops at the roadway, or it would stand as a step across the lanes.
+    def wall(v, w, rise_v, rise_w):
+        if math.dist(v[:2], w[:2]) > 1e-6:
+            mb.add_face([mb.add_vert(v[0], v[1], base_z), mb.add_vert(w[0], w[1], base_z),
+                         mb.add_vert(w[0], w[1], w[2] + rise_w), mb.add_vert(v[0], v[1], v[2] + rise_v)], 'retaining')
+
+    for b, run in zip(branches, rings['outer']):
+        if banded:
+            face = [(*corner(b, half, side), b['z']) for half, side in ((b['outer'], -1.0), (b['inner'], -1.0), (b['inner'], 1.0), (b['outer'], 1.0))]
+            wall(face[0], face[1], walk_top, walk_top)
+            wall(face[1], face[2], lift, lift)
+            wall(face[2], face[3], walk_top, walk_top)
+        else:
+            wall((*corner(b, b['outer'], -1.0), b['z']), (*corner(b, b['outer'], 1.0), b['z']), lift, lift)
+        for v, w in zip(run, run[1:]):
+            wall(v, w, walk_top if banded else lift, walk_top if banded else lift)
     bottom = [mb.add_vert(x, y, base_z) for x, y, _z in outline]
     for i0, i1, i2 in floor:
         mb.add_face((bottom[i0], bottom[i2], bottom[i1]), 'retaining')
@@ -640,8 +675,27 @@ def _level_joint(mb: '_MeshBuilder', ports: Sequence[dict], port_z: Sequence[flo
     if roadway and count == 2:
         first, second = branches
         centre = _corner_run(first['p'], first['d'], second['p'], second['d'], 1e6, reach, steps=10)
-        steps = len(centre) - 1
-        line = [(x, y, first['z'] + (second['z'] - first['z']) * k / steps + lift + 0.008) for k, (x, y) in enumerate(centre)]
+
+        def on_roadway(x, y, fallback):
+            """Height of the roadway under a point: the line is painted on the asphalt as it is built."""
+            for i0, i1, i2 in triangles:
+                a, b2, c = surface[i0], surface[i1], surface[i2]
+                den = (b2[1] - c[1]) * (a[0] - c[0]) + (c[0] - b2[0]) * (a[1] - c[1])
+                if abs(den) < 1e-12:
+                    continue
+                u = ((b2[1] - c[1]) * (x - c[0]) + (c[0] - b2[0]) * (y - c[1])) / den
+                v2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / den
+                if min(u, v2, 1.0 - u - v2) >= -1e-6:
+                    return u * a[2] + v2 * b2[2] + (1.0 - u - v2) * c[2]
+            return fallback
+
+        # In pieces of a quarter metre, so it lies on every facet it crosses.
+        fine = []
+        for (x0, y0), (x1, y1) in zip(centre, centre[1:]):
+            pieces = max(1, math.ceil(math.dist((x0, y0), (x1, y1)) / 0.25))
+            fine.extend((x0 + (x1 - x0) * k / pieces, y0 + (y1 - y0) * k / pieces) for k in range(pieces))
+        fine.append(centre[-1])
+        line = [(x, y, on_roadway(x, y, first['z'] + (second['z'] - first['z']) * part) + lift + 0.008) for (x, y), part in zip(fine, climb(fine))]
         for v, w in zip(line, line[1:]):
             length = math.dist(v[:2], w[:2])
             if length <= 1e-4:
