@@ -566,7 +566,7 @@ def _level_joint(mb: '_MeshBuilder', ports: Sequence[dict], port_z: Sequence[flo
     count = len(ports)
     branches = []
     for port, z in zip(ports, port_z):
-        ux, uy = float(port['direction'][0]), float(port['direction'][1])
+        ux, uy = (float(v) for v in port.get('into', port['direction']))
         norm = math.hypot(ux, uy) or 1.0
         ux, uy = ux / norm, uy / norm
         # The end face, 20 cm under the start of the bridge or road.
@@ -636,6 +636,20 @@ def _level_joint(mb: '_MeshBuilder', ports: Sequence[dict], port_z: Sequence[flo
     bottom = [mb.add_vert(x, y, base_z) for x, y, _z in outline]
     for i0, i1, i2 in floor:
         mb.add_face((bottom[i0], bottom[i2], bottom[i1]), 'retaining')
+    # Between two roadways the centre line is carried round the turn.
+    if roadway and count == 2:
+        first, second = branches
+        centre = _corner_run(first['p'], first['d'], second['p'], second['d'], 1e6, reach, steps=10)
+        steps = len(centre) - 1
+        line = [(x, y, first['z'] + (second['z'] - first['z']) * k / steps + lift + 0.008) for k, (x, y) in enumerate(centre)]
+        for v, w in zip(line, line[1:]):
+            length = math.dist(v[:2], w[:2])
+            if length <= 1e-4:
+                continue
+            ox, oy = -(w[1] - v[1]) / length * 0.045, (w[0] - v[0]) / length * 0.045
+            quad = [mb.add_vert(v[0] - ox, v[1] - oy, v[2]), mb.add_vert(w[0] - ox, w[1] - oy, w[2]),
+                    mb.add_vert(w[0] + ox, w[1] + oy, w[2]), mb.add_vert(v[0] + ox, v[1] + oy, v[2])]
+            mb.add_face(quad, 'marking')
     # A guard along each side where the ground falls away below the joint.
     for index, run in enumerate(rings['outer']):
         b, nxt = branches[index], branches[(index + 1) % count]
@@ -786,7 +800,18 @@ def geometry(data: dict, hub: dict) -> dict:
     # starting at a bridge landing, roads branching from a joint) need only the ground
     # between their end faces paved. A roundabout is an explicit request for the disc.
     port_z = [float(p.get('anchor_z', p['point'][2])) for p in ports]
-    if not through and len(ports) >= 2 and style != 'ROUNDABOUT' and max(port_z) - min(port_z) <= 0.30:
+    spread = max(port_z) - min(port_z) if port_z else 0.0
+    # Ends a gentle slope apart are joined like ends at one level: the paving between them
+    # carries the difference (a road cut back to its mouth stands higher than where it ended).
+    gentle = all(
+        abs(za - zb) <= max(0.30, 0.10 * math.dist(a['point'][:2], b['point'][:2]))
+        for i, (a, za) in enumerate(zip(ports, port_z)) for b, zb in list(zip(ports, port_z))[i + 1:]
+    )
+    if not through and len(ports) >= 2 and style != 'ROUNDABOUT' and spread > 0.30 and gentle:
+        if _level_joint(mb, ports, port_z, base_z, _drivable, lambda x, y, z: _sample_ground_z(ground, strokes, x, y, z)):
+            return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
+        mb = _MeshBuilder()
+    if not through and len(ports) >= 2 and style != 'ROUNDABOUT' and spread <= 0.30:
         if _level_joint(mb, ports, port_z, base_z, _drivable, lambda x, y, z: _sample_ground_z(ground, strokes, x, y, z)):
             return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
         # Ends that overlap so that no outline comes of them: the plain pad between their corners.

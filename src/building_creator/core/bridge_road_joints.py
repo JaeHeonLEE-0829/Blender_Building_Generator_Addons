@@ -357,6 +357,8 @@ def road_joint(data: dict, bridge: dict, end: int, *, neighbours: bool = True) -
         'fillets': fillets,
         'supports': supports,
         'ramp': ramp_quad,
+        # The two ends of the mouth on the road's edge.
+        'mouth': [list(edge['hits'][0][2][:2]), list(edge['hits'][-1][2][:2])],
     }
 
 
@@ -376,7 +378,22 @@ def road_joints(data: dict, bridge: dict) -> list[dict | None]:
     if not free(bridge):
         return [None, None]
     on_deck = deck_joints(data, bridge)
-    return [None if on_deck[end] is not None else road_joint(data, bridge, end) for end in (0, 1)]
+    return [None if on_deck[end] is not None or in_junction(data, bridge['bridge_id'], end) else road_joint(data, bridge, end) for end in (0, 1)]
+
+
+def in_junction(data: dict, bridge_id: str, end: int) -> bool:
+    """A landing taken into a junction that has cut its road back ends square, as a mouth of that junction.
+
+    The road's edge it would close against is no longer there: the junction paves that ground.
+    """
+    name = 'END' if end else 'START'
+    for hub in data.get('connection_hubs', {}).values():
+        ports = hub.get('ports', ())
+        if any(p.get('trim') for p in ports) and any(
+            p.get('target_kind') == 'BRIDGE' and p.get('target_id') == bridge_id and p.get('target_end') == name for p in ports
+        ):
+            return True
+    return False
 
 
 def signature(data: dict, bridge: dict) -> tuple:

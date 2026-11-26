@@ -415,6 +415,17 @@ def _road_marking(road,p,offset,role):
 
 
 def road_mesh(road):
+    if road.get('_trims'):
+        # A joint has seated this end: the road stops at the mouth the joint paves up to.
+        from building_creator.core.road_junctions import clipped
+        mesh=road_mesh({k:v for k,v in road.items() if k!='_trims'})
+        half=road['width']/2+road.get('sidewalk',0)+.6
+        for end,length in sorted(road['_trims'].items()):
+            a,b=(road['points'][0],road['points'][1]) if end=='START' else (road['points'][-1],road['points'][-2])
+            run=math.dist(a[:2],b[:2]);u=[(b[k]-a[k])/run for k in (0,1)];n=[-u[1],u[0]]
+            mask=[[a[0]+u[0]*along+n[0]*side,a[1]+u[1]*along+n[1]*side] for along,side in ((-.6,-half),(length,-half),(length,half),(-.6,half))]
+            mesh=clipped(mesh,mask)
+        return mesh
     if '_junction' in road or '_junctions' in road:
         from building_creator.core.road_junctions import surface_road,clipped
         projected=dict(surface_road(road));projected.pop('_junction',None);projected.pop('_junctions',None)
@@ -758,6 +769,11 @@ class _FrameInputs:
         for category,by_frame in self.tables.items():
             d[category]=by_frame.get(fid,{})
         d['roads']=project(d)
+        # A joint that seated a road's end says how far that road is cut back.
+        for hub in d.get('connection_hubs',{}).values():
+            for port in hub.get('ports',()):
+                if port.get('trim') and port.get('target_kind')=='ROAD' and port.get('target_id') in d['roads']:
+                    d['roads'][port['target_id']].setdefault('_trims',{})[port['target_end']]=port['trim']
         d['strokes']=self.strokes.get(fid,[])
         d['grounds']={gid:({**g,'target_projection':{'kind':self.data['grounds'][g['target_ground_id']]['kind']}}
                           if g['kind']=='LINK' else g) for gid,g in d['grounds'].items()}

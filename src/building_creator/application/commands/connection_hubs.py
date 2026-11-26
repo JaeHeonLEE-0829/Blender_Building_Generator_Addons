@@ -387,7 +387,7 @@ def refresh_hub_ports(environment: EnvironmentDocument) -> dict:
         if hub.get('locked') or hub.get('detached'):
             continue
         fresh[hid] = discover_ports_around(d, hub['region_id'], hub['center'], hub['radius'])
-    owner: dict[tuple, tuple[float, str]] = {}
+    owner: dict[tuple, tuple] = {}
     for hid, ports in fresh.items():
         cx, cy = hubs[hid]['center'][0], hubs[hid]['center'][1]
         for port in ports:
@@ -395,15 +395,17 @@ def refresh_hub_ports(environment: EnvironmentDocument) -> dict:
                 continue
             key = (port['target_kind'], port['target_id'], port['target_end'])
             reach = math.hypot(port['point'][0] - cx, port['point'][1] - cy)
-            if key not in owner or (reach, hid) < owner[key]:
-                owner[key] = (reach, hid)
+            # A junction that has taken an end into itself keeps it, however near another hub stands.
+            rank = (0 if port.get('merged') else 1, reach, hid)
+            if key not in owner or rank < owner[key]:
+                owner[key] = rank
     changed: list[str] = []
     for hid, ports in fresh.items():
         hub = hubs[hid]
         kept = [
             port for port in ports
             if port['target_end'] not in ('START', 'END')
-            or owner[(port['target_kind'], port['target_id'], port['target_end'])][1] == hid
+            or owner[(port['target_kind'], port['target_id'], port['target_end'])][2] == hid
         ]
         center = [hub['center'][0], hub['center'][1], compute_hub_center_z(kept, hub['center'][2])]
         hub['ports'] = kept

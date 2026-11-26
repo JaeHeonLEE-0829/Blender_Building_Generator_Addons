@@ -7,7 +7,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
 
+from building_creator.core.connection_hubs import road_end_setback
 from building_creator.generators.connection_hubs import _MeshBuilder, _corner_run, _ear_triangles, _level_joint, _simple_outline
+from building_creator.generators.environment import road_mesh
 
 
 def port(kind, point, direction, width=4.0, sidewalk=1.0, paved=True):
@@ -57,7 +59,7 @@ class LevelJointTests(unittest.TestCase):
         mesh = mb.build(hub_id='chub_t', style='BRIDGEHEAD', region_id='reg', ground_id='gnd')
         # Asphalt from mouth to mouth, the sidewalks carried round on their curb, masonry below,
         # and a parapet with its rail round the outside of the turn.
-        self.assertEqual({'asphalt', 'sidewalk', 'curb', 'retaining', 'fence_metal_dark'}, set(mesh['materials']))
+        self.assertEqual({'asphalt', 'sidewalk', 'curb', 'retaining', 'fence_metal_dark', 'marking'}, set(mesh['materials']))
         top = [v for v in mesh['vertices'] if v[2] > 4.9]
         # The outside of the turn is an arc: nothing reaches the sharp corner at (3, -3).
         self.assertGreater(min(math.dist(v[:2], (3.0, -3.0)) for v in top), 1.0)
@@ -65,14 +67,14 @@ class LevelJointTests(unittest.TestCase):
         self.assertAlmostEqual(-3.0, min(v[1] for v in top), places=2)
         # Roadway just above the ends it joins, sidewalks a curb higher, the wall 70 cm above that.
         heights = sorted({round(v[2], 3) for v in top})
-        self.assertEqual([5.012, 5.162, 5.862], heights[:3])
+        self.assertEqual([5.012, 5.02, 5.162, 5.862], heights[:4])
 
     def test_ends_in_line_are_joined_without_a_second_railing(self):
         ports = [port('BRIDGE', (-0.2, 0.0, 5.0), (-1.0, 0.0)), port('ROAD', (0.2, 0.0, 5.0), (1.0, 0.0))]
         done, mb = build(ports)
         self.assertTrue(done)
         mesh = mb.build(hub_id='chub_t', style='BRIDGEHEAD', region_id='reg', ground_id='gnd')
-        self.assertEqual({'asphalt', 'sidewalk', 'curb', 'retaining'}, set(mesh['materials']))
+        self.assertEqual({'asphalt', 'sidewalk', 'curb', 'retaining', 'marking'}, set(mesh['materials']))
 
     def test_three_ends_and_footpaths(self):
         # Three roadway ends at one level: a fork. All of it one outline, no crossing edges.
@@ -88,6 +90,29 @@ class LevelJointTests(unittest.TestCase):
         # Ends laid over each other so that no outline comes of them are left to the plain pad.
         crossed = [port('ROAD', (0.0, 0.0, 2.0), (1.0, 0.0)), port('ROAD', (0.5, 0.0, 2.0), (-1.0, 0.0))]
         self.assertFalse(build(crossed)[0])
+
+    def test_road_end_in_the_way_of_another_branch_is_cut_back_to_a_clean_mouth(self):
+        # A road leaving north, drawn 1 m past the axis of a bridge that arrives from the west:
+        # its end face lies across the bridge's way.
+        road = port('ROAD', (0.0, 0.0, 5.0), (0.0, 1.0))
+        bridge = port('BRIDGE', (-3.2, 1.0, 5.0), (-1.0, 0.0))
+        # Back until the face has passed the bridge's far edge (1 + 3 m) and 0.6 m more for the corner.
+        self.assertAlmostEqual(4.6, road_end_setback(road, [bridge]), places=6)
+        # Ends in line meet end to end; a branch that is not in the way asks for nothing.
+        self.assertEqual(0.0, road_end_setback(road, [port('BRIDGE', (0.0, -0.5, 5.0), (0.0, -1.0))]))
+        self.assertEqual(0.0, road_end_setback(road, [port('BRIDGE', (-3.2, 9.0, 5.0), (-1.0, 0.0))]))
+        # The direction recorded for drawing may be turned; the one along the branch itself decides.
+        turned = {**road, 'direction': [0.0, -1.0], 'into': [0.0, 1.0]}
+        self.assertAlmostEqual(4.6, road_end_setback(turned, [bridge]), places=6)
+
+    def test_seated_road_stops_at_its_mouth(self):
+        record = {'points': [[0.0, 0.0, 1.0], [20.0, 0.0, 1.0]], 'width': 4.0, 'sidewalk': 1.0, 'surface_version': 2}
+        whole = road_mesh(record)
+        cut = road_mesh({**record, '_trims': {'START': 5.0}})
+        self.assertAlmostEqual(0.0, min(v[0] for v in whole['vertices']), places=6)
+        self.assertAlmostEqual(5.0, min(v[0] for v in cut['vertices']), places=6)
+        self.assertAlmostEqual(20.0, max(v[0] for v in cut['vertices']), places=6)
+        self.assertEqual(set(whole['materials']), set(cut['materials']))
 
 
 if __name__ == '__main__':
