@@ -104,6 +104,23 @@ def project(d):
     return roads
 
 
+def laid(d,rid):
+    """One road as it is actually laid: flat through every junction it takes part in.
+
+    The same projection as project(), for a single road and without copying the rest.
+    """
+    r=d['roads'][rid];gates=[]
+    for jid,j in sorted(d.get('road_junctions',{}).items()):
+        for n,m in enumerate(j['members']):
+            if m['road_id']!=rid:continue
+            u,v,hx,hy,poly=shape(d,j)
+            gates.append({'id':jid,'center':j['center'],'axis':u if n==0 else v,'extent':hx if n==0 else hy,'segment_id':m['segment_id'],'mask':poly})
+    if not gates:return r
+    if len(gates)==1:return surface_road({**r,'_junction':gates[0]})
+    gates.sort(key=lambda a:(r['segment_ids'].index(a['segment_id']),tuple(a['center'])))
+    return surface_road({**r,'_junctions':gates})
+
+
 def road_contact_reasons(d,affected):
     """Every affected pair may overlap only inside its explicit junction masks."""
     from building_creator.core.frames import point

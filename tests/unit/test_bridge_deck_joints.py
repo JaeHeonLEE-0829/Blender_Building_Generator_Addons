@@ -311,8 +311,10 @@ class VehicleBridgeTests(PlainScene):
         mesh = hub_geometry(hub['environment'].data, hub['hub'])
         self.assertEqual({'asphalt', 'retaining'}, set(mesh['materials']))
         heights = sorted({round(v[2], 3) for v in mesh['vertices'] if v[2] > 0.0})
-        # Landing pad at sidewalk height, and the driveway's lower edge just above the carriageway.
-        self.assertEqual([0.582, 0.722], heights)
+        # The deck itself covers the sidewalk. The hub adds the ramp from the deck's end (a
+        # sidewalk's height up, 0.722) down into the gutter (0.57), and masonry kept under the deck.
+        self.assertIn(0.57, heights)
+        self.assertIn(0.722, heights)
 
 
 class BridgeConversionTests(PlainScene):

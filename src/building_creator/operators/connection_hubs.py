@@ -605,7 +605,7 @@ class BC_OT_bridge_convert_kind(bpy.types.Operator):
             except ValueError as exc:
                 first_refusal = first_refusal or str(exc)
                 # Only a matter of room is worth retrying narrower.
-                if not any(k in str(exc) for k in ('폭', '겹칩니다', '경사')):
+                if not any(k in str(exc) for k in ('폭', '겹칩니다', '경사', '붙일 자리')):
                     break
         if plan is None:
             message = f'{label}로 바꿀 수 없습니다: {first_refusal}'

@@ -520,7 +520,10 @@ def geometry(data: dict, hub: dict) -> dict:
             return True
         ref = {'width': float(port['width']), 'ground_id': gid, 'frame_id': hub['frame_id']}
         road_z = road_landing_height(data, ref, port['point'])
-        return road_z is not None and abs(anchor - road_z) <= 0.06
+        if road_z is None:
+            return False
+        # As the road is laid, or as its record alone gives it (an older landing).
+        return abs(anchor - road_z) <= 0.06 or abs(anchor - road_landing_height(data, ref, port['point'], laid=False)) <= 0.06
 
     if (
         len(through) >= 2
@@ -541,6 +544,16 @@ def geometry(data: dict, hub: dict) -> dict:
             side = (px - cx) * (-ty) + (py - cy) * tx
             sign = 1.0 if side >= 0.0 else -1.0
             nx, ny = -ty * sign, tx * sign
+            joint = port.get('joint')
+            if joint:
+                # The bridge's own deck reaches the road here, rounded corners and all. What is
+                # left for the hub is the masonry under it and the ramp into the gutter.
+                for outline in joint['supports']:
+                    floor = min(base_z, min(_sample_ground_z(ground, strokes, v[0], v[1], v[2]) for v in outline) - 1.0)
+                    mb.add_prism(outline, floor, top_role='retaining', side_role='retaining')
+                if joint.get('ramp'):
+                    mb.add_prism(joint['ramp'], min(v[2] for v in joint['ramp']) - 0.12, top_role='asphalt', side_role='asphalt')
+                continue
             half_port = max(0.65, float(port['width']) * 0.5 + float(port.get('sidewalk', 0.0)))
             top = pz + 0.012
             paving = 'asphalt' if _drivable(port) else 'sidewalk'

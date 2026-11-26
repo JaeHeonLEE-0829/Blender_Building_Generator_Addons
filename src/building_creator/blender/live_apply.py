@@ -276,7 +276,42 @@ def _try_auto_clear_obstructing_veg(context, scene, dom: str, draft) -> bool:
         return False
 
 
-def queue_live_commit_after_busy(scene, domain: str, *, veg_cleared: bool = False) -> None:
+def _try_regenerate_stale_scene(context, scene, dom: str, draft) -> bool:
+    """Rebuild a scene made by an older add-on once, then retry the edit that it blocked.
+
+    An edit of one bridge may only change that bridge. When this add-on builds other,
+    untouched parts differently from the version that made the scene, every such edit
+    is refused for changing them. Bringing the whole scene up to date first is what the
+    user would otherwise have to work out alone. The retry is queued as `regenerated`,
+    so an edit that is still refused after the rebuild is reported, not rebuilt again.
+    """
+    if dom != 'BRIDGE' or not draft.raw_reasons:
+        return False
+    if not all('영향 밖의 형상이 변경됩니다' in reason for reason in draft.raw_reasons):
+        return False
+    try:
+        from building_creator.blender.adapters.city import load_city
+        from building_creator.blender.adapters.environment import load_environment
+        from building_creator.operators.connection_hubs import commit_environment_document
+
+        env = load_environment(scene)
+        if env is None or env.read_only:
+            return False
+        if draft.cancel_operator:
+            _invoke_op_by_idname(draft.cancel_operator, draft.cancel_kwargs)
+        commit_environment_document(
+            scene,
+            env.edited(lambda d: d.update(revision=int(d.get('revision', 0)) + 1)),
+            load_city(scene),
+            message='장면을 현재 버전의 형상으로 다시 맞춘 뒤 이어서 적용합니다',
+        )
+        queue_live_commit_after_busy(scene, dom, regenerated=True)
+        return True
+    except Exception:
+        return False
+
+
+def queue_live_commit_after_busy(scene, domain: str, *, veg_cleared: bool = False, regenerated: bool = False) -> None:
     """Schedule `live_commit(domain)` to fire automatically as soon as active workers finish."""
     if scene is None:
         return
@@ -285,12 +320,13 @@ def queue_live_commit_after_busy(scene, domain: str, *, veg_cleared: bool = Fals
         return
     ptr = scene.as_pointer()
     if bpy.app.background and not _is_any_worker_busy(scene):
-        bpy.ops.building_creator.live_commit(domain=dom, veg_cleared=veg_cleared)
+        bpy.ops.building_creator.live_commit(domain=dom, veg_cleared=veg_cleared, regenerated=regenerated)
         return
     _PENDING_COMMITS[ptr] = {
         'stage': 'START_PREVIEW',
         'domain': dom,
         'veg_cleared': bool(veg_cleared),
+        'regenerated': bool(regenerated),
     }
     if not bpy.app.timers.is_registered(_commit_timer):
         bpy.app.timers.register(_commit_timer, first_interval=0.02)
@@ -356,6 +392,8 @@ def _commit_timer():
                 dom = entry.get('domain', 'ROAD')
                 if not entry.get('veg_cleared') and _try_auto_clear_obstructing_veg(ctx, scene, dom, draft):
                     continue
+                if not entry.get('regenerated') and _try_regenerate_stale_scene(ctx, scene, dom, draft):
+                    continue
                 # Blocked! Reveal diagnostic & Smart Fix options without mutating scene
                 _PENDING_COMMITS.pop(ptr, None)
                 _PENDING_HUB_ANCHORS.pop(ptr, None)
@@ -398,6 +436,7 @@ class BC_OT_live_commit(bpy.types.Operator):
 
     domain: StringProperty(default='ROAD', options={'SKIP_SAVE'})
     veg_cleared: BoolProperty(default=False, options={'SKIP_SAVE', 'HIDDEN'})
+    regenerated: BoolProperty(default=False, options={'SKIP_SAVE', 'HIDDEN'})
 
     def execute(self, context):
         scene = context.scene
@@ -446,6 +485,8 @@ class BC_OT_live_commit(bpy.types.Operator):
                         enhance_viewport_shading(context)
                         LiveAutoApplyRuntime.record_current_baseline(scene)
                     return {'FINISHED'}
+                if not self.regenerated and _try_regenerate_stale_scene(context, scene, dom, draft):
+                    return {'FINISHED'}
                 _PENDING_HUB_ANCHORS.pop(ptr, None)
                 _SUPPRESS_PREVIEW_PTRS.discard(ptr)
                 return {'FINISHED'}
@@ -467,9 +508,9 @@ class BC_OT_live_commit(bpy.types.Operator):
                 enhance_viewport_shading(context)
                 LiveAutoApplyRuntime.record_current_baseline(scene)
                 return {'FINISHED'} if apply_res != {'CANCELLED'} else {'CANCELLED'}
-            _PENDING_COMMITS[ptr] = {'stage': 'WAIT_APPLY', 'domain': dom, 'veg_cleared': bool(self.veg_cleared)}
+            _PENDING_COMMITS[ptr] = {'stage': 'WAIT_APPLY', 'domain': dom, 'veg_cleared': bool(self.veg_cleared), 'regenerated': bool(self.regenerated)}
         else:
-            _PENDING_COMMITS[ptr] = {'stage': 'WAIT_PREVIEW', 'domain': dom, 'veg_cleared': bool(self.veg_cleared)}
+            _PENDING_COMMITS[ptr] = {'stage': 'WAIT_PREVIEW', 'domain': dom, 'veg_cleared': bool(self.veg_cleared), 'regenerated': bool(self.regenerated)}
 
         if not bpy.app.timers.is_registered(_commit_timer):
             bpy.app.timers.register(_commit_timer, first_interval=0.02)

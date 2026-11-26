@@ -97,6 +97,11 @@ def propose(environment,city,region_id,action,*,bridge_id='',kind=None,points=No
         for other in sorted(hosts|guests):
             _editable(d,d['bridges'][other],other)
             if other not in report['affected_bridge_ids']:report['affected_bridge_ids'].append(other)
+        if action not in ('LOCK','UNLOCK'):
+            # A neighbour at the same curb gives up or regains part of its rounded corner.
+            from building_creator.core.bridge_road_joints import signature
+            for other,record in sorted(environment.data.get('bridges',{}).items()):
+                if other!=bid and other in d['bridges'] and other not in report['affected_bridge_ids'] and signature(environment.data,record)!=signature(d,d['bridges'][other]):report['affected_bridge_ids'].append(other)
         desired=EnvironmentDocument(d)
         if desired.read_only:raise ValueError('미지원 교량 형식을 읽기 전용으로 보존합니다.')
         if action not in ('REMOVE','LOCK','UNLOCK'):

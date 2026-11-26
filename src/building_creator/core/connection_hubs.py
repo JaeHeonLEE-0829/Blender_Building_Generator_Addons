@@ -260,6 +260,18 @@ def discover_ports_around(
             # own record alone, so changing a bridge never redraws a hub behind its back.
             if br.get('kind') in ('ROAD', 'VEHICLE'):
                 ports[-1]['paved'] = True
+            # Where the deck itself runs on to the road's edge, the hub only builds what is
+            # under it: the masonry outlines and the ramp down into the gutter.
+            from building_creator.core.bridge_road_joints import road_joints
+
+            curb = road_joints(env_data, br)[0 if end_name == 'START' else 1]
+            if curb is not None:
+                def _local(outline):
+                    return [[round(c, 5) for c in _to_region_local(br['frame_id'], v)] for v in outline]
+
+                ports[-1]['joint'] = {'supports': [_local(o) for o in curb['supports']]}
+                if curb['ramp']:
+                    ports[-1]['joint']['ramp'] = _local(curb['ramp'])
 
     # 2. Roads (endpoint or continuous interior highway pass-through)
     for rid, r in sorted(env_data.get('roads', {}).items()):
