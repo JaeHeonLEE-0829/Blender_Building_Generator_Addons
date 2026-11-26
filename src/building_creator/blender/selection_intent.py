@@ -952,7 +952,7 @@ def _classify_environment_object(context, scene, env, city, obj) -> SelectionCon
         part_id = parts[2] if len(parts) > 2 else ''
         bridge = data.get('bridges', {}).get(bid, {})
         owner = str(bridge.get('owner_id') or entry_owner)
-        bkind_ko = '도로교' if bridge.get('kind') == 'ROAD' else '보행교'
+        bkind_ko = {'ROAD': '도로교', 'VEHICLE': '차량교'}.get(bridge.get('kind'), '보행교')
         return SelectionContext(
             kind='BRIDGE',
             title_ko=f'{bkind_ko} 선택됨',

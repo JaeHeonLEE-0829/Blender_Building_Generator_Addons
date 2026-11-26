@@ -256,6 +256,10 @@ def discover_ports_around(
                 'sidewalk': round(float(br.get('sidewalk', 0.0)), 4),
                 'anchor_z': round(float(raw_ep_z), 5),
             })
+            # Whether cars use this branch is recorded on the port: the hub is drawn from its
+            # own record alone, so changing a bridge never redraws a hub behind its back.
+            if br.get('kind') in ('ROAD', 'VEHICLE'):
+                ports[-1]['paved'] = True
 
     # 2. Roads (endpoint or continuous interior highway pass-through)
     for rid, r in sorted(env_data.get('roads', {}).items()):

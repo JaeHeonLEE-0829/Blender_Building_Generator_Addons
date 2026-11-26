@@ -483,10 +483,8 @@ def geometry(data: dict, hub: dict) -> dict:
     other_roads = [p for p in ports if p['target_kind'] == 'ROAD' and p not in through]
 
     def _drivable(port: dict) -> bool:
-        """Cars use this branch: a road, or a bridge that carries a road."""
-        if port['target_kind'] == 'ROAD':
-            return True
-        return data.get('bridges', {}).get(port['target_id'], {}).get('kind') in ('ROAD', 'VEHICLE')
+        """Cars use this branch: a road, or a bridge that carries a road (recorded on its port)."""
+        return port['target_kind'] == 'ROAD' or bool(port.get('paved'))
 
     def _flush_with_road(port: dict) -> bool:
         # On a sloping road, or beside a sidewalk, the landing is level when it is flush

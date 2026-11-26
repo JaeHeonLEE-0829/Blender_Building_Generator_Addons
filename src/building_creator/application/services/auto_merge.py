@@ -889,6 +889,7 @@ def solve_pedestrian_bridge(
     kind: str = 'PEDESTRIAN',
     sidewalk: float = 0.0,
     _deck_ends: tuple[bool, bool] = (True, True),
+    _aims: tuple = (None, None),
 ) -> dict:
     """Compute valid free bridge endpoints (curb-flush to roads), deck height, ramps, piers, and waters.
 
@@ -1016,6 +1017,9 @@ def solve_pedestrian_bridge(
         best = None
         for br in env.data.get('bridges', {}).values():
             if br.get('ground_id') != gid or br.get('frame_id') != region['frame_id'] or len(br.get('points', ())) != 2:
+                continue
+            if vehicle and br.get('kind') == 'PEDESTRIAN':
+                # Cars cannot drive onto a footbridge: a road deck lands beside it instead.
                 continue
             spec = bridge_shape(br)
             oa = br['points'][0]
@@ -1151,6 +1155,11 @@ def solve_pedestrian_bridge(
     # A click beside another bridge's landing continues from that landing the same way.
     road_la = None if deck_a else _nearest_road_centerline(click_la)
     road_lb = None if deck_b else _nearest_road_centerline(click_lb)
+    # Re-laying an existing bridge: aim where its own axis meets the road, so it stays on its line.
+    if _aims[0] is not None and not deck_a:
+        road_la = [float(_aims[0][0]), float(_aims[0][1])]
+    if _aims[1] is not None and not deck_b:
+        road_lb = [float(_aims[1][0]), float(_aims[1][1])]
     snap_la = road_la or _nearest_bridge_landing(click_la) or click_la
     snap_lb = road_lb or _nearest_bridge_landing(click_lb) or click_lb
     # A click on another bridge's deck aims at that deck's centreline; trimming then
@@ -1179,48 +1188,58 @@ def solve_pedestrian_bridge(
 
     trim_a = trim_b = 0.0
     chosen_a, chosen_b = click_la, click_lb
+    settled = (0.0, 0.0, False, False)
     for cand_a, cand_b in ((snap_la, snap_lb), (click_la, snap_lb), (snap_la, click_lb), (click_la, click_lb)):
         if math.hypot(cand_b[0] - cand_a[0], cand_b[1] - cand_a[1]) < 4.5:
             continue
         _set_axis(cand_a, cand_b)
-        trim_a, trim_b, ok_a, ok_b = _trim_landings()
+        settled = _trim_landings()
+        trim_a, trim_b, ok_a, ok_b = settled
         if (ok_a or cand_a is click_la) and (ok_b or cand_b is click_lb):
             chosen_a, chosen_b = cand_a, cand_b
             break
     else:
         _set_axis(click_la, click_lb)
-        trim_a, trim_b, _ok_a, _ok_b = _trim_landings()
+        settled = _trim_landings()
+        trim_a, trim_b = settled[0], settled[1]
 
     # A landing aimed at a road must end up touching it. Where the clicked spot is taken
     # (another bridge already lands there) trimming backs the toe far out onto the low
     # ground beside the embankment; slide along the road to the nearest free curb instead.
     from building_creator.core.environment import polygon_distance
 
-    def _road_gap(end: int, trims: tuple[float, float, bool, bool]) -> float:
-        """How far the toe stands from the nearest road; infinite when it is not a clear landing on one."""
+    def _on_curb(end: int, trims: tuple[float, float, bool, bool]) -> bool:
+        """The toe is a clear landing whose nearest corner stands against a road."""
         toe = _toes(trims)[end]
         if not trims[2 + end] or road_landing_height(env.data, landing_ref, toe) is None:
-            return math.inf
-        return min((max(0.0, polygon_distance(toe[0], toe[1], poly)) for poly in road_polys), default=math.inf)
+            return False
+        # Arriving at an angle, a square toe touches the curb with one corner while its centre
+        # stands back; measured at the centre, a toe a metre short of the road would pass.
+        for side in (-1.0, 1.0):
+            cx = toe[0] - raw_uy * side * total * 0.5
+            cy = toe[1] + raw_ux * side * total * 0.5
+            if any(polygon_distance(cx, cy, poly) <= 0.3 for poly in road_polys):
+                return True
+        return False
 
     for end, road_pt in ((0, road_la), (1, road_lb)):
-        if road_pt is None or _road_gap(end, (trim_a, trim_b, True, True)) < math.inf:
+        if road_pt is None or _on_curb(end, settled):
             continue
-        best_gap = math.inf
+        # Nearest free spot first. Moving this landing must not push the other one off its road.
+        other = 1 - end
+        keep_other = (road_la, road_lb)[other] is not None and _on_curb(other, settled)
         for slide in road_slides.get(id(road_pt), ()):
             cand_a, cand_b = (slide, chosen_b) if end == 0 else (chosen_a, slide)
             if math.hypot(cand_b[0] - cand_a[0], cand_b[1] - cand_a[1]) < 4.5:
                 continue
             _set_axis(cand_a, cand_b)
-            gap = _road_gap(end, _trim_landings())
-            # Nearest free spot first; a later one only when it sits clearly closer to the curb.
-            if gap < best_gap - 0.25:
-                best_gap = gap
+            trims = _trim_landings()
+            if _on_curb(end, trims) and (not keep_other or _on_curb(other, trims)):
                 chosen_a, chosen_b = cand_a, cand_b
-            if best_gap <= 0.35:
                 break
         _set_axis(chosen_a, chosen_b)
-        trim_a, trim_b, _ok_a, _ok_b = _trim_landings()
+        settled = _trim_landings()
+        trim_a, trim_b = settled[0], settled[1]
 
     cand_la = [raw_la[0] + raw_ux * trim_a, raw_la[1] + raw_uy * trim_a]
     cand_lb = [raw_lb[0] - raw_ux * trim_b, raw_lb[1] - raw_uy * trim_b]
@@ -1260,7 +1279,7 @@ def solve_pedestrian_bridge(
     joined = (_joined(0, deck_a), _joined(1, deck_b))
     if (deck_a is not None, deck_b is not None) != joined:
         return solve_pedestrian_bridge(
-            env, region_id, world_a, world_b, preferred_width, kind=kind, sidewalk=sidewalk, _deck_ends=joined
+            env, region_id, world_a, world_b, preferred_width, kind=kind, sidewalk=sidewalk, _deck_ends=joined, _aims=_aims
         )
     if joined[0]:
         za = float(deck_edge_height(deck_a['bridge']))
@@ -1343,7 +1362,8 @@ def solve_pedestrian_bridge(
 
     joint_level = max([z for z, on_deck in ((za, joined[0]), (zb, joined[1])) if on_deck], default=0.0)
 
-    def _search(level: bool) -> None:
+    def _search(profile: str) -> None:
+        """'LEVEL' into a deck joint, 'THROUGH' like a road, or the ordinary 'ARCH' over both landings."""
         nonlocal chosen_ramp, chosen_deck, chosen_pier_sp, best_fallback_deck, found_solution
         for ramp in candidates:
             span = length - 2.0 * ramp
@@ -1421,7 +1441,7 @@ def solve_pedestrian_bridge(
                 if not pier_ok:
                     continue
 
-                if level:
+                if profile == 'LEVEL':
                     # Run level into the other bridge's deck; the far landing ramps up or down to it.
                     if (
                         max(free_req, pier_high + deck_thickness + 0.12) <= joint_level + 1e-4
@@ -1430,6 +1450,19 @@ def solve_pedestrian_bridge(
                         chosen_ramp = ramp
                         chosen_pier_sp = try_sp
                         chosen_deck = joint_level
+                        found_solution = True
+                        break
+                    continue
+                if profile == 'THROUGH':
+                    # A road does not hump over its own landings: between two roads at different
+                    # heights the deck sits between them, as low as the ground underneath allows.
+                    need = max(free_req, pier_high + deck_thickness + 0.12)
+                    lowest = max(za, zb) - slope_limit * ramp
+                    highest = min(za, zb) + slope_limit * ramp
+                    if lowest <= highest + 1e-9 and need <= highest + 1e-9:
+                        chosen_ramp = ramp
+                        chosen_pier_sp = try_sp
+                        chosen_deck = min(highest, max(need, lowest, (za + zb) * 0.5))
                         found_solution = True
                         break
                     continue
@@ -1449,9 +1482,11 @@ def solve_pedestrian_bridge(
     # A landing on another bridge's deck is best met level: try that first, and only
     # then the ordinary deck that rises above both of its landings.
     if any(joined):
-        _search(True)
+        _search('LEVEL')
+    if not found_solution and vehicle:
+        _search('THROUGH')
     if not found_solution:
-        _search(False)
+        _search('ARCH')
 
     if not found_solution:
         chosen_ramp = max(1.0, min(max_ramp, round((length - 2.2) * 0.5, 2)))
@@ -1656,13 +1691,145 @@ def solve_bridge_plan(
     if kind == 'VEHICLE':
         near = None
         if region is not None:
-            near = cand_a or cand_b
+            # Only a road end the bridge actually leaves in line with (within about 30 degrees).
+            span = math.hypot(world_b[0] - world_a[0], world_b[1] - world_a[1]) or 1.0
+            away = ((world_b[0] - world_a[0]) / span, (world_b[1] - world_a[1]) / span)
+            for cand, sign in ((cand_a, 1.0), (cand_b, -1.0)):
+                if cand is not None and sign * (cand[4]['outward'][0] * away[0] + cand[4]['outward'][1] * away[1]) >= 0.85:
+                    near = cand
+                    break
         if near is not None:
             preferred_width, sidewalk = float(near[4]['width']), float(near[4]['sidewalk'])
         return solve_pedestrian_bridge(
             env, region_id, world_a, world_b, preferred_width=preferred_width, kind='VEHICLE', sidewalk=sidewalk
         )
     return solve_pedestrian_bridge(env, region_id, world_a, world_b, preferred_width=preferred_width)
+
+
+def solve_bridge_conversion(
+    env,
+    bridge_id: str,
+    kind: str,
+    *,
+    width: float | None = None,
+    sidewalk: float | None = None,
+) -> dict:
+    """Re-plan an existing free bridge as another kind along its own line.
+
+    The record keeps its identity; its kind, deck and landings are re-solved (a road deck
+    needs gentler approaches, a wider one stops further from a curb it meets at an angle).
+    A landing keeps what it stood on: a road stays that road, another bridge's deck stays
+    that deck. Where that cannot be kept the change is refused with the reason.
+    """
+    from building_creator.core.bridges import deck_guests, deck_joints
+    from building_creator.core.frames import point
+    from building_creator.core.parcels import root
+    from building_creator.generators.bridges import road_landing_height
+
+    bridge = env.data.get('bridges', {}).get(bridge_id)
+    if bridge is None:
+        raise ValueError('종류를 바꿀 다리를 먼저 선택하세요.')
+    if kind not in ('PEDESTRIAN', 'VEHICLE'):
+        raise ValueError('보행교 또는 차량교로만 바꿀 수 있습니다.')
+    if bridge['kind'] == 'ROAD':
+        raise ValueError('두 도로 끝점에 결합된 도로교는 종류를 바꿀 수 없습니다. 삭제한 뒤 새로 놓으세요.')
+    if bridge['kind'] == kind:
+        raise ValueError('이미 ' + ('차량교' if kind == 'VEHICLE' else '보행교') + '입니다.')
+    if any(bridge.get(k) for k in ('locked', 'detached', 'user_modified', 'overrides')):
+        raise ValueError('잠금·보호된 다리는 종류를 바꿀 수 없습니다. 먼저 잠금을 해제하세요.')
+    guests = deck_guests(env.data, bridge)
+    if guests:
+        raise ValueError(
+            '이 다리 상판에 다른 다리(' + ', '.join(g[-6:] for g in guests) + ')가 붙어 있습니다. '
+            '① 붙어 있는 다리를 먼저 삭제하고 ② 이 다리의 종류를 바꾼 뒤 ③ 지운 다리를 새 상판에 다시 놓으세요.'
+        )
+    frame = env.data['frames'][bridge['frame_id']]
+    region = env.data['regions'][bridge['region_id']]
+    points = bridge['points']
+    old_length = math.hypot(points[1][0] - points[0][0], points[1][1] - points[0][1])
+    old_joints = deck_joints(env.data, bridge)
+    if kind == 'VEHICLE':
+        for joint in old_joints:
+            if joint is not None and env.data['bridges'][joint['bridge_id']]['kind'] == 'PEDESTRIAN':
+                raise ValueError(
+                    '이 다리는 보행교(' + joint['bridge_id'][-6:] + ')의 상판에 붙어 있습니다. 차는 보행교로 올라설 수 없으니, '
+                    '받는 다리를 먼저 차량교로 바꾸거나 이 다리를 지우고 차량교로 새로 놓으세요.'
+                )
+    on_road = [old_joints[e] is None and road_landing_height(env.data, bridge, points[e]) is not None for e in (0, 1)]
+    same_frame = bridge['frame_id'] == region['frame_id']
+    physical_gid = root(env.data, bridge['ground_id'])
+
+    if kind == 'VEHICLE':
+        new_width = max(3.0, float(width) if width else 6.0)
+        new_walk = 1.0 if sidewalk is None else float(sidewalk)
+    else:
+        new_width = float(width) if width else min(float(bridge['width']), 2.4)
+        new_walk = 0.0
+
+    aims: list = [None, None]
+    adopted = None
+    for end in (0, 1):
+        if not on_road[end] or not same_frame:
+            continue
+        toe, far = points[end], points[1 - end]
+        ux, uy = (toe[0] - far[0]) / old_length, (toe[1] - far[1]) / old_length
+        best = None
+        for r in env.data.get('roads', {}).values():
+            if root(env.data, r['ground_id']) != physical_gid or r.get('frame_id') != bridge['frame_id']:
+                continue
+            half = float(r.get('width', 4.0)) * 0.5 + float(r.get('sidewalk', 0.0))
+            reach = half + new_width + 2.0 * new_walk + 6.0
+            tip = (toe[0] + ux * reach, toe[1] + uy * reach)
+            for pa, pb in zip(r['points'], r['points'][1:]):
+                hit = _seg_intersect_2d(toe, tip, pa, pb)
+                if hit is not None and (best is None or hit[0] < best[0]):
+                    best = (hit[0], [hit[2], hit[3]])
+            # A vehicle bridge that starts at a road's end face, in line with it, carries that road's
+            # width and sidewalks on. Standing near the end of a side road across another road does not.
+            if kind == 'VEHICLE' and adopted is None and float(r.get('width', 0.0)) >= 3.0:
+                for road_end, inner in ((r['points'][0], r['points'][1]), (r['points'][-1], r['points'][-2])):
+                    run = math.hypot(road_end[0] - inner[0], road_end[1] - inner[1])
+                    if run <= 1e-6 or math.hypot(road_end[0] - toe[0], road_end[1] - toe[1]) > 1.0:
+                        continue
+                    ox, oy = (road_end[0] - inner[0]) / run, (road_end[1] - inner[1]) / run
+                    aside = abs((toe[0] - road_end[0]) * -oy + (toe[1] - road_end[1]) * ox)
+                    if -(ux * ox + uy * oy) >= 0.85 and aside <= float(r['width']) * 0.5:
+                        adopted = (float(r['width']), float(r.get('sidewalk', 0.0)))
+        if best is not None:
+            aims[end] = best[1]
+    if adopted is not None:
+        new_width, new_walk = adopted
+    total = new_width + 2.0 * new_walk
+
+    world_a, world_b = (point(frame, p) for p in points)
+    without = env.edited(lambda d: d['bridges'].pop(bridge_id))
+    plan = solve_pedestrian_bridge(
+        without, bridge['region_id'], world_a, world_b, preferred_width=new_width, kind=kind, sidewalk=new_walk,
+        _aims=tuple(aims),
+    )
+
+    label = '차량교' if kind == 'VEHICLE' else '보행교'
+    narrower = ' 차도·보도 폭을 줄여 다시 시도하세요.' if kind == 'VEHICLE' else ''
+    landings = [point(frame, p, inverse=True) for p in (plan['world_start'], plan['world_end'])]
+    landing_ref = {'width': plan['width'], 'ground_id': bridge['ground_id'], 'frame_id': bridge['frame_id']}
+    for end in (0, 1):
+        if old_joints[end] is not None and not plan['deck_joined'][end]:
+            raise ValueError(
+                f'폭 {total:g}m {label}는 지금 붙어 있는 다른 다리의 상판에 다시 붙일 자리가 없습니다.' + narrower
+            )
+        if on_road[end] and road_landing_height(without.data, landing_ref, landings[end]) is None:
+            raise ValueError(
+                f'폭 {total:g}m {label}는 이 도로 가장자리에 붙일 자리가 없습니다(옆 다리·교차로와 겹칩니다).' + narrower
+            )
+    new_length = math.hypot(landings[1][0] - landings[0][0], landings[1][1] - landings[0][1])
+    if new_length < old_length * 0.6:
+        raise ValueError(
+            f'이 자리는 폭 {total:g}m {label}를 놓기에 너무 비스듬하거나 짧습니다. '
+            '도로와 비스듬히 만나는 다리는 폭이 넓을수록 끝이 도로에서 멀어집니다.' + narrower
+        )
+    plan['bridge_id'] = bridge_id
+    plan['matched_road'] = adopted is not None
+    return plan
 
 
 def build_snap_cache(env) -> dict:

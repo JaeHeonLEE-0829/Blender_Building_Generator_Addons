@@ -58,12 +58,14 @@ def sync_hubs_after_commit(
     style: str | None = None,
 ) -> list[str]:
     """Create or update 3D Connection Hub modules at `anchor_points_world` right after a road/bridge commit."""
-    from building_creator.application.commands.connection_hubs import propose_sync_hub_at_point, prune_lonely_hubs
+    from building_creator.application.commands.connection_hubs import (
+        propose_sync_hub_at_point,
+        prune_lonely_hubs,
+        refresh_hub_ports,
+    )
     from building_creator.blender.adapters.city import load_city
     from building_creator.blender.adapters.environment import load_environment
 
-    if not anchor_points_world:
-        return []
     env = load_environment(scene)
     if env is None or env.read_only or region_id not in env.data.get('regions', {}):
         return []
@@ -82,22 +84,77 @@ def sync_hubs_after_commit(
         try:
             res = propose_sync_hub_at_point(cur_env, city, region_id, anchor, style=style)
             cur_env = res['environment']
-            if not res.get('removed'):
+            if not res.get('removed') and res['hub_id'] not in touched_ids:
                 touched_ids.append(res['hub_id'])
         except Exception:
             continue
 
-    # The commit that asked for this sync may have moved or removed a branch elsewhere.
-    cur_env = prune_lonely_hubs(cur_env)['environment']
+    # Every hub re-reads what it joins (the commit may have re-laid a branch of an older hub),
+    # each end settles on its nearest hub, and hubs left with a single branch are dropped.
+    refreshed = refresh_hub_ports(cur_env)
+    cur_env = refreshed['environment']
+    touched_ids += [hid for hid in refreshed['changed_hub_ids'] if hid not in touched_ids]
+    pruned = prune_lonely_hubs(cur_env)
+    cur_env = pruned['environment']
+    touched_ids = [hid for hid in touched_ids if hid not in pruned['pruned_hub_ids']]
 
     if cur_env is not env:
         commit_environment_document(
             scene,
             cur_env,
             city,
-            message=f'연결점 모듈 {len(touched_ids)}개 자동 연결 완료',
+            message=f'연결점 모듈 {len(touched_ids)}개 자동 연결 완료' if touched_ids else '빈 연결점 모듈 정리 완료',
         )
     return touched_ids
+
+
+def next_bridge_request(s) -> tuple[str, float, float]:
+    """Kind, deck width and sidewalk of the bridge the next two clicks place."""
+    if getattr(s, 'bridge_draw_kind', 'PEDESTRIAN') == 'VEHICLE':
+        return 'VEHICLE', float(s.bridge_draw_vehicle_width), float(s.bridge_draw_vehicle_sidewalk)
+    return 'PEDESTRIAN', float(getattr(s, 'bridge_draw_width', 2.4)), 0.0
+
+
+def apply_bridge_plan(scene, region_id: str, plan: dict, *, bridge_id: str = '', extra_hub_anchors=()) -> None:
+    """Load a solved bridge plan into the bridge editor and realize it (new bridge, or `bridge_id` re-laid)."""
+    from building_creator.blender import bridge_editor
+    from building_creator.blender.live_apply import schedule_hub_sync
+
+    s = scene.bc_environment
+    s.region_selection_id = region_id
+    s.bridge_action = 'EDIT' if bridge_id else 'CREATE'
+    if bridge_id:
+        s.bridge_id = bridge_id
+        s.bridge_reset = True
+    s.bridge_kind = plan.get('kind', 'PEDESTRIAN')
+    s.bridge_width = plan['width']
+    s.bridge_sidewalk = plan.get('sidewalk', 0.0)
+    s.bridge_start = plan['world_start']
+    s.bridge_end = plan['world_end']
+    s.bridge_deck_height = plan['deck_height']
+    s.bridge_approach_length = plan['approach_length']
+    s.bridge_pier_spacing = plan['pier_spacing']
+    s.bridge_channel_clearance = plan['channel_clearance']
+    # The plan was cleared against the ground with these sizes; build with the same ones.
+    if 'deck_thickness' in plan:
+        s.bridge_deck_thickness = plan['deck_thickness']
+        s.bridge_pier_size = plan['pier_size']
+    if s.bridge_kind == 'ROAD':
+        s.bridge_road_a_id = plan['road_a_id']
+        s.bridge_road_a_end = plan['road_a_end']
+        s.bridge_road_b_id = plan['road_b_id']
+        s.bridge_road_b_end = plan['road_b_end']
+    bridge_editor.choices(scene, preserve=False)
+    wanted_waters = set(plan['water_ids'])
+    for row in s.bridge_waters:
+        row.selected = row.identity in wanted_waters
+    anchors = list(extra_hub_anchors) + list(plan.get('hub_anchors', ()))
+    if bool(getattr(scene.bc_settings, 'live_update', True)):
+        # A re-laid bridge always has its hubs re-read, even where it gains no new joint.
+        schedule_hub_sync(scene, region_id, anchors, refresh=bool(bridge_id))
+        bpy.ops.building_creator.live_commit(domain='BRIDGE')
+    else:
+        bpy.ops.building_creator.bridge_edit(action='PREVIEW')
 
 
 def execute_road_or_bridge_placement(
@@ -209,48 +266,18 @@ def execute_road_or_bridge_placement(
     if draw_mode == 'BRIDGE_DRAW':
         if dist < 4.5:
             raise ValueError('다리 끝점은 시작점에서 최소 4.5m 이상 떨어져야 합니다.')
-        draw_kind = getattr(s, 'bridge_draw_kind', 'PEDESTRIAN')
+        draw_kind, draw_width, draw_sidewalk = next_bridge_request(s)
         solved = solve_bridge_plan(
             env,
             region_id,
             pa,
             pb,
-            preferred_width=max(2.0, float(getattr(s, 'bridge_width', 2.4))),
+            preferred_width=draw_width,
             city=city,
             kind=draw_kind,
-            sidewalk=float(getattr(s, 'bridge_sidewalk', 0.0)) if draw_kind == 'VEHICLE' else 0.0,
+            sidewalk=draw_sidewalk,
         )
-        s.region_selection_id = region_id
-        s.bridge_action = 'CREATE'
-        s.bridge_kind = solved.get('kind', 'PEDESTRIAN')
-        s.bridge_width = solved['width']
-        s.bridge_sidewalk = solved.get('sidewalk', 0.0)
-        # The plan was cleared against the ground with these sizes; build with the same ones.
-        if 'deck_thickness' in solved:
-            s.bridge_deck_thickness = solved['deck_thickness']
-            s.bridge_pier_size = solved['pier_size']
-        s.bridge_start = solved['world_start']
-        s.bridge_end = solved['world_end']
-        s.bridge_deck_height = solved['deck_height']
-        s.bridge_approach_length = solved['approach_length']
-        s.bridge_pier_spacing = solved['pier_spacing']
-        s.bridge_channel_clearance = solved['channel_clearance']
-        if s.bridge_kind == 'ROAD':
-            s.bridge_road_a_id = solved['road_a_id']
-            s.bridge_road_a_end = solved['road_a_end']
-            s.bridge_road_b_id = solved['road_b_id']
-            s.bridge_road_b_end = solved['road_b_end']
-        bridge_editor.choices(scene, preserve=False)
-        wanted_waters = set(solved['water_ids'])
-        for row in s.bridge_waters:
-            row.selected = row.identity in wanted_waters
-        anchors = list(extra_hub_anchors) + list(solved.get('hub_anchors', ()))
-        if live:
-            if anchors:
-                schedule_hub_sync(scene, region_id, anchors)
-            bpy.ops.building_creator.live_commit(domain='BRIDGE')
-        else:
-            bpy.ops.building_creator.bridge_edit(action='PREVIEW')
+        apply_bridge_plan(scene, region_id, solved, extra_hub_anchors=extra_hub_anchors)
         return {'FINISHED'}
 
     return {'CANCELLED'}
@@ -476,6 +503,136 @@ class BC_OT_confirm_connection_action(bpy.types.Operator):
             return {'CANCELLED'}
 
 
+class BC_OT_bridge_convert_kind(bpy.types.Operator):
+    """Re-lay the selected bridge between its own two landings as a footbridge or a vehicle bridge."""
+
+    bl_idname = 'building_creator.bridge_convert_kind'
+    bl_label = '다리 종류 바꾸기'
+    bl_description = '선택한 다리를 같은 두 지점 사이의 보행교 또는 차량교로 바꿉니다 (Ctrl+Z로 되돌릴 수 있음)'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    kind: EnumProperty(
+        name='바꿀 종류',
+        items=[
+            ('VEHICLE', '차량교', '차가 다니는 다리. 아스팔트 상판·차선·방호벽, 완만한 경사'),
+            ('PEDESTRIAN', '보행교', '사람이 걷는 다리'),
+        ],
+        default='VEHICLE',
+    )
+    bridge_id: StringProperty(default='', options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        from building_creator.application.commands.bridges import propose as bridge_propose
+        from building_creator.application.services.auto_merge import _is_veg_only_block, solve_bridge_conversion
+        from building_creator.blender.adapters.city import load_city
+        from building_creator.blender.adapters.environment import load_environment
+        from building_creator.core.city import CityDocument
+        from building_creator.core.frames import point
+
+        scene = context.scene
+        s = scene.bc_environment
+        env = load_environment(scene)
+        if env is None or env.read_only:
+            self.report({'WARNING'}, '편집 가능한 환경 문서가 필요합니다.')
+            return {'CANCELLED'}
+        if s.busy:
+            self.report({'WARNING'}, '진행 중인 작업이 완료된 뒤 다시 시도하세요.')
+            return {'CANCELLED'}
+        bid = self.bridge_id or s.bridge_id
+        label = '차량교' if self.kind == 'VEHICLE' else '보행교'
+        if self.kind == 'VEHICLE':
+            width, sidewalk = float(s.bridge_draw_vehicle_width), float(s.bridge_draw_vehicle_sidewalk)
+            # If the asked width does not fit this spot, the same bridge is tried narrower:
+            # without sidewalks, then one lane and a half, then a single lane.
+            sizes = [(width, sidewalk)]
+            for size in ((width, 0.0), (4.0, 0.0), (3.0, 0.0)):
+                if size[0] + 2.0 * size[1] < sizes[-1][0] + 2.0 * sizes[-1][1] - 1e-6:
+                    sizes.append(size)
+        else:
+            sizes = [(float(s.bridge_draw_width), 0.0)]
+        bridge = env.data.get('bridges', {}).get(bid)
+        city = load_city(scene)
+        town = city if (city is not None and not city.read_only) else CityDocument().edited(
+            lambda d: d.update(version='1.2.0')
+        )
+
+        def attempt(size):
+            plan = solve_bridge_conversion(env, bid, self.kind, width=size[0], sidewalk=size[1])
+            frame = env.data['frames'][bridge['frame_id']]
+            # Check the change before touching the editor, so a refusal leaves nothing half-entered.
+            check = bridge_propose(
+                env,
+                town,
+                bridge['region_id'],
+                'EDIT',
+                bridge_id=bid,
+                kind=plan['kind'],
+                points=[point(frame, p, inverse=True) for p in (plan['world_start'], plan['world_end'])],
+                water_ids=plan['water_ids'],
+                reset=True,
+                width=plan['width'],
+                sidewalk=plan['sidewalk'],
+                deck_thickness=plan['deck_thickness'],
+                deck_height=plan['deck_height'] - float(frame['origin'][2]),
+                approach_length=plan['approach_length'],
+                pier_spacing=plan['pier_spacing'],
+                pier_size=plan['pier_size'],
+                channel_clearance=plan['channel_clearance'],
+            )
+            reasons = check['report']['reasons']
+            if check['blocked'] and not _is_veg_only_block(reasons):
+                reason = reasons[0] if reasons else '이 자리에는 놓을 수 없습니다.'
+                if '종단 경사' in reason:
+                    reason = (
+                        '두 끝의 높이 차에 비해 다리가 짧아 '
+                        + ('차가 다닐 수 있는 경사(15%)' if self.kind == 'VEHICLE' else '걸을 수 있는 경사')
+                        + '가 나오지 않습니다. 더 긴 자리에 새로 놓으세요.'
+                    )
+                elif '영향 범위가 겹칩니다' in reason:
+                    reason = '넓어진 다리가 옆의 다른 다리와 겹칩니다. 옆 다리와 간격을 두세요.'
+                raise ValueError(reason)
+            return plan
+
+        plan = None
+        first_refusal = ''
+        for size in sizes:
+            try:
+                plan = attempt(size)
+                break
+            except ValueError as exc:
+                first_refusal = first_refusal or str(exc)
+                # Only a matter of room is worth retrying narrower.
+                if not any(k in str(exc) for k in ('폭', '겹칩니다', '경사')):
+                    break
+        if plan is None:
+            message = f'{label}로 바꿀 수 없습니다: {first_refusal}'
+            if len(sizes) > 1 and any(k in first_refusal for k in ('폭', '겹칩니다', '경사')):
+                message += ' (더 좁은 폭으로도 놓을 자리가 없었습니다.)'
+            s.message = message
+            s.bridge_convert_note = bid + '|' + message
+            self.report({'WARNING'}, message)
+            return {'CANCELLED'}
+        try:
+            apply_bridge_plan(scene, bridge['region_id'], plan, bridge_id=bid)
+        except ValueError as exc:
+            message = f'{label}로 바꿀 수 없습니다: {exc}'
+            s.message = message
+            s.bridge_convert_note = bid + '|' + message
+            self.report({'WARNING'}, message)
+            return {'CANCELLED'}
+        note = ''
+        if plan.get('matched_road'):
+            note = f" 도로 끝과 일직선이라 그 도로 폭(차도 {plan['width']:g}m · 보도 {plan['sidewalk']:g}m)에 맞췄습니다."
+        elif self.kind == 'VEHICLE' and (plan['width'], plan['sidewalk']) != sizes[0]:
+            note = (
+                f" 요청한 폭은 이 자리에 맞지 않아 차도 {plan['width']:g}m · 보도 {plan['sidewalk']:g}m로 줄여 놓았습니다."
+            )
+        message = f'다리({bid[-6:]})를 {label}로 바꿨습니다.{note} Ctrl+Z로 되돌릴 수 있습니다.'
+        s.bridge_convert_note = bid + '|' + message
+        self.report({'INFO'}, message)
+        return {'FINISHED'}
+
+
 class BC_OT_delete_infra_entity(bpy.types.Operator):
     """Safely delete a selected or clicked road, bridge, or Connection Hub with full Undo support."""
 
@@ -562,4 +719,9 @@ class BC_OT_delete_infra_entity(bpy.types.Operator):
             return {'CANCELLED'}
 
 
-CLASSES = (BC_OT_connection_hub_edit, BC_OT_confirm_connection_action, BC_OT_delete_infra_entity)
+CLASSES = (
+    BC_OT_connection_hub_edit,
+    BC_OT_confirm_connection_action,
+    BC_OT_bridge_convert_kind,
+    BC_OT_delete_infra_entity,
+)

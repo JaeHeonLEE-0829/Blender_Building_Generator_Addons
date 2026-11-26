@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -12,9 +13,15 @@ from building_creator.application.commands.connection_hubs import (
     propose_remove_entity,
     propose_sync_hub_at_point,
     prune_lonely_hubs,
+    refresh_hub_ports,
 )
 from building_creator.application.commands.roads import propose as road_propose
-from building_creator.application.services.auto_merge import build_snap_cache, preview_hover_snap, solve_bridge_plan
+from building_creator.application.services.auto_merge import (
+    build_snap_cache,
+    preview_hover_snap,
+    solve_bridge_conversion,
+    solve_bridge_plan,
+)
 from building_creator.core.bridges import deck_joint, deck_joints, deck_openings, validate_record
 from building_creator.core.city import CityDocument
 from building_creator.core.connection_hubs import detect_occupied_connections, discover_ports_around
@@ -306,6 +313,138 @@ class VehicleBridgeTests(PlainScene):
         heights = sorted({round(v[2], 3) for v in mesh['vertices'] if v[2] > 0.0})
         # Landing pad at sidewalk height, and the driveway's lower edge just above the carriageway.
         self.assertEqual([0.582, 0.722], heights)
+
+
+class BridgeConversionTests(PlainScene):
+    def relay(self, env, plan):
+        """Apply a conversion plan the way the operator does: the same bridge, re-laid."""
+        local = [point(self.frame, p, inverse=True) for p in (plan['world_start'], plan['world_end'])]
+        return bridge_propose(
+            env, self.city, self.rid, 'EDIT', bridge_id=plan['bridge_id'], kind=plan['kind'], points=local,
+            water_ids=plan['water_ids'], reset=True, width=plan['width'], sidewalk=plan['sidewalk'],
+            deck_thickness=plan['deck_thickness'], deck_height=plan['deck_height'] - self.frame['origin'][2],
+            approach_length=plan['approach_length'], pier_spacing=plan['pier_spacing'], pier_size=plan['pier_size'],
+            channel_clearance=plan['channel_clearance'],
+        )
+
+    def test_footbridge_becomes_a_vehicle_bridge_between_the_same_landings_and_back(self):
+        first = self.solve(self.with_road, (-20.0, -41.4, 0.5), (-20.0, -60.0, 0.5), preferred_width=2.0)
+        env = self.commit(self.with_road, first)['environment']
+        bridge_id = next(iter(env.data['bridges']))
+
+        plan = solve_bridge_conversion(env, bridge_id, 'VEHICLE', width=6.0, sidewalk=1.0)
+        self.assertEqual(('VEHICLE', 6.0, 1.0, bridge_id), (plan['kind'], plan['width'], plan['sidewalk'], plan['bridge_id']))
+        # Still on the same road's sidewalk, at the spot the footbridge left it.
+        self.assertAlmostEqual(0.71, plan['world_start'][2], places=4)
+        self.assertLess(abs(plan['world_start'][0] + 20.0), 0.5)
+        self.assertLess(abs(plan['world_end'][1] + 60.0), 0.5)
+        converted = self.relay(env, plan)
+        self.assertFalse(converted['blocked'], converted['report']['reasons'])
+        bridges = converted['environment'].data['bridges']
+        self.assertEqual([bridge_id], list(bridges))
+        self.assertEqual(('VEHICLE', '1.1.0', 6.0, 1.0), tuple(bridges[bridge_id][k] for k in ('kind', 'bridge_version', 'width', 'sidewalk')))
+        deck = next(
+            e for key, e in self.parts(EnvironmentGenerator().generate(converted['environment']), bridge_id).items() if key.startswith('DECK')
+        ).payload['geometry']
+        self.assertIn('asphalt', deck['materials'])
+
+        back = solve_bridge_conversion(converted['environment'], bridge_id, 'PEDESTRIAN', width=2.0)
+        restored = self.relay(converted['environment'], back)
+        self.assertFalse(restored['blocked'], restored['report']['reasons'])
+        bridge = restored['environment'].data['bridges'][bridge_id]
+        self.assertEqual(('PEDESTRIAN', '1.0.0', 2.0, 0.0), tuple(bridge[k] for k in ('kind', 'bridge_version', 'width', 'sidewalk')))
+
+    def test_conversion_says_why_it_cannot_be_done(self):
+        with self.assertRaisesRegex(ValueError, '먼저 선택'):
+            solve_bridge_conversion(self.with_host, 'brdg_missing', 'VEHICLE')
+        with self.assertRaisesRegex(ValueError, '이미 보행교'):
+            solve_bridge_conversion(self.with_host, self.host['bridge_id'], 'PEDESTRIAN')
+        bound = SimpleNamespace(data={'bridges': {'brdg_road': {'kind': 'ROAD'}}})
+        with self.assertRaisesRegex(ValueError, '도로교는 종류를 바꿀 수 없습니다'):
+            solve_bridge_conversion(bound, 'brdg_road', 'VEHICLE')
+        # A bridge that carries another keeps its deck as it is.
+        top = self.host['deck_height']
+        joined = self.commit(self.with_host, self.solve(self.with_host, (-26.0, -62.0, 0.5), (-26.0, -48.2, top), preferred_width=2.0))
+        with self.assertRaisesRegex(ValueError, '붙어 있습니다. ① 붙어 있는 다리를 먼저 삭제'):
+            solve_bridge_conversion(joined['environment'], self.host['bridge_id'], 'VEHICLE')
+
+    def test_conversion_keeps_the_bridge_on_its_own_line_or_refuses(self):
+        # A footbridge leaving the road at a strong angle.
+        first = self.solve(self.with_road, (-20.0, -41.4, 0.5), (-8.0, -49.0, 0.5), preferred_width=2.0)
+        env = self.commit(self.with_road, first)['environment']
+        bridge_id = next(iter(env.data['bridges']))
+        (ax, ay, _az), (bx, by, _bz) = first['world_start'], first['world_end']
+        length = math.hypot(bx - ax, by - ay)
+
+        def off_line(p):
+            return abs((bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)) / length
+
+        narrow = solve_bridge_conversion(env, bridge_id, 'VEHICLE', width=3.0, sidewalk=0.0)
+        # The wider deck stops further from the curb, but along the same line and still on the road.
+        self.assertLess(off_line(narrow['world_start']), 0.2)
+        self.assertLess(off_line(narrow['world_end']), 0.2)
+        self.assertAlmostEqual(0.71, narrow['world_start'][2], places=4)
+        # A deck too wide for that angle would end up a stub far from the road: refused, with the way out.
+        with self.assertRaisesRegex(ValueError, '폭을 줄여 다시 시도하세요'):
+            solve_bridge_conversion(env, bridge_id, 'VEHICLE', width=8.0, sidewalk=2.0)
+
+    def test_hubs_reread_a_relaid_bridge_and_each_end_belongs_to_one_hub(self):
+        first = self.solve(self.with_road, (-20.0, -41.4, 0.5), (-20.0, -60.0, 0.5), preferred_width=2.0)
+        env = self.commit(self.with_road, first)['environment']
+        bridge_id = next(iter(env.data['bridges']))
+        joint = propose_sync_hub_at_point(env, self.city, self.rid, first['hub_anchors'][0])
+        env = joint['environment']
+        self.assertEqual([], refresh_hub_ports(env)['changed_hub_ids'])
+        self.assertIs(env, refresh_hub_ports(env)['environment'])
+
+        converted = self.relay(env, solve_bridge_conversion(env, bridge_id, 'VEHICLE', width=6.0, sidewalk=1.0))['environment']
+        # The bridge changed behind the hub's back: its record still describes a 2 m footbridge.
+        stale = next(p for p in converted.data['connection_hubs'][joint['hub_id']]['ports'] if p['target_kind'] == 'BRIDGE')
+        self.assertEqual((2.0, None), (stale['width'], stale.get('paved')))
+        refreshed = refresh_hub_ports(converted)
+        self.assertEqual([joint['hub_id']], refreshed['changed_hub_ids'])
+        port = next(p for p in refreshed['environment'].data['connection_hubs'][joint['hub_id']]['ports'] if p['target_kind'] == 'BRIDGE')
+        self.assertEqual((6.0, 1.0, True), (port['width'], port['sidewalk'], port['paved']))
+
+        # A second hub further along the same road also reaches that landing. Only the nearer
+        # hub keeps it; the other is left with the road alone and goes.
+        other = propose_sync_hub_at_point(refreshed['environment'], self.city, self.rid, (-15.0, -41.0, 0.6))
+        self.assertTrue(other['created'])
+        self.assertIn(bridge_id, {p['target_id'] for p in other['hub']['ports']})
+        settled = refresh_hub_ports(other['environment'])
+        owners = [
+            hid for hid, hub in settled['environment'].data['connection_hubs'].items()
+            if any(p['target_id'] == bridge_id for p in hub['ports'])
+        ]
+        self.assertEqual([joint['hub_id']], owners)
+        self.assertEqual([other['hub_id']], prune_lonely_hubs(settled['environment'])['pruned_hub_ids'])
+
+    def test_vehicle_conversion_in_line_with_a_road_end_takes_that_roads_width(self):
+        first = self.solve(self.with_road, (10.3, -38.0, 0.56), (40.0, -37.0, 0.5), preferred_width=2.0)
+        env = self.commit(self.with_road, first)['environment']
+        bridge_id = next(iter(env.data['bridges']))
+        plan = solve_bridge_conversion(env, bridge_id, 'VEHICLE', width=6.0, sidewalk=0.0)
+        self.assertEqual((4.0, 1.0), (plan['width'], plan['sidewalk']))
+        self.assertAlmostEqual(0.56, plan['world_start'][2], places=4)
+        self.assertFalse(self.relay(env, plan)['blocked'])
+
+    def test_vehicle_bridge_between_roads_at_different_heights_runs_through_without_a_hump(self):
+        env = self.plain
+        for y, z in ((-38.0, 3.0), (-56.0, 2.2)):
+            road = road_propose(env, self.city, '', self.rid, 'CREATE', position=[-44.0, y, z], end_position=[10.0, y, z], width=4.0, sidewalk=1.0)
+            self.assertFalse(road['blocked'], road['report']['reasons'])
+            env = road['environment']
+        plan = self.solve(env, (-20.0, -41.4, 0.5), (-20.0, -52.6, 0.5), preferred_width=6.0, kind='VEHICLE', sidewalk=1.0)
+        high, low = plan['world_start'][2], plan['world_end'][2]
+        self.assertAlmostEqual(3.15, high, places=4)
+        self.assertAlmostEqual(2.35, low, places=4)
+        # Too short to climb over the higher road and come back down at a drivable grade;
+        # the deck sits between the two roads instead.
+        self.assertLessEqual(plan['deck_height'], high + 1e-6)
+        self.assertGreaterEqual(plan['deck_height'], low - 1e-6)
+        for landing in (high, low):
+            self.assertLessEqual(abs(plan['deck_height'] - landing) / plan['approach_length'], 0.15)
+        self.assertFalse(self.commit(env, plan)['blocked'])
 
 
 class RoadsideJointTests(PlainScene):

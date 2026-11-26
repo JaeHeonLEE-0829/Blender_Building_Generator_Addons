@@ -799,8 +799,11 @@ if bpy is not None:
             self._hover = self._raycast_ground(context, event, fallback_z=fb_z)
             if self.mode in ('ROAD_DRAW', 'BRIDGE_DRAW'):
                 s = self._scene.bc_environment
-                w = float(getattr(s, 'road_edit_width', 4.0)) if self.mode == 'ROAD_DRAW' else max(2.0, float(getattr(s, 'bridge_width', 2.4)))
-                sw = float(getattr(s, 'road_edit_sidewalk', 0.0)) if self.mode == 'ROAD_DRAW' else 0.0
+                if self.mode == 'ROAD_DRAW':
+                    w, sw = float(getattr(s, 'road_edit_width', 4.0)), float(getattr(s, 'road_edit_sidewalk', 0.0))
+                else:
+                    from building_creator.operators.connection_hubs import next_bridge_request
+                    _kind, w, sw = next_bridge_request(s)
                 self._hover_snap = preview_hover_snap(
                     self._snap_cache,
                     self.mode,
@@ -1246,7 +1249,9 @@ if bpy is not None:
                             if snap_kind == 'OCCUPIED'
                             else amber_lines
                         ) if (dist >= 4.5 or is_short_ext) else warn_lines
-                        bw = max(2.0, float(getattr(self._scene.bc_environment, 'bridge_width', 2.4)))
+                        from building_creator.operators.connection_hubs import next_bridge_request
+                        _kind, bw, bsw = next_bridge_request(self._scene.bc_environment)
+                        bw += 2.0 * bsw
                         ramp_r = min(0.25, max(0.12, 2.0 / max(dist, 0.1)))
                         deck_z = max(float(self._pt_a.z), float(self._hover.z)) + min(1.8, max(0.6, dist * 0.03))
                         p0 = (float(self._pt_a.x), float(self._pt_a.y), float(self._pt_a.z))

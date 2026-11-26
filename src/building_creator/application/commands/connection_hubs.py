@@ -305,6 +305,7 @@ def propose_auto_hubs_for_seams(
         cur_env = res['environment']
         updated_ids.append(hid)
 
+    cur_env = refresh_hub_ports(cur_env)['environment']
     pruned = prune_lonely_hubs(cur_env)
     cur_env = pruned['environment']
     updated_ids = [hid for hid in updated_ids if hid not in pruned['pruned_hub_ids']]
@@ -338,6 +339,13 @@ def propose_auto_hubs_for_seams(
             elif res['hub_id'] not in updated_ids:
                 updated_ids.append(res['hub_id'])
 
+    # New hubs may have picked up an end a neighbour already serves: settle each end on one hub.
+    cur_env = refresh_hub_ports(cur_env)['environment']
+    late = prune_lonely_hubs(cur_env)
+    cur_env = late['environment']
+    pruned = {'pruned_hub_ids': pruned['pruned_hub_ids'] + late['pruned_hub_ids']}
+    created_ids = [hid for hid in created_ids if hid not in late['pruned_hub_ids']]
+    updated_ids = [hid for hid in updated_ids if hid not in late['pruned_hub_ids']]
     return {
         'blocked': False,
         'environment': cur_env,
@@ -361,6 +369,52 @@ def _prune_orphaned_hubs(data: dict) -> list[str]:
             hubs.pop(hid, None)
             pruned.append(hid)
     return pruned
+
+
+def refresh_hub_ports(environment: EnvironmentDocument) -> dict:
+    """Re-read what every automatic hub joins, after a road or bridge was moved, re-laid or widened.
+
+    A hub remembers where each branch met it. Left alone, a hub beside a re-laid bridge keeps
+    paving the old landing while a second hub is built at the new one. Each bridge or road end
+    is served by one hub only, the nearest, so two hubs on the same road never pave it twice.
+    """
+    d = environment.to_dict()
+    hubs = d.get('connection_hubs', {})
+    before = {hid: (deepcopy(hub.get('ports')), list(hub.get('center', ()))) for hid, hub in hubs.items()}
+    _prune_dangling_hub_ports(d)
+    fresh: dict[str, list[dict]] = {}
+    for hid, hub in sorted(hubs.items()):
+        if hub.get('locked') or hub.get('detached'):
+            continue
+        fresh[hid] = discover_ports_around(d, hub['region_id'], hub['center'], hub['radius'])
+    owner: dict[tuple, tuple[float, str]] = {}
+    for hid, ports in fresh.items():
+        cx, cy = hubs[hid]['center'][0], hubs[hid]['center'][1]
+        for port in ports:
+            if port['target_end'] not in ('START', 'END'):
+                continue
+            key = (port['target_kind'], port['target_id'], port['target_end'])
+            reach = math.hypot(port['point'][0] - cx, port['point'][1] - cy)
+            if key not in owner or (reach, hid) < owner[key]:
+                owner[key] = (reach, hid)
+    changed: list[str] = []
+    for hid, ports in fresh.items():
+        hub = hubs[hid]
+        kept = [
+            port for port in ports
+            if port['target_end'] not in ('START', 'END')
+            or owner[(port['target_kind'], port['target_id'], port['target_end'])][1] == hid
+        ]
+        center = [hub['center'][0], hub['center'][1], compute_hub_center_z(kept, hub['center'][2])]
+        hub['ports'] = kept
+        hub['center'] = center
+    for hid, hub in hubs.items():
+        if (hub.get('ports'), list(hub.get('center', ()))) != before[hid]:
+            changed.append(hid)
+    if not changed:
+        return {'environment': environment, 'changed_hub_ids': []}
+    d['revision'] = int(d.get('revision', 0)) + 1
+    return {'environment': EnvironmentDocument(d), 'changed_hub_ids': changed}
 
 
 def prune_lonely_hubs(environment: EnvironmentDocument) -> dict:

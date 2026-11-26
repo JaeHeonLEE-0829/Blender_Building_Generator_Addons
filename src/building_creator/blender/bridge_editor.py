@@ -56,6 +56,9 @@ def capture(scene):
     for prefix in ('bridge_road_a','bridge_road_b'):
         rid=getattr(s,prefix+'_id');road=env.data['roads'].get(rid);end=getattr(s,prefix+'_end');refs.append({'road_id':rid,'point_id':road['point_ids'][0 if end=='START' else -1] if road and road.get('point_ids') else ''})
     request['road_endpoints']=refs if s.bridge_kind=='ROAD' else []
+    # The whole footbridge deck is walkway. The guided card hides the sidewalk field for it,
+    # so a value left over from another bridge must not block the edit.
+    if s.bridge_kind=='PEDESTRIAN':request['bridge_sidewalk']=0.
     loaded=_loaded.get(scene.as_pointer())
     if loaded and loaded['raw']==signature and loaded['record']['bridge_id']==s.bridge_id:
         b,display=loaded['record'],loaded['display']

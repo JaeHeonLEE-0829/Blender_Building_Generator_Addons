@@ -17,7 +17,7 @@ def items(s,category):
     if env:
         for identity,record in sorted(env.data.get(category,{}).items()):
             if record.get('region_id')!=s.region:continue
-            p=record['points'][0];q=record['points'][-1];label={'ROAD':'도로교','VEHICLE':'차량교'}.get(record.get('kind'),'보행교') if category=='bridges' else '도로'
+            p=record['points'][0];q=record['points'][-1];label=KIND_LABELS.get(record.get('kind'),'보행교') if category=='bridges' else '도로'
             label+=' ('+', '.join(format(v,'.1f') for v in p[:2])+') → ('+', '.join(format(v,'.1f') for v in q[:2])+') · '+identity[-6:]
             result.append((identity,label,identity))
     return [_strings.setdefault(row,row) for row in result]
@@ -29,18 +29,17 @@ def selector(field,category,label):
     return EnumProperty(name=label,items=lambda s,c:items(s,category),get=get,set=set)
 
 
-def _draw_kind_changed(s,context):
-    """Start each kind from a sensible deck: a footbridge is narrow, a road bridge has two lanes."""
-    if s.bridge_draw_kind=='VEHICLE':
-        if s.bridge_width<5.:s.bridge_width=6.
-        if s.bridge_sidewalk==0.:s.bridge_sidewalk=1.
-    else:
-        if s.bridge_width>4.:s.bridge_width=2.4
-        s.bridge_sidewalk=0.
+KIND_LABELS={'PEDESTRIAN':'보행교','VEHICLE':'차량교','ROAD':'도로교'}
 
 
 PROPERTIES={
-    'bridge_draw_kind':EnumProperty(name='놓을 다리 종류',items=[('PEDESTRIAN','보행교','사람이 걷는 다리. 계단 없이 어디든 놓습니다'),('VEHICLE','차량교','차가 다니는 다리(연도교·연륙교). 아스팔트 상판·차선·방호벽, 완만한 경사')],default='PEDESTRIAN',update=_draw_kind_changed),
+    # The next bridge to place. Kept apart from the bridge_* fields, which edit the selected bridge.
+    'bridge_draw_kind':EnumProperty(name='새로 놓을 다리 종류',items=[('PEDESTRIAN','보행교','사람이 걷는 다리. 계단 없이 어디든 놓습니다'),('VEHICLE','차량교','차가 다니는 다리(연도교·연륙교). 아스팔트 상판·차선·방호벽, 완만한 경사')],default='PEDESTRIAN'),
+    'bridge_draw_width':FloatProperty(name='보행교 폭 (m)',default=2.4,min=1.2,max=16.),
+    'bridge_draw_vehicle_width':FloatProperty(name='차량교 차도 폭 (m)',default=6.,min=3.,max=16.),
+    'bridge_draw_vehicle_sidewalk':FloatProperty(name='차량교 양쪽 보도 폭 (m)',default=1.,min=0.,max=3.),
+    # What the last kind change did (or why it could not), shown under the button until the next one.
+    'bridge_convert_note':StringProperty(options={'HIDDEN','SKIP_SAVE'}),
     'bridge_action':EnumProperty(name='교량 작업',items=[('CREATE','교량 추가','지형을 평탄화하지 않고 새 교량 생성'),('EDIT','기존 교량 편집','경로·상판·폭·교각·난간·진입 편집'),('REMOVE','교량 삭제','잠금·미지 참조·부착물 보존'),('RESET_FOUNDATIONS','기초 재설정','현재 실제 하상·지면과 명시적 매입 깊이로 재설정'),('LOCK','교량 잠금','기존 형상·참조 보호'),('UNLOCK','교량 잠금 해제','선택한 자기 잠금만 해제')]),
     'bridge_id':StringProperty(options={'HIDDEN'}),'bridge':selector('bridge_id','bridges','기존 교량'),
     'bridge_kind':EnumProperty(name='교량 종류',items=[('PEDESTRIAN','보행교','두 명시적 지면 진입점'),('VEHICLE','차량교','두 명시적 진입점 사이의 차도 상판(연도교·연륙교)'),('ROAD','도로교','같은 구역의 정렬된 두 기존 도로 끝점')]),

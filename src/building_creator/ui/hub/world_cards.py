@@ -7,7 +7,7 @@ No Blender properties or authoritative documents are mutated during draw().
 from __future__ import annotations
 
 from building_creator.blender.display_environment import load_environment
-from building_creator.ui.hub.contracts import DraftStatus, SelectionContext
+from building_creator.ui.hub.contracts import DraftStatus, SelectionContext, wrap_text
 
 
 def _draw_detail_toggle(layout, settings, ko: bool) -> bool:
@@ -29,12 +29,56 @@ def _draw_detail_toggle(layout, settings, ko: bool) -> bool:
 
 def _draw_bridge_kind_choice(layout, s, ko: bool) -> None:
     """Which bridge the next two clicks place: a footbridge or a road-carrying bridge."""
+    layout.label(text='새로 놓을 다리 종류' if ko else 'Next bridge to place', icon='ADD')
     row = layout.row(align=True)
     row.prop(s, 'bridge_draw_kind', expand=True)
     size = layout.row(align=True)
-    size.prop(s, 'bridge_width', text='다리 폭 (m)' if ko else 'Width (m)')
     if s.bridge_draw_kind == 'VEHICLE':
-        size.prop(s, 'bridge_sidewalk', text='보도 폭 (m)' if ko else 'Sidewalk (m)')
+        size.prop(s, 'bridge_draw_vehicle_width', text='차도 폭 (m)' if ko else 'Roadway (m)')
+        size.prop(s, 'bridge_draw_vehicle_sidewalk', text='보도 폭 (m)' if ko else 'Sidewalk (m)')
+    else:
+        size.prop(s, 'bridge_draw_width', text='다리 폭 (m)' if ko else 'Width (m)')
+
+
+def _draw_bridge_convert(layout, env, s, ko: bool, width: int = 280) -> None:
+    """One-click change of the selected bridge's kind, labelled with what it is now."""
+    bridge = env.data.get('bridges', {}).get(s.bridge_id) if env is not None else None
+    if bridge is None:
+        return
+    names = {'PEDESTRIAN': ('보행교', 'footbridge'), 'VEHICLE': ('차량교', 'vehicle bridge'), 'ROAD': ('도로교', 'road bridge')}
+    now_ko, now_en = names.get(bridge.get('kind'), names['PEDESTRIAN'])
+    box = layout.box()
+    box.label(
+        text=f'선택한 다리: {now_ko} · {s.bridge_id[-6:]}' if ko else f'Selected bridge: {now_en}',
+        icon='MOD_BUILD',
+    )
+    if bridge.get('kind') == 'ROAD':
+        box.label(
+            text='두 도로 끝에 결합된 도로교는 종류를 바꿀 수 없습니다.' if ko else 'A bound road bridge cannot change kind.',
+            icon='INFO',
+        )
+        return
+    target = 'PEDESTRIAN' if bridge.get('kind') == 'VEHICLE' else 'VEHICLE'
+    row = box.row(align=True)
+    row.scale_y = 1.35
+    op = row.operator(
+        'building_creator.bridge_convert_kind',
+        text=('이 다리를 차량교로 바꾸기' if target == 'VEHICLE' else '이 다리를 보행교로 바꾸기')
+        if ko else ('Convert to Vehicle Bridge' if target == 'VEHICLE' else 'Convert to Footbridge'),
+        icon='FILE_REFRESH',
+    )
+    op.kind = target
+    op.bridge_id = s.bridge_id
+    size = box.row(align=True)
+    if target == 'VEHICLE':
+        size.prop(s, 'bridge_draw_vehicle_width', text='바꿀 차도 폭 (m)' if ko else 'Roadway (m)')
+        size.prop(s, 'bridge_draw_vehicle_sidewalk', text='보도 폭 (m)' if ko else 'Sidewalk (m)')
+    else:
+        size.prop(s, 'bridge_draw_width', text='바꿀 다리 폭 (m)' if ko else 'Width (m)')
+    # What the last change of this bridge did, or why it could not be done.
+    noted, _sep, note = s.bridge_convert_note.partition('|')
+    if note and noted == s.bridge_id:
+        wrap_text(box, note, width)
 
 
 def _draw_smart_fixes(layout, selection: SelectionContext | None, ko: bool) -> None:
@@ -702,7 +746,11 @@ def _draw_connection_hub_card(layout, env, s, settings, ko: bool) -> None:
     ).action = 'AUTO_SEAMS'
 
 
-def _draw_bridge_card(layout, s, settings, ko: bool) -> None:
+def _draw_bridge_card(layout, env, s, settings, ko: bool, width: int = 280) -> None:
+    # What the selected bridge is and the one button that changes it come first; placing a
+    # new bridge is a separate box, so its kind choice is not mistaken for this bridge's.
+    if s.bridge_action != 'CREATE':
+        _draw_bridge_convert(layout, env, s, ko, width)
     pick_box = layout.box()
     _draw_bridge_kind_choice(pick_box, s, ko)
     pick_row = pick_box.row(align=True)
@@ -767,8 +815,12 @@ def _draw_bridge_card(layout, s, settings, ko: bool) -> None:
         if s.bridge_action == 'CREATE':
             box.prop(s, 'bridge_kind', expand=True)
         w_row = box.row(align=True)
-        w_row.prop(s, 'bridge_width', text='통과 폭 (m)' if ko else 'Width (m)')
-        w_row.prop(s, 'bridge_sidewalk', text='보도 폭 (m)' if ko else 'Sidewalk (m)')
+        if s.bridge_kind == 'PEDESTRIAN':
+            # The whole footbridge deck is walkway; it has no separate sidewalk to set.
+            w_row.prop(s, 'bridge_width', text='다리 폭 (m)' if ko else 'Width (m)')
+        else:
+            w_row.prop(s, 'bridge_width', text='차도 폭 (m)' if ko else 'Roadway (m)')
+            w_row.prop(s, 'bridge_sidewalk', text='보도 폭 (m)' if ko else 'Sidewalk (m)')
         box.prop(
             s,
             'bridge_deck_height',
@@ -1723,7 +1775,7 @@ def draw_world_card(
     elif kind == 'CROSSING':
         _draw_crossing_card(col, s, settings, ko)
     elif kind == 'BRIDGE':
-        _draw_bridge_card(col, s, settings, ko)
+        _draw_bridge_card(col, env, s, settings, ko, context.region.width if context.region else 280)
     elif kind == 'CONNECTION_HUB':
         _draw_connection_hub_card(col, env, s, settings, ko)
     elif kind == 'PARCEL':

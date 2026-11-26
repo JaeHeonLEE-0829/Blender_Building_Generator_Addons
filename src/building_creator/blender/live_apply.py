@@ -19,12 +19,16 @@ _PENDING_COMMITS: dict[int, dict] = {}
 _PENDING_HUB_ANCHORS: dict[int, tuple[str, list[tuple[float, float, float]]]] = {}
 
 
-def schedule_hub_sync(scene, region_id: str, anchors) -> None:
-    """Attach 3D Connection Hubs automatically as soon as the current `live_commit` finishes."""
-    if scene is None or not region_id or not anchors:
+def schedule_hub_sync(scene, region_id: str, anchors, *, refresh: bool = False) -> None:
+    """Attach 3D Connection Hubs automatically as soon as the current `live_commit` finishes.
+
+    `refresh` asks for the sync even without a new joint: an existing road or bridge was
+    re-laid, so the hubs that already join it must re-read where it now meets them.
+    """
+    if scene is None or not region_id or not (anchors or refresh):
         return
     pts = [(float(p[0]), float(p[1]), float(p[2])) for p in anchors]
-    if pts:
+    if pts or refresh:
         _PENDING_HUB_ANCHORS[scene.as_pointer()] = (str(region_id), pts)
 
 
