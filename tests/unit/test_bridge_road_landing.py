@@ -27,6 +27,10 @@ class RoadLandingHeightTests(unittest.TestCase):
         # 1.1 m half road + oblique toe centre 0.8 m out, halfway along the road.
         self.assertAlmostEqual(10.0, road_landing_height(data, BRIDGE, [10.0, -1.9, 0.0]), places=6)
 
+    def test_toe_touching_a_road_with_sidewalk_takes_the_sidewalk_top(self):
+        data = {'roads': {'road_a': road([[0.0, 0.0, 9.0], [20.0, 0.0, 9.0]], width=4.0, sidewalk=1.0)}}
+        self.assertAlmostEqual(9.15, road_landing_height(data, BRIDGE, [10.0, -4.0, 0.0]), places=6)
+
     def test_landing_away_from_any_road_stays_on_the_ground(self):
         data = {'roads': {'road_a': road([[0.0, 0.0, 9.0], [20.0, 0.0, 11.0]])}}
         self.assertIsNone(road_landing_height(data, BRIDGE, [10.0, -4.0, 0.0]))
@@ -81,7 +85,8 @@ class LevelLandingHubTests(unittest.TestCase):
             'radius': 1.9, 'style': 'PLAZA', 'material': 'asphalt', 'ports': ports, 'locked': False, 'extensions': {},
         }
         mesh = hub_geometry(data, hub)
-        self.assertGreater(len(mesh['faces']), 100)
+        self.assertEqual({'sidewalk', 'retaining'}, set(mesh['materials']))
+        self.assertLessEqual(len(mesh['faces']), 12)
         # A hub stands on the ground. Carrying 'ground_id' would make every surface reader
         # sample its curbs and posts as terrain and fail later road edits beneath it.
         self.assertNotIn('ground_id', mesh)

@@ -448,6 +448,42 @@ def geometry(data: dict, hub: dict) -> dict:
 
     mb = _MeshBuilder()
 
+    # A level bridge meeting the side of a through road needs no plaza. A disc on
+    # the carriageway with curbs, gate posts and rails only clutters the shoulder;
+    # the joint is a plain landing pad from the road edge to the bridge toe.
+    through = [p for p in ports if p['target_end'] in ('INTERIOR_A', 'INTERIOR_B')]
+    bridge_ports = [p for p in ports if p['target_kind'] == 'BRIDGE']
+    if (
+        len(through) >= 2
+        and bridge_ports
+        and len(through) + len(bridge_ports) == len(ports)
+        and all(abs(float(p.get('anchor_z', p['point'][2])) - cz) <= 0.30 for p in bridge_ports)
+    ):
+        tx, ty = float(through[0]['direction'][0]), float(through[0]['direction'][1])
+        tlen = math.hypot(tx, ty) or 1.0
+        tx, ty = tx / tlen, ty / tlen
+        half_road = float(through[0]['width']) * 0.5 + float(through[0].get('sidewalk', 0.0))
+        for port in bridge_ports:
+            px, py, pz = (float(v) for v in port['point'])
+            ux, uy = float(port['direction'][0]), float(port['direction'][1])
+            ulen = math.hypot(ux, uy) or 1.0
+            ux, uy = ux / ulen, uy / ulen
+            side = (px - cx) * (-ty) + (py - cy) * tx
+            sign = 1.0 if side >= 0.0 else -1.0
+            nx, ny = -ty * sign, tx * sign
+            half_port = max(0.65, float(port['width']) * 0.5 + float(port.get('sidewalk', 0.0)))
+            along_road = abs(ux * tx + uy * ty)
+            across_road = max(0.5, abs(ux * nx + uy * ny))
+            # From 25 cm inside the road edge out to the far corner of the slanted bridge end.
+            inward = max(0.0, abs(side) - half_road) + 0.25
+            outward = half_port * along_road + 0.10
+            start = (px - nx * inward, py - ny * inward)
+            end = (px + nx * outward, py + ny * outward)
+            half = min(half_port * 2.0, half_port / across_road) + 0.10
+            top = pz + 0.012
+            mb.add_tapered_prism(start, end, half, half, base_z, top, base_z, top, top_role='sidewalk', side_role='retaining')
+        return mb.build(hub_id=hid, style=style, region_id=rid, ground_id=gid)
+
     # 1. Main circular/24-gon paved deck + deep stone retaining foundation skirt
     top_center = mb.add_vert(cx, cy, cz_deck)
     bot_center = mb.add_vert(cx, cy, base_z)

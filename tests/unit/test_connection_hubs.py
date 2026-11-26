@@ -82,10 +82,11 @@ class ConnectionHubTests(unittest.TestCase):
         # Verify pure 3D geometry builds cleanly with deep retaining foundation & railings
         mesh = hub_geometry(env.data, hub)
         self.assertEqual('ENV_MESH', mesh['kind'])
-        self.assertGreater(len(mesh['vertices']), 80)
-        self.assertGreater(len(mesh['faces']), 60)
-        self.assertIn('retaining', mesh['materials'])
-        self.assertIn('curb', mesh['materials'])
+        # A level bridge beside a through road is joined by a plain landing pad on a deep
+        # retaining base, not a plaza disc with curbs, gate posts and rails on the shoulder.
+        self.assertGreaterEqual(len(mesh['vertices']), 8)
+        self.assertGreaterEqual(len(mesh['faces']), 6)
+        self.assertEqual({'sidewalk', 'retaining'}, set(mesh['materials']))
         # The landing beside the contour road now meets the road surface, so the hub
         # joins it level: no elevation steps, and no stub railing doubling the bridge's own.
         bridge_port = next(p for p in hub['ports'] if p['target_kind'] == 'BRIDGE')
