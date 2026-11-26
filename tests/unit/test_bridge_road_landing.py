@@ -31,6 +31,12 @@ class RoadLandingHeightTests(unittest.TestCase):
         data = {'roads': {'road_a': road([[0.0, 0.0, 9.0], [20.0, 0.0, 9.0]], width=4.0, sidewalk=1.0)}}
         self.assertAlmostEqual(9.15, road_landing_height(data, BRIDGE, [10.0, -4.0, 0.0]), places=6)
 
+    def test_toe_in_line_with_the_road_end_meets_the_carriageway_not_the_sidewalk(self):
+        data = {'roads': {'road_a': road([[0.0, 0.0, 9.0], [20.0, 0.0, 9.0]], width=4.0, sidewalk=1.0)}}
+        self.assertAlmostEqual(9.0, road_landing_height(data, BRIDGE, [21.0, 0.5, 0.0]), places=6)
+        # Off to the side of the same end it meets the sidewalk corner.
+        self.assertAlmostEqual(9.15, road_landing_height(data, BRIDGE, [20.5, 2.6, 0.0]), places=6)
+
     def test_landing_away_from_any_road_stays_on_the_ground(self):
         data = {'roads': {'road_a': road([[0.0, 0.0, 9.0], [20.0, 0.0, 11.0]])}}
         self.assertIsNone(road_landing_height(data, BRIDGE, [10.0, -4.0, 0.0]))

@@ -154,7 +154,11 @@ def _road_surface_z_at(env_data: dict, physical_gid: str, to_local, pt: Sequence
         for pa, pb in zip(lpts, lpts[1:]):
             d, t, _qx, _qy = _project_seg_2d(float(pt[0]), float(pt[1]), pa, pb)
             if d <= r_half + reach and (best is None or d - r_half < best[0]):
-                best = (d - r_half, pa[2] + t * (pb[2] - pa[2]) + (0.15 if walk > 0.0 else 0.0))
+                seg = math.hypot(pb[0] - pa[0], pb[1] - pa[1]) or 1.0
+                lateral = abs((pb[0] - pa[0]) * (float(pt[1]) - pa[1]) - (pb[1] - pa[1]) * (float(pt[0]) - pa[0])) / seg
+                # In line with the road's end the toe meets the carriageway, not the raised sidewalk.
+                on_sidewalk = walk > 0.0 and lateral > float(r.get('width', 4.0)) * 0.5
+                best = (d - r_half, pa[2] + t * (pb[2] - pa[2]) + (0.15 if on_sidewalk else 0.0))
     return None if best is None else best[1]
 
 

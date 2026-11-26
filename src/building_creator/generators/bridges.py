@@ -47,7 +47,8 @@ def road_landing_height(data,bridge,point):
     The soil beside a road on an embankment can be a metre below the carriageway
     within the width of the toe. A landing that touches the road therefore meets
     the road surface; everywhere else it still rests on the actual ground. Beside a
-    road with a sidewalk that surface is the sidewalk top, 15 cm above the carriageway.
+    road with a sidewalk that surface is the sidewalk top, 15 cm above the carriageway;
+    a landing in line with the road's end meets the carriageway itself.
     """
     from building_creator.core.environment import road_strips
     reach=bridge['width']/2+.3;best=None
@@ -59,7 +60,9 @@ def road_landing_height(data,bridge,point):
             dx,dy=b[0]-a[0],b[1]-a[1];length2=dx*dx+dy*dy
             if length2<=1e-12:continue
             t=max(0.,min(1.,((point[0]-a[0])*dx+(point[1]-a[1])*dy)/length2));distance=math.hypot(point[0]-a[0]-t*dx,point[1]-a[1]-t*dy)
-            if best is None or distance<best[0]:best=(distance,a[2]+t*(b[2]-a[2])+(.15 if r.get('sidewalk',0)>0 else 0.))
+            lateral=abs(dx*(point[1]-a[1])-dy*(point[0]-a[0]))/math.sqrt(length2)
+            on_sidewalk=r.get('sidewalk',0)>0 and lateral>r['width']/2
+            if best is None or distance<best[0]:best=(distance,a[2]+t*(b[2]-a[2])+(.15 if on_sidewalk else 0.))
     return None if best is None else best[1]
 
 

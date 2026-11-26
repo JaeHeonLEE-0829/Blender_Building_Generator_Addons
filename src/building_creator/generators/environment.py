@@ -528,8 +528,21 @@ def scatter_candidate(seed,ix,iy):
     return rng.random(),rng.random(),rng.random(),rng.random(),rng.uniform(.8,1.2),rng.random()*math.tau
 
 
-def scatter_points(ground, bounds, settings, sites, roads, strokes, seed,*,tile=None):
-    """World-grid candidates: distribution outside edits is bit-for-bit stable."""
+def _prior_heights(groups):
+    """Realized height of each plant in a previous scatter tile, by its stable key."""
+    return {(row[6] if len(row)>6 else (kind,row[0],row[1])):row[2] for kind,rows in groups.items() for row in rows}
+
+
+def scatter_points(ground, bounds, settings, sites, roads, strokes, seed,*,tile=None,previous=None):
+    """World-grid candidates: distribution outside edits is bit-for-bit stable.
+
+    `previous` is this tile's last realized groups. A plant standing on terrain the
+    user has sculpted no longer matches its stored row, so its height is sampled
+    every time; a road cut elsewhere in the tile can then return the same height
+    with a different last double bit. Where Blender's float32 coordinate is
+    unchanged the previously realized value is kept, so an untouched plant never
+    reads as an edit.
+    """
     cell = settings.get('candidate_spacing',2.)
     resource_version=settings.get('resource_version',1)
     groups = {kind: [] for kind in (('TREE','SHRUB','GRASS','ROCK') if resource_version>=2 else ('TREE','SHRUB','GRASS'))}
@@ -537,6 +550,7 @@ def scatter_points(ground, bounds, settings, sites, roads, strokes, seed,*,tile=
     density = settings.get('density', .035)
     sample=surface_sampler(ground,bounds,sites,roads,strokes,tile=tile) if ground.get('surface_version',1)>=2 else lambda x,y:constrained_height(ground,x,y,sites,roads,strokes)
     if 'frozen_points' in settings:
+        prior_heights=None
         for kind,points in settings['frozen_points'].items():
             for row in points:
                 x,y=row[:2]
@@ -555,7 +569,11 @@ def scatter_points(ground, bounds, settings, sites, roads, strokes, seed,*,tile=
                             # row only when Blender's actual float32 coordinate
                             # is bit-identical; no physical tolerance is added.
                             from struct import pack
-                            value[2]=row[2] if pack('f',height)==pack('f',row[2]) else height
+                            if pack('f',height)==pack('f',row[2]):value[2]=row[2]
+                            else:
+                                if prior_heights is None:prior_heights=_prior_heights(previous) if previous else {}
+                                prior=prior_heights.get(row[6] if len(row)>6 else (kind,x,y))
+                                value[2]=prior if prior is not None and pack('f',height)==pack('f',prior) else height
                         else:value[2]=height
                     groups[kind].append(value)
         return groups
@@ -1121,14 +1139,19 @@ class EnvironmentGenerator:
                         settings = d['vegetation'][gid]
                         if frozen is not None:settings={**frozen[0],'frozen_points':frozen[1].get(cell,{})}
                         seed = seed_for(d['seed'], 'layout' if settings.get('layout_version',1)>=2 else gid, settings.get('seed', 0))
-                        def scatter_factory():
+                        prior_entry=self.cache.get(key)
+                        prior_groups=None
+                        if prior_entry is not None:
+                            try:prior_groups=prior_entry[1].payload['geometry'].get('groups')
+                            except (AttributeError,KeyError,TypeError):prior_groups=None
+                        def scatter_factory(prior_groups=prior_groups):
                             tile = fresh_tile
                             if tile is None and terrain_reused and not water_dependencies:
                                 tile = terrain_component.payload['geometry']
                             return {
                                 'kind': 'ENV_SCATTER','resource_version':settings.get('resource_version',1),
                                 **({'resource_base':settings['resource_base']} if settings.get('resource_version') in (5,6) else {}),
-                                'groups': scatter_points(ground, bounds, settings, sites, roads, strokes, seed,tile=tile)}
+                                'groups': scatter_points(ground, bounds, settings, sites, roads, strokes, seed,tile=tile,previous=prior_groups)}
                         component, reused = cached(key, [inputs, settings, seed], scatter_factory)
                     components.append(component)
                     counts['scatter_generated'] += not reused
